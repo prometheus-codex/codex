@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CODEX — Fichas de D&amp;D</title>
+<style>
+:root{--paper:#f3e5c3;--paper2:#e9d8ae;--ink:#3a2a18;--accent:#7a1f1f;--gold:#b8860b;--card:#fbf3dd}
+*{box-sizing:border-box}body{margin:0;font-family:Georgia,'Times New Roman',serif;background:linear-gradient(160deg,#2b1d10,#4a3220);color:var(--ink);min-height:100vh}
+.wrap{max-width:1100px;margin:0 auto;padding:14px}
+header{display:flex;align-items:center;gap:12px;color:#f3e5c3;padding:10px 4px;flex-wrap:wrap}
+header h1{margin:0;letter-spacing:.35em;font-size:30px;color:#e8c96a}
+header .sub{opacity:.85;font-style:italic}
+header .spacer{flex:1}
+.card{background:linear-gradient(180deg,var(--card),var(--paper));border:2px solid #8a6d3b;border-radius:10px;padding:16px;margin:12px 0;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+button{background:var(--accent);color:#f8ecd0;border:1px solid #5c1414;border-radius:8px;padding:9px 14px;font-family:inherit;font-size:15px;cursor:pointer}
+button:hover{filter:brightness(1.15)}button.ghost{background:transparent;color:var(--ink);border-color:#8a6d3b}
+button.small{padding:4px 9px;font-size:13px}button:disabled{opacity:.45;cursor:not-allowed}
+input,select,textarea{font-family:inherit;font-size:15px;padding:8px;border:1px solid #8a6d3b;border-radius:7px;background:#fffaf0;color:var(--ink);width:100%}
+label{font-size:13px;font-weight:bold;display:block;margin:8px 0 3px}
+.grid{display:grid;gap:12px}.g2{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}.g3{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.tabs button{background:#5a4126;color:#f3e5c3;border-color:#3a2a18}.tabs button.on{background:var(--accent)}
+.big{font-size:44px;font-weight:bold;color:var(--accent);text-align:center}
+.stat{text-align:center;border:2px solid #8a6d3b;border-radius:10px;padding:8px;background:#fff8e6;cursor:pointer}
+.stat b{font-size:24px;display:block}.stat span{font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+.skill{display:flex;justify-content:space-between;padding:6px 8px;border-bottom:1px dotted #b49b62;cursor:pointer;border-radius:6px}
+.skill:hover{background:#f7ead0}
+.feed div{border-bottom:1px dotted #b49b62;padding:7px 2px}
+.feed .total{font-size:22px;font-weight:bold;color:var(--accent)}
+.muted{opacity:.75;font-size:14px}.err{color:#a00;font-weight:bold}
+.hidden{display:none!important}
+h2{margin:4px 0 10px;color:var(--accent)}h3{margin:14px 0 6px;color:#5c3a14}
+a{color:var(--accent)}
+@media(max-width:640px){header h1{font-size:23px}.big{font-size:36px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="logoutBtn" class="ghost hidden" style="color:#f3e5c3;border-color:#e8c96a">Sair</button></header>
+
+<section id="authCard" class="card">
+  <h2>Entrar</h2>
+  <div class="grid g2">
+    <div><label>Login</label><input id="authUser" autocomplete="username"></div>
+    <div><label>Senha</label><input id="authPass" type="password" autocomplete="current-password"></div>
+  </div>
+  <p class="err" id="authErr"></p>
+  <div class="row"><button id="loginBtn">Entrar</button><button id="registerBtn" class="ghost">Criar conta</button></div>
+  <p class="muted">Cada conta guarda até 5 personagens, suas campanhas e o feed de rolagens.</p>
+</section>
+
+<main id="app" class="hidden">
+  <div class="tabs">
+    <button data-tab="chars" class="on">Personagens</button>
+    <button data-tab="campaigns">Campanhas</button>
+    <button data-tab="library">Biblioteca</button>
+    <button data-tab="roller">Rolador livre</button>
+  </div>
+
+  <section id="tab-chars">
+    <div class="card"><div class="row"><h2 style="flex:1">Meus personagens <span class="muted" id="charCount"></span></h2>
+      <button id="newGuided">Criação guiada</button><button id="newBlank" class="ghost">Do zero</button>
+      <label class="ghost" style="border:1px solid #8a6d3b;border-radius:8px;padding:8px 12px;cursor:pointer;margin:0">Importar PDF<input id="pdfInput" type="file" accept="application/pdf" class="hidden"></label>
+    </div><div id="charList" class="grid g2"></div></div>
+    <div id="sheet"></div>
+  </section>
+
+  <section id="tab-campaigns" class="hidden">
+    <div class="card"><h2>Campanhas</h2>
+      <div class="grid g2"><div><label>Nome</label><input id="campName"></div><div><label>Descrição</label><input id="campDesc"></div></div>
+      <p><button id="campCreate">Criar campanha</button></p>
+      <div id="campList"></div>
+    </div>
+    <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>
+  </section>
+
+  <section id="tab-library" class="hidden">
+    <div class="card"><h2>Biblioteca D&amp;D 2024</h2>
+      <div class="grid g2"><div><label>Buscar (português ou inglês)</label><input id="libSearch" placeholder="bola de fogo, fireball, paladino..."></div>
+      <div><label>Categoria</label><select id="libCat"><option value="">Todas</option><option>Classe</option><option>Espécie</option><option>Antecedente</option><option>Talento</option><option>Magia</option><option>Item</option><option>Monstro</option></select></div></div>
+      <p class="muted">Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools. Conteúdo do SRD 5.2 (CC) pode ser resumido livremente.</p>
+      <div id="libResults"></div>
+    </div>
+  </section>
+
+  <section id="tab-roller" class="hidden">
+    <div class="card"><h2>Rolador livre</h2>
+      <div class="row" id="diceBtns"></div>
+      <label>Expressão (ex.: 2d6+3, 1d20+5)</label>
+      <div class="row"><input id="expr" style="flex:1" placeholder="2d6+3"><button id="exprRoll">Rolar</button></div>
+      <div id="rollOut"></div>
+    </div>
+  </section>
+</main>
+<div id="modal"></div>
+</div>
+<script src="library.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
