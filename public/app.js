@@ -1,0 +1,247 @@
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
+const mod = s => Math.floor((s - 10) / 2);
+const fmt = n => (n >= 0 ? '+' : '') + n;
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Erro ' + r.status);
+  return data;
+}
+
+async function boot() {
+  const d = await api('/api/me');
+  if (d.username) { me = d; showApp(); }
+}
+async function auth(kind) {
+  try {
+    me = await api('/api/' + kind, { username: $('authUser').value.trim(), password: $('authPass').value });
+    $('authErr').textContent = ''; showApp();
+  } catch (e) { $('authErr').textContent = e.message; }
+}
+$('loginBtn').onclick = () => auth('login');
+$('registerBtn').onclick = () => auth('register');
+$('logoutBtn').onclick = async () => { await api('/api/logout', {}); location.reload(); };
+
+async function showApp() {
+  $('authCard').classList.add('hidden'); $('app').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden');
+  $('who').textContent = me.username + (me.isAdmin ? ' (admin)' : '');
+  await refresh();
+  renderLibrary('');
+}
+async function refresh() {
+  const c = await api('/api/characters'); characters = c.characters;
+  $('charCount').textContent = me.isAdmin ? `(${characters.length}, sem limite)` : `(${characters.length}/5)`;
+  $('charList').innerHTML = characters.length ? characters.map(ch => `
+    <div class="card" style="margin:0"><h3>${esc(ch.name)}</h3>
+    <p class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · CA ${ch.armorClass} · PV ${ch.hpCurrent}/${ch.hpMax}</p>
+    <div class="row"><button class="small" onclick="openSheet(${ch.id})">Abrir ficha</button>
+    <button class="small ghost" onclick="delChar(${ch.id})">Apagar</button></div></div>`).join('')
+    : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
+  const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
+  renderCampaigns();
+  if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; renderSheet(); } }
+}
+window.delChar = async id => { if (confirm('Apagar este personagem? Isso libera espaço para outro.')) { await api('/api/characters/delete', { id }); if (current && current.id === id) { current = null; $('sheet').innerHTML = ''; } refresh(); } };
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+  ['chars','campaigns','library','roller'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+});
+
+// ---------- Criação ----------
+function charForm(d, title) {
+  d = d || {};
+  const ab = d.abilities || { str:10, dex:10, con:10, int:10, wis:10, cha:10 };
+  $('modal').innerHTML = `<div class="card"><h2>${title}</h2>
+  <div class="grid g3">
+    <div><label>Nome</label><input id="f_name" value="${esc(d.name||'')}"></div>
+    <div><label>Classe</label><select id="f_class">${CLASSES.map(c=>`<option ${c===d.className?'selected':''}>${c}</option>`).join('')}</select></div>
+    <div><label>Subclasse (3º nível)</label><input id="f_sub" value="${esc(d.subclass||'')}" placeholder="opcional"></div>
+    <div><label>Espécie</label><select id="f_species">${SPECIES.map(c=>`<option ${c===d.species?'selected':''}>${c}</option>`).join('')}</select></div>
+    <div><label>Antecedente</label><select id="f_bg">${BACKGROUNDS.map(c=>`<option ${c===d.background?'selected':''}>${c}</option>`).join('')}</select></div>
+    <div><label>Nível</label><input id="f_level" type="number" min="1" max="20" value="${d.level||1}"></div>
+    <div><label>Alinhamento</label><input id="f_align" value="${esc(d.alignment||'')}"></div>
+    <div><label>CA</label><input id="f_ac" type="number" value="${d.armorClass||10}"></div>
+    <div><label>PV atual / máximo</label><div class="row"><input id="f_hp" type="number" value="${d.hpCurrent||10}" style="flex:1"><input id="f_hpmax" type="number" value="${d.hpMax||10}" style="flex:1"></div></div>
+  </div>
+  <h3>Atributos</h3><div class="grid g3">${ABILITIES.map(([k,n])=>`<div><label>${n}</label><input id="f_${k}" type="number" min="1" max="30" value="${ab[k]}"></div>`).join('')}</div>
+  <label>Notas</label><textarea id="f_notes" rows="3">${esc(d.notes||'')}</textarea>
+  <p class="err" id="f_err"></p>
+  <div class="row"><button id="f_save">Salvar personagem</button><button class="ghost" onclick="document.getElementById('modal').innerHTML=''">Cancelar</button></div></div>`;
+  $('modal').scrollIntoView({ behavior: 'smooth' });
+  $('f_save').onclick = async () => {
+    const data = { name: $('f_name').value.trim(), className: $('f_class').value, subclass: $('f_sub').value.trim(),
+      species: $('f_species').value, background: $('f_bg').value, level: +$('f_level').value,
+      alignment: $('f_align').value, armorClass: +$('f_ac').value, hpCurrent: +$('f_hp').value, hpMax: +$('f_hpmax').value,
+      abilities: Object.fromEntries(ABILITIES.map(([k]) => [k, +$('f_' + k).value])),
+      initiative: mod(+$('f_dex').value), notes: $('f_notes').value,
+      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, attacks: d.attacks || [], spells: d.spells || [], inventory: d.inventory || [], feats: d.feats || [], features: d.features || '' };
+    try {
+      const r = await api('/api/characters', { data, campaignId: activeCampaign });
+      $('modal').innerHTML = ''; await refresh(); openSheet(r.id);
+    } catch (e) { $('f_err').textContent = e.message; }
+  };
+}
+$('newGuided').onclick = () => charForm({ abilities: { str:15, dex:14, con:13, int:12, wis:10, cha:8 }, hpCurrent: 12, hpMax: 12 }, 'Criação guiada — classe, espécie e antecedente');
+$('newBlank').onclick = () => charForm({}, 'Novo personagem do zero');
+$('pdfInput').onchange = async e => {
+  const file = e.target.files[0]; if (!file) return;
+  const buf = await file.arrayBuffer();
+  let bin = ''; const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  try {
+    const r = await api('/api/import-pdf', { base64: btoa(bin) });
+    if (!r.draft) { alert(r.warning); charForm({}, 'Preencher manualmente'); return; }
+    charForm(r.draft, 'Prévia do PDF importado — confira e corrija antes de salvar');
+  } catch (err) { alert(err.message); }
+};
+
+// ---------- Ficha ----------
+window.openSheet = id => { current = characters.find(c => c.id === id); renderSheet(); $('sheet').scrollIntoView({ behavior: 'smooth' }); };
+async function saveCurrent() { await api('/api/characters/update', { id: current.id, data: current }); }
+function renderSheet() {
+  const c = current; if (!c) return;
+  const prof = c.proficiencyBonus;
+  $('sheet').innerHTML = `<div class="card">
+    <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}</h2>
+      <button class="small" onclick="levelUp()">Subir de nível</button>
+      <button class="small ghost" onclick="editSheet()">Editar</button></div>
+    <p class="muted">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)} · ${esc(c.background)} · ${esc(c.alignment)}</p>
+    <div class="row"><span>Rolagem:</span>
+      ${[['normal','Normal'],['adv','Vantagem'],['dis','Desvantagem']].map(([m,n])=>`<button class="small ${rollMode===m?'':'ghost'}" onclick="rollMode='${m}';renderSheet()">${n}</button>`).join('')}
+      <span class="muted">campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'}</span></div>
+    <div id="sheetRoll"></div>
+    <div class="grid g3" style="margin-top:10px">
+      <div class="stat"><span>CA</span><b>${c.armorClass}</b></div>
+      <div class="stat"><span>PV</span><b>${c.hpCurrent}/${c.hpMax}</b>
+        <button class="small ghost" onclick="hpChange(-1)">−</button> <button class="small ghost" onclick="hpChange(1)">+</button></div>
+      <div class="stat" onclick="doRoll('Iniciativa', ${c.initiative})"><span>Iniciativa</span><b>${fmt(c.initiative)}</b></div>
+      <div class="stat"><span>Proficiência</span><b>${fmt(prof)}</b></div>
+      <div class="stat"><span>Deslocamento</span><b style="font-size:18px">${esc(c.speed)}</b></div>
+      <div class="stat"><span>Magia atk / CD</span><b style="font-size:18px">${c.spellAttackBonus==null?'—':fmt(c.spellAttackBonus)} / ${c.spellSaveDc==null?'—':c.spellSaveDc}</b></div>
+    </div>
+    <h3>Atributos e resistências (clique para rolar)</h3>
+    <div class="grid g3">${ABILITIES.map(([k,n]) => {
+      const saveBonus = mod(c.abilities[k]) + (c.saveProficiencies[k] ? prof : 0);
+      return `<div class="stat" onclick="doRoll('${n}', ${mod(c.abilities[k])})"><span>${n}</span><b>${c.abilities[k]} (${fmt(mod(c.abilities[k]))})</b>
+        <button class="small ghost" onclick="event.stopPropagation();doRoll('Resistência de ${n}', ${saveBonus})">Resist. ${fmt(saveBonus)}${c.saveProficiencies[k]?' ●':''}</button>
+        <button class="small ghost" onclick="event.stopPropagation();toggleSave('${k}')">${c.saveProficiencies[k]?'tirar prof.':'prof.'}</button></div>`;
+    }).join('')}</div>
+    <h3>Perícias (clique para rolar; ● proficiente, ●● expertise)</h3>
+    <div class="grid g2"><div>${SKILLS.slice(0,9).map(skillRow).join('')}</div><div>${SKILLS.slice(9).map(skillRow).join('')}</div></div>
+    <h3>Ataques</h3>
+    <div>${(c.attacks||[]).map((a,i)=>`<div class="skill"><span><b>${esc(a.name)}</b> ${fmt(a.bonus)} · ${esc(a.damage)} ${esc(a.damageType||'')}</span>
+      <span><button class="small" onclick="doRoll('Ataque: ${esc(a.name)}', ${a.bonus})">Atacar</button>
+      <button class="small ghost" onclick="doExpr('${esc(a.damage)}','Dano: ${esc(a.name)}')">Dano</button>
+      <button class="small ghost" onclick="delAttack(${i})">×</button></span></div>`).join('') || '<p class="muted">Nenhum ataque.</p>'}</div>
+    <div class="row"><input id="atkName" placeholder="Nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><button class="small" onclick="addAttack()">Adicionar ataque</button></div>
+    <h3>Magias e espaços</h3>
+    <div class="row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
+      <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
+    <div>${(c.spells||[]).map((s,i)=>`<div class="skill"><span>${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b></span><button class="small ghost" onclick="delSpell(${i})">×</button></div>`).join('')}</div>
+    <div class="row"><input id="spellName" placeholder="Nome da magia" style="flex:2"><input id="spellLevel" type="number" min="0" max="9" value="1" style="flex:1"><button class="small" onclick="addSpell()">Adicionar magia</button></div>
+    <h3>Talentos e características</h3><p>${(c.feats||[]).map(esc).join(' · ') || '<span class="muted">—</span>'}</p>
+    <textarea id="features" rows="3" placeholder="Características da classe...">${esc(c.features||'')}</textarea>
+    <h3>Inventário</h3>
+    <div>${(c.inventory||[]).map((it,i)=>`<div class="skill"><span>${esc(it.name)} ×${it.qty||1}</span><button class="small ghost" onclick="delItem(${i})">×</button></div>`).join('') || '<p class="muted">Vazio.</p>'}</div>
+    <div class="row"><input id="itemName" placeholder="Item" style="flex:2"><button class="small" onclick="addItem()">Adicionar item</button></div>
+    <h3>Notas</h3><textarea id="notes" rows="4">${esc(c.notes||'')}</textarea>
+    <p><button class="small" onclick="saveNotes()">Salvar características e notas</button></p>
+    ${me.isAdmin ? `<div class="card" style="background:#efe0bd"><h3>Admin</h3>
+      <div class="row"><span class="muted">Próximo d20:</span><input id="rcValue" type="number" min="1" max="20" value="20" style="width:80px">
+      <button class="small ghost" onclick="rollControl('exact')">exato</button>
+      <button class="small ghost" onclick="rollControl('min')">mínimo</button>
+      <button class="small ghost" onclick="rollControl('clear')">cancelar</button></div></div>` : ''}
+  </div>`;
+}
+function skillRow([name, ab]) {
+  const c = current, lvl = (c.skills || {})[name] || 0;
+  const bonus = mod(c.abilities[ab]) + lvl * c.proficiencyBonus;
+  return `<div class="skill" onclick="doRoll('${name}', ${bonus})"><span>${name} <span class="muted">(${ab.toUpperCase()})</span> ${'●'.repeat(lvl)}</span>
+    <span><b>${fmt(bonus)}</b> <button class="small ghost" onclick="event.stopPropagation();cycleSkill('${name}')">prof.</button></span></div>`;
+}
+window.cycleSkill = async name => { current.skills = current.skills || {}; current.skills[name] = ((current.skills[name] || 0) + 1) % 3; await saveCurrent(); renderSheet(); };
+window.toggleSave = async k => { current.saveProficiencies[k] = !current.saveProficiencies[k]; await saveCurrent(); renderSheet(); };
+window.hpChange = async d => { current.hpCurrent += d; await saveCurrent(); renderSheet(); refresh(); };
+window.slotUse = async (i, d) => { const s = current.spellSlots[i]; s.used = Math.max(0, Math.min(s.max, s.used + d)); await saveCurrent(); renderSheet(); };
+window.addAttack = async () => { current.attacks.push({ id: 'a' + Date.now(), name: $('atkName').value || 'Ataque', bonus: +$('atkBonus').value || 0, damage: $('atkDmg').value || '1d6', damageType: '' }); await saveCurrent(); renderSheet(); };
+window.delAttack = async i => { current.attacks.splice(i, 1); await saveCurrent(); renderSheet(); };
+window.addSpell = async () => { current.spells.push({ id: 's' + Date.now(), name: $('spellName').value || 'Magia', level: +$('spellLevel').value || 0 }); await saveCurrent(); renderSheet(); };
+window.delSpell = async i => { current.spells.splice(i, 1); await saveCurrent(); renderSheet(); };
+window.addItem = async () => { current.inventory.push({ id: 'i' + Date.now(), name: $('itemName').value || 'Item', qty: 1 }); await saveCurrent(); renderSheet(); };
+window.delItem = async i => { current.inventory.splice(i, 1); await saveCurrent(); renderSheet(); };
+window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; await saveCurrent(); alert('Salvo.'); };
+window.editSheet = () => { const c = current; charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)'); };
+window.levelUp = async () => {
+  const mode = confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
+  const r = await api('/api/characters/levelup', { id: current.id, mode });
+  current = r.character; await refresh(); renderSheet();
+  alert(`Nível ${current.level}! PV +${r.hpGain}, proficiência ${fmt(current.proficiencyBonus)}. Escolha subclasse/talento quando o nível abrir.`);
+};
+window.rollControl = async kind => {
+  await api('/api/rollcontrol', kind === 'clear' ? { clear: true } : { kind, value: +$('rcValue').value });
+  alert(kind === 'clear' ? 'Cancelado.' : 'Definido para a próxima rolagem.');
+};
+
+// ---------- Rolagens ----------
+async function postRoll(payload, outEl) {
+  const r = await api('/api/roll', Object.assign({ campaignId: activeCampaign, characterName: current ? current.name : me.username }, payload));
+  outEl.innerHTML = `<div class="big">${r.roll.total}</div><p style="text-align:center">${esc(r.roll.label)} · ${esc(r.roll.detail)}</p>`;
+  loadFeed();
+  return r;
+}
+window.doRoll = (label, bonus) => postRoll({ label, bonus, mode: rollMode }, $('sheetRoll')).catch(e => alert(e.message));
+window.doExpr = (expr, label) => postRoll({ label, expr }, $('sheetRoll')).catch(e => alert(e.message));
+[4,6,8,10,12,20,100].forEach(d => {
+  const b = document.createElement('button'); b.className = 'ghost'; b.textContent = 'd' + d;
+  b.onclick = () => { $('expr').value = '1d' + d; $('exprRoll').click(); };
+  $('diceBtns').appendChild(b);
+});
+$('exprRoll').onclick = () => postRoll({ label: 'Rolador livre', expr: $('expr').value.trim() }, $('rollOut')).catch(e => alert(e.message));
+
+// ---------- Campanhas ----------
+$('campCreate').onclick = async () => {
+  try { const r = await api('/api/campaigns', { name: $('campName').value.trim(), description: $('campDesc').value }); activeCampaign = r.id; await refresh(); loadFeed(); }
+  catch (e) { alert(e.message); }
+};
+function renderCampaigns() {
+  $('campList').innerHTML = campaigns.length ? campaigns.map(c => `
+    <div class="card" style="margin:8px 0"><div class="row"><h3 style="flex:1;margin:0">${esc(c.name)} ${activeCampaign===c.id?'· ativa':''}</h3>
+    <button class="small" onclick="setCampaign(${c.id})">Usar esta campanha</button>
+    <button class="small ghost" onclick="delCampaign(${c.id})">Apagar</button></div>
+    <p class="muted">${esc(c.description||'')}</p>
+    <p>Personagens: ${characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ') || '<span class="muted">nenhum</span>'}</p></div>`).join('')
+    : '<p class="muted">Nenhuma campanha ainda.</p>';
+}
+window.setCampaign = id => { activeCampaign = id; renderCampaigns(); loadFeed(); if (current) renderSheet(); };
+window.delCampaign = async id => { if (confirm('Apagar campanha? As fichas continuam.')) { await api('/api/campaigns/delete', { id }); if (activeCampaign === id) activeCampaign = null; refresh(); loadFeed(); } };
+window.linkChar = async (charId, campId, link) => { await api('/api/link', { characterId: charId, campaignId: campId, link }); refresh(); };
+async function loadFeed() {
+  const r = await api('/api/rolls' + (activeCampaign ? '?campaignId=' + activeCampaign : ''));
+  $('feedTitle').textContent = activeCampaign ? '— ' + ((campaigns.find(c => c.id === activeCampaign) || {}).name || '') : '— todas';
+  $('feed').innerHTML = r.rolls.length ? r.rolls.map(x => `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
+    : '<p class="muted">Nenhuma rolagem ainda.</p>';
+}
+
+// ---------- Biblioteca ----------
+function renderLibrary(q) {
+  const cat = $('libCat').value;
+  const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const hits = LIB.filter(e => (!cat || e.cat === cat) && (!q || norm(e.pt).includes(norm(q)) || norm(e.en).includes(norm(q)))).slice(0, 80);
+  $('libResults').innerHTML = hits.length ? hits.map(e => `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)} · ${e.cat})</span><br><span class="muted">${esc(e.summary)}</span></span>
+    <span class="row"><a href="${e.url}" target="_blank" rel="noopener">5etools</a>
+    ${current && (e.cat === 'Magia' || e.cat === 'Item') ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt)}','${e.cat}')">+ ficha</button>` : ''}</span></div>`).join('')
+    : '<p class="muted">Nada encontrado.</p>';
+}
+window.addFromLib = async (name, cat) => {
+  if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: 1 });
+  else current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
+  await saveCurrent(); alert(name + ' adicionado à ficha de ' + current.name + '.');
+};
+$('libSearch').oninput = e => renderLibrary(e.target.value.trim());
+$('libCat').onchange = () => renderLibrary($('libSearch').value.trim());
+
+boot();
