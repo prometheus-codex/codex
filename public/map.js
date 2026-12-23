@@ -147,7 +147,7 @@
       ctx.strokeStyle = '#141414'; ctx.lineWidth = 3; ctx.stroke();
       ctx.fillStyle = '#fff';
       ctx.font = '700 ' + clamp(rr * 0.95, 12, 44) + 'px "Comic Neue", sans-serif';
-      ctx.fillText((t.name || '?').trim().charAt(0).toUpperCase(), cx, cy + 1);
+      ctx.fillText(t.icon || (t.name || '?').trim().charAt(0).toUpperCase(), cx, cy + 1);
       ctx.globalAlpha = 1;
       // nome
       const nfs = clamp(14 * s, 10, 20);
@@ -264,6 +264,7 @@
           <button class="small ghost hidden" id="mapFollow">Seguir mestre</button>
           <button class="small ghost" id="mapChannelAdd" title="Novo canal">+ Canal</button>
           <button class="small ghost" id="mapChannelRename" title="Renomear canal">✎</button>
+          <button class="small ghost" id="mapChannelHide" title="Ocultar/mostrar canal pros jogadores">🙈</button>
           <button class="small ghost" id="mapChannelDelete" title="Apagar canal">🗑</button>
         </span>
         <span class="map-top-btns">
@@ -305,6 +306,7 @@
     overlay.querySelector('#mapChannelAdd').onclick = channelCreate;
     overlay.querySelector('#mapChannelRename').onclick = channelRename;
     overlay.querySelector('#mapChannelDelete').onclick = channelDelete;
+    overlay.querySelector('#mapChannelHide').onclick = channelToggleHidden;
     overlay.querySelectorAll('#mapDock button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
@@ -441,12 +443,19 @@
     if (sel) {
       const current = M.channelId;
       sel.innerHTML = M.channels.map(c =>
-        `<option value="${esc(c.id)}">${esc(c.name)}${c.id === M.activeChannelId ? ' ★' : ''}</option>`).join('');
+        `<option value="${esc(c.id)}">${c.hidden ? '🔒 ' : ''}${esc(c.name)}${c.id === M.activeChannelId ? ' ★' : ''}</option>`).join('');
       sel.value = current;
     }
     const followBtn = overlay && overlay.querySelector('#mapFollow');
     if (followBtn) followBtn.classList.toggle('hidden', M.following || M.channelId === M.activeChannelId);
-    const ownerOnly = ['#mapChannelAdd', '#mapChannelRename', '#mapChannelDelete', '#mapImageBtn'];
+    const ownerOnly = ['#mapChannelAdd', '#mapChannelRename', '#mapChannelDelete', '#mapChannelHide', '#mapImageBtn'];
+    const hideBtn = overlay && overlay.querySelector('#mapChannelHide');
+    if (hideBtn) {
+      const cur = M.channels.find(c => c.id === M.channelId);
+      const hidden = M.channelHidden || (cur && cur.hidden);
+      hideBtn.textContent = hidden ? '👁 Liberar' : '🙈 Ocultar';
+      hideBtn.title = hidden ? 'Liberar este canal pros jogadores' : 'Ocultar este canal dos jogadores (preparar cenário)';
+    }
     ownerOnly.forEach(q => { const b = overlay && overlay.querySelector(q); if (b) b.classList.toggle('hidden', !M.isOwner); });
     titleEl.textContent = 'Mapa · ' + M.campaignName + (M.channelName ? ' · ' + M.channelName : '');
   }
@@ -457,7 +466,7 @@
   }
   function applyRemote(d) {
     M.version = d.version; M.isOwner = d.isOwner;
-    M.channelId = d.channelId; M.channelName = d.channelName || '';
+    M.channelId = d.channelId; M.channelName = d.channelName || ''; M.channelHidden = !!d.channelHidden;
     updateChannels(d);
     M.grid = d.grid; M.tokens = d.tokens; M.fog = d.fog;
     M.strokes = d.strokes; M.texts = d.texts;
@@ -516,12 +525,15 @@
   window.closeCampaignMap = closeMap;
 
   // ---------- canais/cenas ----------
-  async function switchChannel(channelId, follow) {
+  async function switchChannel(channelId, follow, opts) {
     if (!channelId || channelId === M.channelId) { updateChannels({}); return; }
     await flushOps(); // ops pendentes pertencem ao canal atual
     M.following = follow !== false && (follow === true || M.isOwner);
-    if (M.isOwner) {
-      // Mestre trocando de canal torna ele o ativo: o grupo segue.
+    const target = M.channels.find(c => c.id === channelId);
+    const preparing = opts && opts.prepare || (target && target.hidden);
+    if (M.isOwner && !preparing) {
+      // Mestre trocando pra canal liberado torna ele o ativo: o grupo segue.
+      // Canal oculto é preparo: abrir não libera nem arrasta o grupo.
       try {
         const r = await api('/api/campaign-map/channels',
           { campaignId: M.campaignId, action: 'activate', channelId });
@@ -548,7 +560,8 @@
       const r = await api('/api/campaign-map/channels',
         { campaignId: M.campaignId, action: 'create', name: name.trim() });
       M.channels = r.channels; M.channelsVersion = r.channelsVersion; M.activeChannelId = r.activeChannelId;
-      await switchChannel(r.channel.id, true);
+      setStatus('canal criado oculto 🔒 — prepare e libere quando quiser');
+      await switchChannel(r.channel.id, true, { prepare: true });
     } catch (e) { setStatus(e.message); }
   }
   async function channelRename() {
@@ -570,6 +583,19 @@
       M.channels = r.channels; M.channelsVersion = r.channelsVersion; M.activeChannelId = r.activeChannelId;
       M.channelId = null;
       await switchChannel(r.activeChannelId, true);
+    } catch (e) { setStatus(e.message); }
+  }
+
+  async function channelToggleHidden() {
+    const cur = M.channels.find(c => c.id === M.channelId);
+    const hidden = M.channelHidden || (cur && cur.hidden);
+    try {
+      const r = await api('/api/campaign-map/channels',
+        { campaignId: M.campaignId, action: hidden ? 'show' : 'hide', channelId: M.channelId });
+      M.channels = r.channels; M.channelsVersion = r.channelsVersion;
+      M.channelHidden = !hidden;
+      updateChannels({});
+      setStatus(hidden ? 'canal liberado pros jogadores 👁' : 'canal oculto dos jogadores 🙈');
     } catch (e) { setStatus(e.message); }
   }
 
