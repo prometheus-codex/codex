@@ -12,7 +12,7 @@
 
 const LIMITS = {
   tokens: 200, fog: 300, strokes: 300, strokePoints: 600,
-  texts: 100, pings: 30, templates: 40, opsPerRequest: 200,
+  texts: 100, pings: 30, templates: 40, targets: 100, opsPerRequest: 200,
   imageChars: 6000000, // teto do upload em base64 (~4,5 MB; cliente comprime p/ ~1,8 MB)
   channels: 20,
   coord: 100000
@@ -75,7 +75,7 @@ function defaultChannel(name) {
     hidden: false, // canal oculto: cenário em preparo, só o mestre vê
     version: 1, imageVersion: 0, updatedAt: Date.now(),
     grid: { cell: 70, on: true },
-    tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [],
+    tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [], targets: [],
     image: null // {id,w,h,name,bytes,mime,source} — bytes no armazenamento de imagens
   };
 }
@@ -88,12 +88,21 @@ function normalizeChannel(ch) {
   ch.grid = ch.grid && typeof ch.grid === 'object' ? ch.grid : { cell: 70, on: true };
   ch.grid.cell = num(ch.grid.cell, 70, 24, 200);
   ch.grid.on = ch.grid.on !== false;
-  for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates']) {
+  for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates', 'targets']) {
     if (!Array.isArray(ch[k])) ch[k] = [];
   }
   ch.templates = ch.templates.slice(0, LIMITS.templates)
     .map(t => sanitizeTemplate(t, null, t)).filter(Boolean);
   for (const t of ch.tokens) if (t && typeof t === 'object') t.conditions = sanitizeConditions(t.conditions);
+  // Alvos: um por usuário (quem está mirando em qual token).
+  const seenTargetUsers = new Set();
+  ch.targets = ch.targets.filter(t => t && typeof t === 'object' && id(t.tokenId) &&
+    !seenTargetUsers.has(t.userId) && seenTargetUsers.add(t.userId))
+    .slice(0, LIMITS.targets).map(t => ({
+      id: id(t.id) || ('tg' + Math.random().toString(36).slice(2, 9)),
+      userId: num(t.userId, 0, 0, 1e9), username: str(t.username, 60),
+      tokenId: id(t.tokenId), color: color(t.color), at: num(t.at, Date.now(), 0, 4102444800000)
+    }));
   if (ch.image && typeof ch.image === 'object' && ch.image.id) {
     ch.image = { id: id(ch.image.id), w: num(ch.image.w, 1400, 50, 8192),
       h: num(ch.image.h, 1000, 50, 8192), name: str(ch.image.name, 80),
@@ -115,7 +124,7 @@ function ensureChannels(campaign) {
       ch.version = num(old.version, 1, 1, 1e9);
       ch.imageVersion = num(old.imageVersion, 0, 0, 1e9);
       ch.grid = old.grid || ch.grid;
-      for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates']) {
+      for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates', 'targets']) {
         if (Array.isArray(old[k])) ch[k] = old[k];
       }
     }
@@ -341,7 +350,8 @@ function applyOps(campaign, user, ops, characters, channelId) {
         const t = m.tokens.find(x => x.id === id(op.id));
         if (!t) { ok = true; break; }
         if (!owner && t.ownerId !== user.id) { rejected.push('sem permissão no token'); break; }
-        m.tokens = m.tokens.filter(x => x.id !== t.id); ok = true; break;
+        m.tokens = m.tokens.filter(x => x.id !== t.id);
+        m.targets = (m.targets || []).filter(x => x.tokenId !== t.id); ok = true; break;
       }
       case 'grid.set': {
         if (!owner) { rejected.push('só o mestre muda a grade'); break; }
@@ -440,6 +450,22 @@ function applyOps(campaign, user, ops, characters, channelId) {
         m.templates = owner && op.all ? [] : m.templates.filter(x => x.ownerId !== user.id);
         ok = true; break;
       }
+      // Alvo: cada usuário marca UM token visível; todos veem quem mira
+      // em quem. Mestre pode limpar todos; jogador, só o próprio alvo.
+      case 'target.set': {
+        const t = m.tokens.find(x => x.id === id(op.tokenId));
+        if (!t) { rejected.push('token alvo não encontrado'); break; }
+        if (t.hidden && !owner) { rejected.push('token oculto'); break; }
+        m.targets = (m.targets || []).filter(x => x.userId !== user.id);
+        m.targets.push({ id: 'tg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          userId: user.id, username: str(user.username, 60), tokenId: t.id,
+          color: color(op.color), at: Date.now() });
+        ok = true; break;
+      }
+      case 'target.clear': {
+        m.targets = owner && op.all ? [] : (m.targets || []).filter(x => x.userId !== user.id);
+        ok = true; break;
+      }
       default: rejected.push('op desconhecida: ' + op.type);
     }
     if (ok) applied++;
@@ -492,6 +518,10 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
     }),
     fog: ch.fog, strokes: ch.strokes, texts: ch.texts, pings: ch.pings,
     templates: ch.templates || [],
+    targets: (ch.targets || []).filter(tg => {
+      const t = ch.tokens.find(x => x.id === tg.tokenId);
+      return t && (owner || !t.hidden);
+    }),
     image: ch.image ? { id: ch.image.id, w: ch.image.w, h: ch.image.h,
       name: ch.image.name || '', url: '/api/map-image/' + ch.image.id } : null
   });

@@ -345,3 +345,51 @@ Só membro/mestre da campanha lê e escreve (`POST /api/chat`; o fluxo é
    instalação (no iPhone: Compartilhar → Adicionar à Tela de Início).
    Ao publicar mudança em estático, **troque `CACHE_VERSION` no
    `sw.js`** pra todo aparelho pegar a versão nova de imediato.
+
+## Leva 2 (itens 8–13)
+
+Na sala da campanha, o cartão **🎵 Mesa viva** reúne os itens 8–12
+(`leva2-server.js` + `public/leva2.js`; API `GET/POST /api/leva2` e
+`GET /api/leva2/live`):
+
+8. **Música/ambiente sincronizada**: o mestre escolhe um ambiente
+   **gerado no aparelho** (taverna, floresta, chuva, masmorra, mistério,
+   batalha, cidade, mar — WebAudio, sem arquivo protegido e sem custo)
+   ou cola uma **URL direta https de áudio livre/seu**; toca pra todos
+   da campanha a partir do mesmo ponto (`startedAt` no servidor).
+   Volume e mudo são individuais (ficam no aparelho); o navegador pode
+   pedir um toque em **Ouvir** antes de liberar o som. Mini-player
+   acompanha fora da sala, inclusive sobre o mapa.
+9. **Tabelas aleatórias e tesouro**: o mestre cria tabelas próprias
+   (entradas com peso opcional `3 | texto`, privadas ou compartilhadas
+   pra leitura), rola com um toque e pode enviar o resultado pro chat
+   da mesa. **Gerador de tesouro** individual/acumulado por ND (moedas,
+   gemas/objetos de arte e sugestões de item mágico por raridade),
+   também enviável ao chat.
+10. **Loja da campanha + inventário com peso**: o mestre monta a loja
+    (nome, aberta/fechada, itens com preço em PO, peso, estoque e
+    descrição); o jogador compra com o **ouro do personagem ligado** —
+    o servidor confere saldo/estoque, desconta, baixa o estoque e põe
+    no inventário. A ficha mostra peso por item, carga total e
+    capacidade (Força × 7,5 kg), com quantidade editável.
+11. **Handout pra um jogador só**: texto e/ou imagem privados — só o
+    destinatário recebe (pop-up na tela dele, fechar marca como lido,
+    minimizar vira chip); os outros nem ficam sabendo. Imagem enviada é
+    comprimida no aparelho e hospedada no servidor, com acesso só do
+    destinatário e do mestre.
+12. **Agendamento de sessão com presença**: o mestre marca data/hora,
+    duração, local e recado; a sala mostra a próxima sessão com
+    contagem regressiva e cada um confirma **✅ Vou / 🤔 Talvez /
+    ❌ Não vou** (lista visível pra mesa).
+13. **Alvo no token + régua com caminho** (no mapa): ferramenta
+    **🎯 Alvo** — toque num token pra marcar quem você está mirando
+    (um alvo por usuário, mira colorida com o nome, todos veem;
+    sincronizado por ops `target.set/clear`, alvo de token oculto não
+    vaza pra jogador). A ferramenta **📏 Medir** virou régua com
+    caminho: pontos (waypoints) somando os trechos, trecho em
+    **terreno difícil custa o dobro**, deslocamento configurável com
+    aviso quando passa, desfazer/terminar/limpar.
+
+Backup JSON da campanha inclui a Leva 2 filtrada por quem exporta
+(mestre leva tudo; jogador leva tabelas compartilhadas, loja, sessões
+e só os handouts dele), e a importação saneia tudo de novo.

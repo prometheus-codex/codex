@@ -8,6 +8,7 @@ const zlib = require('zlib');
 const mapServer = require('./map-server');
 const gmServer = require('./gm-server');
 const worldServer = require('./world-server');
+const leva2Server = require('./leva2-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 
@@ -85,7 +86,7 @@ function touchActivity(user) {
 // enviado com interação recente (clique/tecla/toque/rolagem).
 function isAutoPoll(p, method) {
   if (method !== 'GET') return false;
-  return p === '/api/rolls' || p === '/api/present' ||
+  return p === '/api/rolls' || p === '/api/present' || p === '/api/leva2/live' ||
     p === '/api/campaign-map' || p === '/api/gm/revealed' ||
     p === '/api/gm/encounter' || p === '/api/campaign-notes' ||
     p === '/api/admin/users' || p === '/api/admin/campaigns' ||
@@ -232,6 +233,7 @@ function imageReferenced(imageId) {
       return Object.values(camp.gmMonsterImages).includes(imageId) ||
         (camp.gmNpcSheets || []).some(x => x.portraitId === imageId) ||
         worldServer.ensureWorld(camp).worldTopics.some(t => t.imageId === imageId) ||
+        leva2Server.ensure(camp).handouts.some(h => h.imageId === imageId) ||
         (camp.presented && camp.presented.imageId === imageId) ||
         mapServer.ensureChannels(camp).some(ch =>
           (ch.image && ch.image.id === imageId) ||
@@ -262,6 +264,9 @@ function canSeeImage(meta, user) {
       ((camp.presented && camp.presented.imageId === meta.id) ||
        worldServer.ensureWorld(camp).worldTopics.some(t => t.imageId === meta.id &&
          (!t.hidden || mapServer.isOwner(camp, user)))))) return true;
+  // Handout privado: imagem só pro destinatário e pro mestre/admin.
+  if (state.campaigns.some(camp => leva2Server.ensure(camp).handouts.some(h =>
+      h.imageId === meta.id && (h.targetUserId === user.id || mapServer.isOwner(camp, user))))) return true;
   // Retrato de ficha de NPC da pasta: só o mestre/admin da campanha.
   if (state.campaigns.some(camp => mapServer.isOwner(camp, user) &&
       (gmServer.ensureGm(camp), camp.gmNpcSheets.some(x => x.portraitId === meta.id)))) return true;
@@ -552,7 +557,7 @@ async function handle(req, res) {
     const u = makeUser(name, password, bornAdmin); state.users.push(u);
     if (bornAdmin) console.log('Conta admin criada pelo cadastro: ' + u.username);
     const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/login' && req.method === 'POST') {
     const u = state.users.find(x => x.username.toLowerCase() === String(body.username || '').toLowerCase());
@@ -565,10 +570,10 @@ async function handle(req, res) {
     }
     touchActivity(u);
     const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); saveSoon(); broadcastPresence(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'codex_session=; Path=/; Max-Age=0' }); }
-  if (p === '/api/me') return send(res, 200, me ? { username: me.username, isAdmin: me.isAdmin, macros: sanitizeMacros(me.macros) } : { username: null });
+  if (p === '/api/me') return send(res, 200, me ? { id: me.id, username: me.username, isAdmin: me.isAdmin, macros: sanitizeMacros(me.macros) } : { username: null });
   // Heartbeat de presença: o cliente logado manda a cada ~8s com a aba
   // aberta/visível — é o "estou aqui dentro" que acende a luzinha na aba
   // ADM. Só renova o Escudo do mestre se houve interação recente
@@ -919,6 +924,54 @@ async function handle(req, res) {
     if (previous && previous.uploaded && previous.imageId !== imageId) cleanupImage(previous.imageId);
     return send(res, 200, { ok: true, presentation: camp.presented });
   }
+  // ---------- Leva 2: mesa viva ----------
+  // Música sincronizada, tabelas/tesouro, loja, handout privado e
+  // sessões. Permissões em leva2-server.js (mestre configura; jogador
+  // compra com o próprio ouro, confirma presença e só vê o handout dele).
+  if (p === '/api/leva2/live' && req.method === 'GET') {
+    const campaigns = state.campaigns.filter(camp => mapServer.canAccess(camp, me))
+      .map(camp => leva2Server.live(camp, me));
+    return send(res, 200, { campaigns, serverTime: Date.now() });
+  }
+  if (p === '/api/leva2' && req.method === 'GET') {
+    const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    return send(res, 200, Object.assign({ campaignName: camp.name },
+      leva2Server.view(camp, me, { users: state.users, characters: state.characters })));
+  }
+  if (p === '/api/leva2' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    let payload = body;
+    // Handout com imagem enviada agora: hospeda e passa só a referência.
+    if (body.action === 'handout.create' && body.image && body.image.dataUrl) {
+      if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre envia handout.' });
+      const decoded = decodeDataUrl(body.image.dataUrl);
+      if (!decoded || String(body.image.dataUrl).length > 2500000) {
+        return send(res, 400, { error: 'Imagem inválida ou grande demais.' });
+      }
+      const parsed = mapAi.parseImageSize(decoded.buffer) || {};
+      const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+        w: body.image.w || parsed.w || 1200, h: body.image.h || parsed.h || 900,
+        name: body.image.name || 'Handout', ownerId: me.id, source: 'handout' });
+      payload = Object.assign({}, body, { imageId: ref.id, uploaded: true });
+      delete payload.image;
+    } else if (body.action === 'handout.create' && body.imageId) {
+      const meta = await imageStore.get(body.imageId);
+      if (!meta || !canSeeImage(Object.assign({ id: body.imageId }, meta), me)) {
+        return send(res, 404, { error: 'Imagem não encontrada.' });
+      }
+    }
+    const r = leva2Server.action(camp, me, payload,
+      { users: state.users, characters: state.characters });
+    if (r.error) {
+      if (payload.uploaded && payload.imageId) cleanupImage(payload.imageId);
+      return send(res, r.code || 400, { error: r.error });
+    }
+    saveSoon();
+    if (r.removedImageId) cleanupImage(r.removedImageId);
+    return send(res, 200, r);
+  }
   if (p === '/api/campaigns/join' && req.method === 'POST') {
     const code = String(body.code || '').trim().toUpperCase();
     const camp = state.campaigns.find(c => { mapServer.ensureCode(c); return c.code === code; });
@@ -935,6 +988,7 @@ async function handle(req, res) {
       const imageIds = [...new Set([
         ...Object.values(camp.gmMonsterImages),
         ...(camp.gmNpcSheets || []).map(x => x.portraitId),
+        ...leva2Server.ensure(camp).handouts.filter(h => h.uploaded).map(h => h.imageId),
         ...mapServer.ensureChannels(camp).flatMap(ch => [
           ch.image && ch.image.id,
           ...(ch.tokens || []).map(t => t.imageId)
@@ -1720,7 +1774,16 @@ function sanitizeChar(d) {
     spellStatsManual: !!d.spellStatsManual && ((d.spellAttackBonus != null && d.spellAttackBonus !== '') || (d.spellSaveDc != null && d.spellSaveDc !== '')),
     feats: Array.isArray(d.feats) ? d.feats.map(f => String(f).slice(0, 100)).filter(Boolean).slice(0, 40)
       : String(d.feats || '').split(',').map(f => f.trim()).filter(Boolean).slice(0, 40),
-    inventory: Array.isArray(d.inventory) ? d.inventory.slice(0, 200) : [],
+    inventory: Array.isArray(d.inventory) ? d.inventory.slice(0, 200)
+      .filter(it => it && String(it.name || '').trim()).map((it, i) => ({
+        id: String(it.id || 'i' + i).slice(0, 50),
+        name: String(it.name).slice(0, 100),
+        qty: num(it.qty, 1, 0, 100000),
+        weightKg: Math.round(Math.max(0, Math.min(10000,
+          Number(it.weightKg != null ? it.weightKg : it.weight) || 0)) * 100) / 100,
+        description: String(it.description || '').slice(0, 500),
+        source: String(it.source || '').slice(0, 100)
+      })) : [],
     features: String(d.features || '').slice(0, 12000), notes: String(d.notes || '').slice(0, 8000),
     levelHistory: Array.isArray(d.levelHistory) ? d.levelHistory.slice(0, 40) : [],
     // Estado dos talentos ativos: contadores e escolhas (sorte, perícias do
@@ -1877,7 +1940,10 @@ function exportChannel(ch, owner) {
       return copy;
     }),
     fog: ch.fog || [], strokes: stripOwner(ch.strokes),
-    texts: stripOwner(ch.texts), templates: stripOwner(ch.templates)
+    texts: stripOwner(ch.texts), templates: stripOwner(ch.templates),
+    targets: (ch.targets || []).filter(tg => owner ||
+      (ch.tokens || []).some(t => t.id === tg.tokenId && !t.hidden))
+      .map(tg => ({ id: tg.id, username: tg.username, tokenId: tg.tokenId, color: tg.color }))
     // pings são efêmeros: não entram no backup.
   };
 }
@@ -1906,6 +1972,7 @@ function exportCampaignData(camp, user) {
     // Feed visível pra quem exporta (sussurro de terceiros fora, sempre).
     rolls: state.rolls.filter(r => r.campaignId === camp.id && !r.secret && canSeeRoll(r, user))
       .slice(-4000).map(publicRoll),
+    leva2: leva2Server.exportData(camp, user),
     memberNames: [camp.ownerId, ...(camp.memberIds || [])]
       .filter((id, i, a) => a.indexOf(id) === i)
       .map(id => { const u = state.users.find(x => x.id === id); return u ? u.username : null; })
@@ -2093,6 +2160,12 @@ async function importCampaignData(raw, user, gmPassword) {
           x: backupNum(t.x, 0, -100000, 100000), y: backupNum(t.y, 0, -100000, 100000),
           color: backupColor(t.color), ownerId: user.id })),
       pings: [],
+      targets: (Array.isArray(ch.targets) ? ch.targets : []).slice(0, 100)
+        .filter(tg => tg && tokens.some(t => t.id === backupId(tg.tokenId)))
+        .map(tg => ({ id: backupId(tg.id) || ('tg' + Math.random().toString(36).slice(2, 9)),
+          userId: user.id, username: backupStr(tg.username, 60) || user.username,
+          tokenId: backupId(tg.tokenId), color: backupColor(tg.color), at: Date.now() }))
+        .slice(0, 1),
       templates: (Array.isArray(ch.templates) ? ch.templates : []).slice(0, 40)
         .map(t => mapServer.sanitizeTemplate(t, user, t)).filter(Boolean),
       image: imageId ? { id: imageId,
@@ -2108,6 +2181,10 @@ async function importCampaignData(raw, user, gmPassword) {
     camp.channelsVersion = 1;
   }
   mapServer.ensureChannels(camp);
+  // Leva 2 (música/tabelas/loja/handouts/sessões) saneada; imagem de
+  // handout só volta se ainda existir e quem importa puder vê-la.
+  leva2Server.importData(camp, src.leva2, user);
+  for (const h of camp.leva2.handouts) h.imageId = await keepImageRef(h.imageId, user);
   if (camp.mapChannels.every(ch => ch.hidden)) camp.mapChannels[0].hidden = false;
   if (!camp.mapChannels.find(ch => ch.id === camp.activeChannelId) ||
       camp.mapChannels.find(ch => ch.id === camp.activeChannelId).hidden) {
