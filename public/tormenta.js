@@ -101,7 +101,7 @@
   RACES.forEach(function (r) { LIB.push({ cat: 'Raça', name: r[0], tag: 'raça', summary: r[1] }); });
   Object.keys(CLASSES).forEach(function (n) {
     var c = CLASSES[n];
-    LIB.push({ cat: 'Classe', name: n, tag: 'PV ' + c.hp + ' · PM ' + c.pm + '/nível',
+    LIB.push({ cat: 'Classe', name: n, tag: 'PV ' + c.hp + ' · PM ' + c.pm + '/nível' + (c.source ? ' · ' + c.source : ''),
       summary: c.summary + ' Perícias fixas: ' + c.fixed.join(', ') +
         ' + ' + c.choose + ' da lista da classe.' });
   });
@@ -218,7 +218,7 @@
     }
     LIB = [];
     (T20D.races || []).forEach(function (r) {
-      LIB.push({ cat: 'Raça', name: r.name, tag: r.size || 'raça',
+      LIB.push({ cat: 'Raça', name: r.name, tag: [r.size, r.source].filter(Boolean).join(' · ') || 'raça',
         summary: dataSummary(r), raw: r });
     });
     (T20D.classes || []).forEach(function (c) {
@@ -228,7 +228,7 @@
     });
     (T20D.origins || []).forEach(function (o) {
       if (typeof o === 'string') o = { name: o };
-      LIB.push({ cat: 'Origem', name: o.name, tag: 'origem',
+      LIB.push({ cat: 'Origem', name: o.name, tag: o.source || 'origem',
         summary: dataSummary(o), raw: o });
     });
     (T20D.powers || []).forEach(function (x) {
@@ -325,7 +325,7 @@
     var r = entry.raw || {};
     if (entry.cat === 'Raça') {
       d.race = entry.name;
-      d.raceTraits = (r.traits || []).map(function (x) {
+      d.raceTraits = (r.traits || r.abilities || []).map(function (x) {
         return typeof x === 'string' ? { name: x, description: '' }
           : { name: x.name || '', description: x.summary || x.description || '' };
       }).filter(function (x) { return x.name; });
@@ -936,7 +936,7 @@
   // ---------- criação guiada ----------
   var ATTR_COST = { '-1': -1, '0': 0, '1': 1, '2': 2, '3': 4, '4': 7 };
   function wizardStart() {
-    S.wizard = { step: 0, draft: blankDraft() };
+    S.wizard = { step: 0, draft: blankDraft(), q: '', src: '' };
     S.wizard.draft.attributes = { for: 0, des: 0, con: 0, int: 0, sab: 0, car: 0 };
     S.wizard.draft.trained = clsOf(S.wizard.draft).fixed.slice();
     S.wizard.draft.attacks = [];
@@ -960,21 +960,73 @@
       }).join(' · ') + '</p>';
     var body = '';
     if (w.step === 0) {
-      body = '<div class="grid g2"><div><label>Raça</label><select data-t20w="race">' +
-        RACES.map(function (r) {
-          return '<option' + (r[0] === d.race ? ' selected' : '') + '>' + E(r[0]) + '</option>';
-        }).join('') + '</select><p class="muted">' +
-        E((RACES.find(function (r) { return r[0] === d.race; }) || [])[1] || '') + '</p></div>' +
-        '<div><label>Classe</label><select data-t20w="className">' +
-        Object.keys(CLASSES).map(function (n) {
-          return '<option' + (n === d.className ? ' selected' : '') + '>' + E(n) + '</option>';
-        }).join('') + '</select><p class="muted">' + E(c.summary) + '<br>PV ' + c.hp +
+      var fold = function (x) {
+        return String(x || '').toLowerCase().normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+      };
+      var q = fold(w.q), src = w.src || '';
+      var match = function (e) {
+        return (!src || (e.raw && e.raw.source) === src) &&
+          (!q || fold(e.name + ' ' + e.tag + ' ' + e.summary).includes(q));
+      };
+      var opts = function (cat, current) {
+        var list = LIB.filter(function (e) { return e.cat === cat && match(e); });
+        var groups = {};
+        list.forEach(function (e) {
+          var g = (e.raw && e.raw.source) || 'Outros';
+          (groups[g] = groups[g] || []).push(e);
+        });
+        var html = Object.keys(groups).map(function (g) {
+          return '<optgroup label="' + E(g) + ' (' + groups[g].length + ')">' +
+            groups[g].map(function (e) {
+              return '<option' + (e.name === current ? ' selected' : '') +
+                '>' + E(e.name) + '</option>';
+            }).join('') + '</optgroup>';
+        }).join('');
+        return { html: html, n: list.length,
+          total: LIB.filter(function (e) { return e.cat === cat; }).length };
+      };
+      var raceOpts = opts('Raça', d.race), classOpts = opts('Classe', d.className),
+        originOpts = opts('Origem', d.origin);
+      var raceEntry = LIB.find(function (e) {
+        return e.cat === 'Raça' && e.name === d.race; });
+      var originEntry = LIB.find(function (e) {
+        return e.cat === 'Origem' && e.name === d.origin; });
+      var sources = ['', 'Livro Básico', 'Ameaças de Arton',
+        'Heróis de Arton', 'Deuses de Arton'];
+      body = '<div class="grid g2"><div><label>Buscar raça, classe ou origem</label>' +
+        '<input id="t20WizQ" type="search" placeholder="lefou, frade, boticário..." value="' +
+        E(w.q || '') + '"></div><div><label>Livro</label><select id="t20WizSrc">' +
+        sources.map(function (x) {
+          return '<option value="' + E(x) + '"' + (x === src ? ' selected' : '') +
+            '>' + E(x || 'Todos os livros') + '</option>';
+        }).join('') + '</select></div></div>' +
+        '<p class="muted">Catálogo completo dos livros: ' + raceOpts.total +
+        ' raças · ' + classOpts.total + ' classes · ' + originOpts.total +
+        ' origens' + (q || src ? ' — mostrando ' + raceOpts.n + '/' +
+          classOpts.n + '/' + originOpts.n + ' com o filtro' : '') + '.</p>' +
+        '<div class="grid g2"><div><label>Raça (' + raceOpts.n + ')</label>' +
+        '<select data-t20w="race">' + raceOpts.html + '</select><p class="muted">' +
+        E(raceEntry ? raceEntry.summary : '') +
+        (raceEntry && raceEntry.raw
+          ? '<br>' + E(raceEntry.raw.attributes || '') + ' · ' +
+            E(raceEntry.raw.size || '') + ' · ' + E(raceEntry.raw.speed || '') +
+            '<br>Habilidades: ' +
+            E((raceEntry.raw.abilities || []).join(', ')) : '') +
+        '</p></div>' +
+        '<div><label>Classe (' + classOpts.n + ')</label>' +
+        '<select data-t20w="className">' + classOpts.html +
+        '</select><p class="muted">' + E(c.summary) + '<br>PV ' + c.hp +
         ' + Con · PM ' + c.pm + '/nível · perícias fixas: ' + c.fixed.join(', ') +
         ' + ' + c.choose + ' da lista.</p></div>' +
-        '<div><label>Origem</label><select data-t20w="origin"><option value="">— escolher —</option>' +
-        ORIGINS.map(function (o) {
-          return '<option' + (o === d.origin ? ' selected' : '') + '>' + E(o) + '</option>';
-        }).join('') + '</select><p class="muted">Dois benefícios (perícias/poderes) e itens da origem — anote nas notas ou pegue na Biblioteca.</p></div>' +
+        '<div><label>Origem (' + originOpts.n + ')</label>' +
+        '<select data-t20w="origin"><option value="">— escolher —</option>' +
+        originOpts.html + '</select><p class="muted">' +
+        E(originEntry ? originEntry.summary +
+          ' Benefícios: ' + ((originEntry.raw.benefits || []).join('; ')) +
+          '. Itens: ' + (originEntry.raw.items || '') :
+          'Escolha dois benefícios (perícias/poderes) e os itens da origem.') +
+        '</p></div>' +
         '<div><label>Nível inicial</label><input type="number" min="1" max="20" data-t20w="level" value="' + d.level + '"></div></div>';
     } else if (w.step === 1) {
       body = '<p>Compra de pontos: <b>' + wizardPoints(d) + ' ponto(s) restantes</b> ' +
@@ -1401,6 +1453,12 @@
       }
       return;
     }
+    if (t.id === 't20WizQ' && S.wizard) { S.wizard.q = t.value; render();
+      var wq = el('t20WizQ');
+      if (wq) { wq.focus(); wq.setSelectionRange(wq.value.length, wq.value.length); }
+      return;
+    }
+    if (t.id === 't20WizSrc' && S.wizard) { S.wizard.src = t.value; render(); return; }
     if (t.id === 't20LibQ') { S.libQ = t.value; render();
       var q = el('t20LibQ');
       if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
