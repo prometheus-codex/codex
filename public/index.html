@@ -371,6 +371,7 @@ body.has-tray{padding-bottom:138px}
 
 /* Janela flutuante da ficha */
 #sheetLayer{position:fixed;inset:0;z-index:320;pointer-events:none}
+.sheet-win.readonly .win-body .skill,.sheet-win.readonly .win-body .stat{pointer-events:none}
 .sheet-win.readonly .win-body button:not(.acc-head),
 .sheet-win.readonly .win-body input,.sheet-win.readonly .win-body select,
 .sheet-win.readonly .win-body textarea,.sheet-win.readonly .win-body a{pointer-events:none;opacity:.75}
@@ -597,6 +598,7 @@ body.map-open .win-body{padding-bottom:210px}
     <button data-tab="campaigns">Campanhas</button>
     <button data-tab="library">Biblioteca</button>
     <button data-tab="roller">Rolador livre</button>
+    <button data-tab="admin" id="adminTabBtn" class="hidden">👑 ADM</button>
   </div>
 
   <section id="tab-chars">
@@ -666,6 +668,17 @@ body.map-open .win-body{padding-bottom:210px}
       </div>
       <p class="muted" id="libHint">Buscando em tudo. Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools.</p>
       <div id="libResults"></div>
+    </div>
+  </section>
+
+  <section id="tab-admin" class="hidden">
+    <div class="card"><div class="row"><h2 style="flex:1">👑 ADM — usuários e fichas</h2>
+      <button class="small ghost" onclick="loadAdminUsers()">Atualizar</button></div>
+      <p class="muted">Só a sua conta vê esta aba. Todos os usuários do site com as fichas de cada um, pra acompanhar em só leitura.</p>
+      <div class="row"><input id="adminSearch" placeholder="Buscar usuário ou personagem..." style="flex:1"
+        oninput="renderAdminUsers()"></div>
+      <p class="muted" id="adminTotals"></p>
+      <div id="adminUsers"></div>
     </div>
   </section>
 
