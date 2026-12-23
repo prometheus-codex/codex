@@ -1,4 +1,4 @@
-// CODEX — área do mestre: segredos por campanha.
+// CODEX — Escudo do mestre: segredos, iniciativa e encontro por campanha.
 // Segurança: tudo aqui só sai do servidor para o dono/admin da campanha
 // (mapServer.isOwner). Jogador comum recebe, no máximo, o que o mestre
 // revelou explicitamente — e mesmo o revelado vai filtrado (sem PV/CA
@@ -33,6 +33,12 @@ function ensureGm(campaign) {
   if (!Array.isArray(campaign.gmInitiative.entries)) campaign.gmInitiative.entries = [];
   campaign.gmInitiative.turnIndex = num(campaign.gmInitiative.turnIndex, 0, 0, 10000);
   campaign.gmInitiative.round = num(campaign.gmInitiative.round, 1, 1, 10000);
+  if (!campaign.gmInitiative.posted || typeof campaign.gmInitiative.posted !== 'object') {
+    campaign.gmInitiative.posted = null;
+  }
+  if (!campaign.gmInitiative.encounter || typeof campaign.gmInitiative.encounter !== 'object') {
+    campaign.gmInitiative.encounter = null;
+  }
   return campaign;
 }
 function isGm(campaign, user) { return mapServer.isOwner(campaign, user); }
@@ -64,6 +70,7 @@ function gmView(campaign, characters, users) {
     secretRolls: campaign.gmSecretRolls.slice().reverse(),
     initiative: campaign.gmInitiative,
     party: partySummary(campaign, characters, users),
+    passwordSet: !!campaign.gmPasswordHash,
     conditions: CONDITIONS
   };
 }
@@ -79,7 +86,16 @@ function revealedView(campaign) {
     status: n.hpCurrent <= 0 ? 'caído' : n.hpCurrent < n.hpMax ? 'ferido' : 'ileso',
     revealedAt: n.revealedAt || null
   }));
-  return { campaignId: campaign.id, campaignName: campaign.name, notes, npcs };
+  // Iniciativa só aparece pro jogador depois que o mestre POSTA.
+  // Participante secreto entra como "criatura oculta", sem nome nem total.
+  const posted = campaign.gmInitiative.posted;
+  const initiative = posted ? {
+    round: posted.round, postedAt: posted.postedAt,
+    entries: (posted.entries || []).map(e => e.secret
+      ? { name: 'Criatura oculta', total: null, current: !!e.current }
+      : { name: e.name, total: e.total, current: !!e.current })
+  } : null;
+  return { campaignId: campaign.id, campaignName: campaign.name, notes, npcs, initiative };
 }
 
 // ---------- Notas secretas ----------
@@ -235,12 +251,42 @@ function partyAction(campaign, characters, input) {
   return { error: 'Ação de grupo desconhecida.', code: 400 };
 }
 
-// ---------- Iniciativa da cena (só o mestre vê) ----------
+// ---------- Iniciativa da cena (Escudo do mestre) ----------
+// A ordem guardada é a ordem real dos turnos; a tela gira a lista a
+// partir de quem está agindo: ao avançar, quem já foi vai pro fim da
+// lista visual e o próximo sobe pro topo, mantendo a rodada.
+function iniCmp(a, b) {
+  return (b.total - a.total) || (b.bonus - a.bonus) || a.name.localeCompare(b.name);
+}
+function currentId(ini) {
+  const e = ini.entries[ini.turnIndex];
+  return e ? e.id : null;
+}
+function keepCurrent(ini, id) {
+  const i = ini.entries.findIndex(e => e.id === id);
+  ini.turnIndex = i >= 0 ? i : 0;
+}
+function insertEntry(ini, entry) {
+  const cur = currentId(ini);
+  let pos = ini.entries.findIndex(e => iniCmp(entry, e) < 0);
+  if (pos < 0) pos = ini.entries.length;
+  ini.entries.splice(pos, 0, entry);
+  if (cur) keepCurrent(ini, cur);
+  return entry;
+}
 function sortInitiative(campaign) {
   const ini = campaign.gmInitiative;
-  ini.entries.sort((a, b) => (b.total - a.total) || (b.bonus - a.bonus) || a.name.localeCompare(b.name));
-  if (ini.turnIndex >= ini.entries.length) ini.turnIndex = 0;
+  const cur = currentId(ini);
+  ini.entries.sort(iniCmp);
+  keepCurrent(ini, cur);
 }
+// Ordem como a tela mostra: começa em quem está agindo e gira.
+function displayOrder(ini) {
+  if (!ini.entries.length) return [];
+  const i = Math.min(ini.turnIndex, ini.entries.length - 1);
+  return ini.entries.slice(i).concat(ini.entries.slice(0, i));
+}
+
 function initiativeAction(campaign, characters, users, input, rollD20) {
   ensureGm(campaign);
   const ini = campaign.gmInitiative;
@@ -257,38 +303,222 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
       entries.push({ id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
         bonus: n.initiativeBonus, total: rollD20() + n.initiativeBonus, secret: !n.revealed });
     }
-    ini.entries = entries.slice(0, LIMITS.initiative);
-    ini.turnIndex = 0; ini.round = 1;
-    sortInitiative(campaign);
+    ini.entries = entries.slice(0, LIMITS.initiative).sort(iniCmp);
+    ini.turnIndex = 0; ini.round = 1; ini.posted = null; ini.encounter = null;
     return { initiative: ini };
   }
   if (action === 'add') {
+    // Mais espaços: participante livre, NPC do escudo ou personagem ligado.
     if (ini.entries.length >= LIMITS.initiative) return { error: 'Limite de iniciativa.', code: 400 };
-    const bonus = num(input.bonus, 0, -10, 30);
-    ini.entries.push({ id: newId('ini'), kind: 'manual', refId: null,
-      name: str(input.name, 80).trim() || 'Sem nome', bonus,
-      total: input.total != null ? num(input.total, 0, -50, 100) : rollD20() + bonus,
-      secret: !!input.secret });
-    sortInitiative(campaign);
+    let kind = 'manual', refId = null, name = str(input.name, 80).trim(),
+      bonus = num(input.bonus, 0, -10, 30), secret = !!input.secret;
+    if (input.kind === 'npc') {
+      const n = campaign.gmNpcs.find(x => x.id === String(input.refId || ''));
+      if (!n) return { error: 'NPC não encontrado.', code: 404 };
+      kind = 'npc'; refId = n.id; name = name || n.name;
+      if (input.bonus == null) bonus = n.initiativeBonus;
+      if (input.secret == null) secret = !n.revealed;
+    } else if (input.kind === 'character') {
+      const p = partySummary(campaign, characters, users)
+        .find(x => x.id === Number(input.refId));
+      if (!p) return { error: 'Personagem não está ligado a esta campanha.', code: 404 };
+      kind = 'character'; refId = p.id; name = name || p.name;
+      if (input.bonus == null) bonus = p.initiativeBonus;
+      secret = false;
+    }
+    if (refId != null && ini.entries.some(e => e.kind === kind && e.refId === refId)) {
+      return { error: 'Esse participante já está na iniciativa.', code: 400 };
+    }
+    const entry = { id: newId('ini'), kind, refId, name: name || 'Sem nome', bonus,
+      total: input.total != null && input.total !== '' ? num(input.total, 0, -50, 100)
+        : rollD20() + bonus,
+      secret };
+    insertEntry(ini, entry);
+    return { initiative: ini, entry };
+  }
+  if (action === 'update') {
+    const e = ini.entries.find(x => x.id === String(input.id || ''));
+    if (!e) return { error: 'Participante não encontrado.', code: 404 };
+    if (input.name != null) e.name = str(input.name, 80).trim() || e.name;
+    if (input.total != null && input.total !== '') e.total = num(input.total, e.total, -50, 100);
+    if (input.bonus != null && input.bonus !== '') e.bonus = num(input.bonus, e.bonus, -10, 30);
+    if (input.secret != null && e.kind !== 'character') e.secret = !!input.secret;
+    return { initiative: ini, entry: e };
+  }
+  if (action === 'move') {
+    const i = ini.entries.findIndex(e => e.id === String(input.id || ''));
+    if (i < 0) return { error: 'Participante não encontrado.', code: 404 };
+    const j = i + (input.dir === 'up' ? -1 : 1);
+    if (j < 0 || j >= ini.entries.length) return { initiative: ini };
+    const cur = currentId(ini);
+    const tmp = ini.entries[i]; ini.entries[i] = ini.entries[j]; ini.entries[j] = tmp;
+    keepCurrent(ini, cur);
     return { initiative: ini };
   }
+  if (action === 'reorder') {
+    // Arrastar na tela manda a nova ordem completa (ids).
+    const ids = Array.isArray(input.ids) ? input.ids.map(String) : [];
+    if (ids.length !== ini.entries.length ||
+        !ids.every(id => ini.entries.some(e => e.id === id))) {
+      return { error: 'Ordem inválida.', code: 400 };
+    }
+    const cur = currentId(ini);
+    ini.entries = ids.map(id => ini.entries.find(e => e.id === id));
+    keepCurrent(ini, cur);
+    return { initiative: ini };
+  }
+  if (action === 'sort') { sortInitiative(campaign); return { initiative: ini }; }
   if (action === 'remove') {
+    const cur = currentId(ini);
     ini.entries = ini.entries.filter(e => e.id !== String(input.id || ''));
-    sortInitiative(campaign);
+    keepCurrent(ini, cur === String(input.id || '') ? null : cur);
     return { initiative: ini };
   }
-  if (action === 'next') {
+  if (action === 'next' || action === 'prev') {
     if (!ini.entries.length) return { error: 'Iniciativa vazia.', code: 400 };
-    ini.turnIndex++;
-    if (ini.turnIndex >= ini.entries.length) { ini.turnIndex = 0; ini.round++; }
+    if (action === 'next') {
+      ini.turnIndex++;
+      if (ini.turnIndex >= ini.entries.length) { ini.turnIndex = 0; ini.round++; }
+    } else {
+      ini.turnIndex--;
+      if (ini.turnIndex < 0) {
+        ini.turnIndex = ini.entries.length - 1;
+        ini.round = Math.max(1, ini.round - 1);
+      }
+    }
     return { initiative: ini };
   }
+  if (action === 'post') {
+    // Publica a ordem atual pros jogadores (vista revelada + feed).
+    // Participante secreto vai como "criatura oculta", sem nome/total.
+    if (!ini.entries.length) return { error: 'Monte a iniciativa antes de postar.', code: 400 };
+    ini.posted = {
+      round: ini.round, postedAt: new Date().toISOString(),
+      entries: displayOrder(ini).map((e, i) => ({
+        name: e.name, total: e.total, secret: !!e.secret, current: i === 0 }))
+    };
+    const visible = ini.posted.entries.map(e => e.secret
+      ? 'criatura oculta' : e.name + ' (' + e.total + ')');
+    return { initiative: ini, posted: ini.posted,
+      feedDetail: 'Rodada ' + ini.round + ': ' + visible.join(' → '),
+      feedTotal: ini.posted.entries.find(e => !e.secret)
+        ? ini.posted.entries.find(e => !e.secret).total : 0 };
+  }
+  if (action === 'unpost') { ini.posted = null; return { initiative: ini }; }
   if (action === 'clear') {
     ini.entries = []; ini.turnIndex = 0; ini.round = 1;
+    ini.posted = null; ini.encounter = null;
     return { initiative: ini };
   }
   return { error: 'Ação de iniciativa desconhecida.', code: 400 };
 }
 
+// ---------- Encontro: pedir iniciativa de cada personagem ----------
+// O mestre inicia, cada jogador recebe o pedido e rola com um toque;
+// o resultado entra ordenado na iniciativa do escudo. NPCs vivos podem
+// entrar rolados pelo servidor. Quem não responder, o mestre rola por
+// ele com "rolar pelos que faltam" (ou já inicia em modo automático).
+function encounterRoll(campaign, req, rollD20, auto) {
+  const ini = campaign.gmInitiative;
+  const die = rollD20();
+  req.die = die;
+  req.total = die + req.bonus;
+  req.status = auto ? 'auto' : 'rolled';
+  req.at = new Date().toISOString();
+  insertEntry(ini, { id: newId('ini'), kind: 'character', refId: req.characterId,
+    name: req.characterName, bonus: req.bonus, total: req.total, secret: false });
+  const enc = ini.encounter;
+  if (enc && enc.requests.every(r => r.status !== 'pending')) {
+    enc.status = 'done';
+    ini.turnIndex = 0; ini.round = 1;
+    sortInitiative(campaign);
+    ini.turnIndex = 0;
+  }
+  return req;
+}
+function startEncounter(campaign, characters, users, input, rollD20) {
+  ensureGm(campaign);
+  const ini = campaign.gmInitiative;
+  const party = partySummary(campaign, characters, users);
+  if (!party.length) return { error: 'Nenhum personagem ligado a esta campanha.', code: 400 };
+  ini.entries = []; ini.turnIndex = 0; ini.round = 1; ini.posted = null;
+  if (input.includeNpcs !== false) {
+    for (const n of campaign.gmNpcs) {
+      if (n.hpCurrent <= 0) continue;
+      insertEntry(ini, { id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
+        bonus: n.initiativeBonus, total: rollD20() + n.initiativeBonus,
+        secret: !n.revealed });
+    }
+  }
+  ini.encounter = {
+    id: newId('enc'), startedAt: new Date().toISOString(), status: 'collecting',
+    requests: party.map(p => ({
+      characterId: p.id, characterName: p.name, ownerId: p.ownerId,
+      ownerName: p.ownerName, bonus: p.initiativeBonus,
+      status: 'pending', die: null, total: null, at: null }))
+  };
+  const feedRolls = [];
+  if (input.auto) {
+    for (const req of ini.encounter.requests) {
+      encounterRoll(campaign, req, rollD20, true);
+      feedRolls.push(req);
+    }
+  }
+  return { initiative: ini, feedRolls };
+}
+function rollRemaining(campaign, rollD20) {
+  ensureGm(campaign);
+  const enc = campaign.gmInitiative.encounter;
+  if (!enc) return { error: 'Nenhum encontro em andamento.', code: 400 };
+  const feedRolls = [];
+  for (const req of enc.requests) {
+    if (req.status !== 'pending') continue;
+    encounterRoll(campaign, req, rollD20, true);
+    feedRolls.push(req);
+  }
+  return { initiative: campaign.gmInitiative, feedRolls };
+}
+function cancelEncounter(campaign) {
+  ensureGm(campaign);
+  campaign.gmInitiative.encounter = null;
+  return { initiative: campaign.gmInitiative };
+}
+// Pedidos pendentes dos personagens DESTE jogador (só os dele).
+function pendingRequests(campaigns, user) {
+  const out = [];
+  for (const camp of campaigns || []) {
+    ensureGm(camp);
+    const enc = camp.gmInitiative.encounter;
+    if (!enc || enc.status !== 'collecting') continue;
+    for (const req of enc.requests) {
+      if (req.status === 'pending' && req.ownerId === user.id) {
+        out.push({ campaignId: camp.id, campaignName: camp.name,
+          characterId: req.characterId, characterName: req.characterName,
+          bonus: req.bonus });
+      }
+    }
+  }
+  return out;
+}
+// O jogador rola a própria iniciativa: servidor confere dono e vínculo.
+function answerEncounter(campaign, characters, users, user, characterId, rollD20) {
+  ensureGm(campaign);
+  const enc = campaign.gmInitiative.encounter;
+  if (!enc || enc.status !== 'collecting') {
+    return { error: 'Nenhum pedido de iniciativa aberto nesta campanha.', code: 400 };
+  }
+  const req = enc.requests.find(r => r.characterId === Number(characterId));
+  if (!req) return { error: 'Este personagem não foi chamado neste encontro.', code: 404 };
+  if (req.ownerId !== user.id) return { error: 'Só o dono do personagem rola por ele.', code: 403 };
+  if (req.status !== 'pending') return { error: 'Iniciativa já rolada para este personagem.', code: 400 };
+  const stillLinked = partySummary(campaign, characters, users)
+    .some(p => p.id === req.characterId);
+  if (!stillLinked) return { error: 'Personagem não está mais ligado à campanha.', code: 400 };
+  encounterRoll(campaign, req, rollD20, false);
+  return { request: req, initiative: campaign.gmInitiative };
+}
+
 module.exports = { LIMITS, CONDITIONS, ensureGm, isGm, gmView, revealedView,
-  saveNote, noteAction, saveNpc, npcAction, addSecretRoll, partyAction, initiativeAction };
+  saveNote, noteAction, saveNpc, npcAction, addSecretRoll, partyAction,
+  initiativeAction, startEncounter, rollRemaining, cancelEncounter,
+  pendingRequests, answerEncounter, displayOrder };
