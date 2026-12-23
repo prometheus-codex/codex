@@ -144,12 +144,24 @@ function slotsFor(className, level) {
   return row.map((max, i) => ({ level: i + 1, max, used: 0 }));
 }
 function rollExpr(expr) {
-  const m = String(expr).trim().toLowerCase().match(/^(\d*)d(\d+)\s*([+-]\s*\d+)?$/);
-  if (!m) return null;
-  const n = Math.min(100, parseInt(m[1] || '1', 10)), sides = parseInt(m[2], 10);
-  const bonus = m[3] ? parseInt(m[3].replace(/\s/g, ''), 10) : 0;
-  const dice = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * sides));
-  return { dice, bonus, total: dice.reduce((a, b) => a + b, 0) + bonus, sides };
+  // Aceita vários termos: 2d6+3, 1d8+1d6+5 (dano do Golpe Certeiro), 1d20-1.
+  const clean = String(expr).trim().toLowerCase().replace(/\s+/g, '');
+  if (!/^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/.test(clean)) return null;
+  const terms = clean.match(/[+-]?(\d*d\d+|\d+)/g) || [];
+  if (!terms.some(t => t.includes('d'))) return null;
+  const dice = []; let bonus = 0, total = 0, sides = 0;
+  for (const t of terms) {
+    const sign = t.startsWith('-') ? -1 : 1;
+    const body = t.replace(/^[+-]/, '');
+    const dm = body.match(/^(\d*)d(\d+)$/);
+    if (dm) {
+      const n = Math.min(100, parseInt(dm[1] || '1', 10));
+      sides = parseInt(dm[2], 10);
+      if (sides < 2 || sides > 1000) return null;
+      for (let i = 0; i < n; i++) { const v = 1 + Math.floor(Math.random() * sides); dice.push(sign * v); total += sign * v; }
+    } else { const v = sign * parseInt(body, 10); bonus += v; total += v; }
+  }
+  return { dice, bonus, total, sides };
 }
 
 // Extração de texto de PDF sem dependência: descomprime streams FlateDecode e coleta strings Tj/TJ.
