@@ -293,6 +293,67 @@
   }
 
   // ---------- Meu perfil ----------
+  // Seletor de moldura compartilhado: o mesmo desenho/prévia no
+  // perfil (aba Conversas) e nas Configurações, salvando do mesmo
+  // jeito (pickFrame -> /api/social/profile). A épica Chamas de
+  // Prometeu só entra via framesForMe(), ou seja, só pro ADM — nos
+  // dois lugares (e o servidor recusa pros outros de qualquer forma).
+  function framePickerHtml() {
+    return '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
+      '<p class="muted" style="margin:0 0 8px">Uma aura ao redor da sua foto, ' +
+      'pra diferenciar e brincar. Aparece no perfil, nas conversas, nos grupos e na busca.</p>' +
+      '<div class="soc-frame-grid">' + framesForMe().map(function (f) {
+        var preview = Object.assign({}, myProfile, { frame: f.id });
+        var on = (myProfile.frame || '') === f.id;
+        return '<button type="button" class="soc-frame-pick' +
+          (f.epic ? ' soc-frame-pick-epic' : '') +
+          (on ? ' on' : '') + '" data-soc-frame="' + f.id +
+          '" aria-pressed="' + (on ? 'true' : 'false') +
+          '" title="' + esc(f.label) + '">' + avatarHtml(preview) +
+          '<span>' + f.icon + ' ' + esc(f.label) + (on ? ' ✓' : '') + '</span></button>';
+      }).join('') + '</div></div>';
+  }
+  function bindFramePicker(box) {
+    box.querySelectorAll('[data-soc-frame]').forEach(function (b) {
+      b.onclick = function () { pickFrame(b.dataset.socFrame); };
+    });
+  }
+  // A escolha das molduras também nas Configurações (⚙️), além do
+  // perfil. Sem login, só avisa; logado sem perfil carregado ainda,
+  // busca uma vez e desenha. Não redesenha no poll, pra não trocar
+  // o botão debaixo do dedo de quem está escolhendo.
+  var settingsFramesLoading = false;
+  function renderSettingsFrames() {
+    var box = el('settingsFrames');
+    if (!box) return;
+    if (!loggedIn()) {
+      box.innerHTML = '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
+        '<p class="muted" style="margin:0">Entre na sua conta pra escolher a ' +
+        'moldura/aura da sua foto de perfil.</p></div>';
+      return;
+    }
+    if (!myProfile) {
+      box.innerHTML = '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
+        '<p class="muted" style="margin:0">Carregando seu perfil...</p></div>';
+      if (!settingsFramesLoading) {
+        settingsFramesLoading = true;
+        loadChats(false).then(function () {
+          settingsFramesLoading = false;
+          renderSettingsFrames();
+        }).catch(function () {
+          settingsFramesLoading = false;
+          var b = el('settingsFrames');
+          if (b) b.innerHTML = '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
+            '<p class="muted" style="margin:0">Não consegui carregar seu perfil agora. ' +
+            'Feche e abra as Configurações pra tentar de novo.</p></div>';
+        });
+      }
+      return;
+    }
+    box.innerHTML = framePickerHtml();
+    bindFramePicker(box);
+  }
+  document.addEventListener('codex-settings-open', renderSettingsFrames);
   function renderMyProfile() {
     var box = el('socMyProfile');
     if (!box || !myProfile) return;
@@ -312,27 +373,16 @@
       (myProfile.avatarUrl
         ? '<button type="button" class="small ghost" id="socAvatarRemove">Remover foto</button>' : '') +
       '</div><div id="socProfileForm"></div>' +
-      '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
-      '<p class="muted" style="margin:0 0 8px">Uma aura ao redor da sua foto, ' +
-      'pra diferenciar e brincar. Aparece no perfil, nas conversas, nos grupos e na busca.</p>' +
-      '<div class="soc-frame-grid">' + framesForMe().map(function (f) {
-        var preview = Object.assign({}, myProfile, { frame: f.id });
-        return '<button type="button" class="soc-frame-pick' +
-          (f.epic ? ' soc-frame-pick-epic' : '') +
-          ((myProfile.frame || '') === f.id ? ' on' : '') + '" data-soc-frame="' + f.id +
-          '" title="' + esc(f.label) + '">' + avatarHtml(preview) +
-          '<span>' + f.icon + ' ' + esc(f.label) + '</span></button>';
-      }).join('') + '</div></div>' +
+      framePickerHtml() +
       '<div id="socDiscordBox" class="soc-discord-box">' +
       '<p class="muted" style="margin:0">🎮 Conferindo o vínculo com o Discord...</p></div>';
     el('socEditProfileBtn').onclick = showProfileForm;
     el('socAvatarInput').onchange = function () { uploadAvatar(this); };
     var rm = el('socAvatarRemove');
     if (rm) rm.onclick = removeAvatar;
-    box.querySelectorAll('[data-soc-frame]').forEach(function (b) {
-      b.onclick = function () { pickFrame(b.dataset.socFrame); };
-    });
+    bindFramePicker(box);
     renderDiscordBox();
+    renderSettingsFrames(); // Configurações acompanham o perfil
   }
   async function pickFrame(frame) {
     if ((myProfile.frame || '') === frame) return;
@@ -340,6 +390,7 @@
       var r = await api('/api/social/profile', { frame: frame });
       myProfile = r.profile;
       renderMyProfile();
+      renderSettingsFrames();
       loadChats(false);
     } catch (e) { alert(e.message); }
   }
@@ -950,6 +1001,7 @@
     renderNotifyBox();
   }
 
+  renderSettingsFrames(); // estado inicial (antes do login: só o aviso)
   // Pra aba ADM mostrar o avatar com a mesma moldura.
   window.avatarFrameHtml = avatarHtml;
   window.SocialPanel = {
