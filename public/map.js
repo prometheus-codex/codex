@@ -498,6 +498,7 @@
         </span>
         <span class="map-top-btns">
           <label class="btnlike small hidden" id="mapImageBtn" style="cursor:pointer;margin:0" title="Importar uma imagem do aparelho como fundo deste canal do mapa">🖼 Imagem<input id="mapImageFile" type="file" accept="image/*" class="hidden"></label>
+          <button class="small ghost hidden" id="mapPresentImage" title="Mostrar a imagem deste canal em pop-up pra todos da campanha">📣 Apresentar</button>
           <button class="small ghost" data-mappanel="ai">✨ Mapa IA</button>
           <button class="small ghost" data-mappanel="add">+ Token</button>
           <button class="small ghost" data-mappanel="settings">Grade</button>
@@ -534,6 +535,12 @@
     overlay.querySelectorAll('[data-mappanel]').forEach(b => b.onclick = () => togglePanel(b.dataset.mappanel));
     const mapFile = overlay.querySelector('#mapImageFile');
     if (mapFile) mapFile.onchange = () => { if (mapFile.files[0]) uploadMapImage(mapFile.files[0]); mapFile.value = ''; };
+    overlay.querySelector('#mapPresentImage').onclick = () => {
+      if (M.image && M.image.id && window.PresentPanel) {
+        PresentPanel.presentTopic(M.campaignId, M.image.id,
+          M.channelName || 'Mapa', 'Imagem do canal ' + (M.channelName || '') + '.');
+      }
+    };
     overlay.querySelector('#mapChannelSel').onchange = e => switchChannel(e.target.value);
     overlay.querySelector('#mapFollow').onclick = () => switchChannel(M.activeChannelId, true);
     overlay.querySelector('#mapChannelAdd').onclick = channelCreate;
@@ -698,6 +705,8 @@
       hideBtn.title = hidden ? 'Liberar este canal pros jogadores' : 'Ocultar este canal dos jogadores (preparar cenário)';
     }
     ownerOnly.forEach(q => { const b = overlay && overlay.querySelector(q); if (b) b.classList.toggle('hidden', !M.isOwner); });
+    const presentBtn = overlay && overlay.querySelector('#mapPresentImage');
+    if (presentBtn) presentBtn.classList.toggle('hidden', !(M.isOwner && M.image && M.image.id));
     titleEl.textContent = 'Mapa · ' + M.campaignName + (M.channelName ? ' · ' + M.channelName : '');
   }
   function maybeFollowMaster(d) {
@@ -728,6 +737,7 @@
     if (M.selectedId && !M.tokens.find(t => t.id === M.selectedId)) M.selectedId = null;
     if (M.selectedTemplateId && !M.templates.find(t => t.id === M.selectedTemplateId)) M.selectedTemplateId = null;
     setStatus('sincronizado');
+    updateChannels({}); // botão 📣 acompanha a imagem atual do canal
     renderPanel();
     requestDraw();
   }
@@ -885,7 +895,7 @@
       }
       M.ai.preview = null; M.panel = '';
       setStatus('mapa do canal atualizado com a imagem gerada');
-      renderPanel(); requestDraw();
+      updateChannels({}); renderPanel(); requestDraw();
     } catch (e) { M.ai.error = e.message; renderPanel(); }
   };
 
@@ -997,6 +1007,10 @@
             <img src="${esc(M.ai.preview.url)}" alt="Prévia do mapa gerado">
             <div class="row" style="margin-top:8px">
               <button class="small" onclick="mapAiUse()">Usar como mapa deste canal</button>
+              ${M.ai.preview.imageId && window.presentButtonHtml ? presentButtonHtml({
+                campaignId: M.campaignId, imageId: M.ai.preview.imageId,
+                title: M.channelName || 'Mapa gerado', caption: M.ai.description || '',
+                label: '📣 Apresentar pra mesa' }) : ''}
               <button class="small ghost" onclick="mapAiGenerate()">Gerar outra</button>
               <span class="muted">${M.ai.preview.w}×${M.ai.preview.h} · ${Math.round(M.ai.preview.bytes / 1024)} KB</span>
             </div></div>` : ''}`;
@@ -1025,6 +1039,11 @@
         ${M.isOwner ? `<div class="row" style="margin-top:8px">
           <label class="btnlike" style="cursor:pointer;margin:0">🖼 ${M.image ? 'Trocar' : 'Importar'} imagem do mapa<input id="mgFile" type="file" accept="image/*" class="hidden"></label>
           ${M.image ? '<button class="small ghost" onclick="mapRemoveImage()">Remover imagem</button>' : ''}
+          ${M.image && M.image.id && window.presentButtonHtml ? presentButtonHtml({
+            campaignId: M.campaignId, imageId: M.image.id,
+            title: M.channelName || 'Mapa',
+            caption: 'Imagem do canal ' + (M.channelName || '') + '.',
+            label: '📣 Apresentar imagem pra mesa' }) : ''}
           <span class="muted">a imagem é comprimida no celular (máx. 2048px) antes de enviar</span></div>`
         : '<p class="muted">Grade e imagem são do mestre; o encaixe é preferência sua.</p>'}`;
     } else if (M.tool === 'area') {
@@ -1074,6 +1093,14 @@
         </div>
         <div class="row" style="margin-top:8px">${colorSwatches(sel.color, 'mapTokenColor')}
           <button class="small" onclick="mapOpenTokenSheet('${sel.id}')">📋 Abrir ficha</button>
+          ${window.presentButtonHtml && sel.charId &&
+            (M.isOwner || (M.characters.find(c => c.id === sel.charId) || {}).mine)
+            ? presentButtonHtml({ campaignId: M.campaignId, characterId: sel.charId,
+                title: sel.name, label: '📣 Apresentar' })
+            : window.presentButtonHtml && sel.imageId &&
+              (M.isOwner || sel.ownerId === myId())
+              ? presentButtonHtml({ campaignId: M.campaignId, imageId: sel.imageId,
+                  title: sel.name, label: '📣 Apresentar' }) : ''}
           <button class="small ghost" onclick="mapSetTarget('${sel.id}')">🎯 Mirar neste</button>
           <button class="small" onclick="mapSaveToken()">Salvar</button>
           ${M.isOwner && (sel.monsterEn || sel.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${sel.id}')">${sel.revealed ? '🙈 Esconder ficha' : '👁 Revelar ficha'}</button>` : ''}
@@ -1356,7 +1383,7 @@
       const r = await api('/api/campaign-map/image', { campaignId: M.campaignId, channelId: M.channelId, image: null });
       M.version = r.version; M.imageVersion = r.imageVersion;
       M.image = null; M.imageEl = null;
-      fitView(); renderPanel(); requestDraw();
+      updateChannels({}); fitView(); renderPanel(); requestDraw();
     } catch (e) { setStatus(e.message); }
   };
 
@@ -1416,7 +1443,7 @@
       el.src = img.dataUrl;
       M.panel = '';
       setStatus('mapa atualizado · ' + img.w + '×' + img.h + ' · ' + Math.round(img.bytes / 1024) + ' KB');
-      renderPanel(); requestDraw();
+      updateChannels({}); renderPanel(); requestDraw();
     } catch (e) { setStatus(e.message); }
   }
 
@@ -1453,12 +1480,21 @@
     return t.imageId ? `<p style="margin:6px 0"><img src="/api/image/${esc(t.imageId)}" alt="Imagem de ${esc(t.name)}" style="width:${size || 96}px;height:${size || 96}px;object-fit:cover;border-radius:50%;border:3px solid var(--ink)"></p>` : '';
   }
   function tokenSheetFooter(t) {
-    const mine = typeof me !== 'undefined' && me && t.ownerId === me.id;
+    const linked = t.charId && M.characters.find(c => c.id === t.charId);
+    const mine = (typeof me !== 'undefined' && me && t.ownerId === me.id) ||
+      !!(linked && linked.mine);
     const conds = (t.conditions || []).filter(c => CONDITION_ICONS[c]);
     const condHtml = conds.length
       ? `<p style="margin:8px 0 0"><b>Condições:</b> ${conds.map(c => CONDITION_ICONS[c] + ' ' + esc(c)).join(' · ')}</p>` : '';
+    const presentBtn = window.presentButtonHtml && t.charId && (M.isOwner || mine)
+      ? presentButtonHtml({ campaignId: M.campaignId, characterId: t.charId,
+          title: t.name, label: '📣 Apresentar pra mesa' })
+      : window.presentButtonHtml && t.imageId && (M.isOwner || mine)
+        ? presentButtonHtml({ campaignId: M.campaignId, imageId: t.imageId,
+            title: t.name, label: '📣 Apresentar pra mesa' }) : '';
     if (!M.isOwner && !mine) return condHtml;
     return condHtml + `<div class="row" style="margin-top:10px">
+      ${presentBtn}
       <button class="small ghost" onclick="mapEditToken('${t.id}')">✏️ Editar token</button>
       ${M.isOwner && (t.monsterEn || t.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${t.id}')">${t.revealed ? '🙈 Esconder ficha dos jogadores' : '👁 Revelar ficha pros jogadores'}</button>` : ''}
       ${M.isOwner && t.monsterEn ? `<label class="btnlike small" style="cursor:pointer;margin:0">🖼 ${t.imageId ? 'Trocar imagem do monstro' : 'Enviar imagem do monstro'}<input type="file" accept="image/*" class="hidden" onchange="mapMonsterImage('${t.id}', this)"></label>

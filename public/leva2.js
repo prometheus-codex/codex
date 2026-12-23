@@ -240,7 +240,11 @@
         (h.text ? '<br>' + esc(h.text) : '') +
         (h.imageId ? '<br><img class="leva2-handout-img" src="/api/image/' + esc(h.imageId) + '" alt="">' : '') +
         '</span>' + (isOwner
-          ? '<span><button class="small ghost" onclick="Leva2.handoutDelete(\'' + h.id + '\')">Apagar</button></span>' : '') +
+          ? '<span class="row" style="margin:0">' +
+            (h.imageId && window.presentButtonHtml ? presentButtonHtml({
+              campaignId: campId, imageId: h.imageId, title: h.title,
+              caption: h.text || '', label: '📣 Apresentar pra mesa' }) : '') +
+            '<button class="small ghost" onclick="Leva2.handoutDelete(\'' + h.id + '\')">Apagar</button></span>' : '') +
         '</div>';
     }).join('') : '<p class="muted">' + (isOwner
       ? 'Nenhum handout enviado ainda.'

@@ -78,6 +78,8 @@
     var npcs = (d.npcs || []).map(function (n) {
       return '<div class="card gm-revealed-card"><h3>👤 ' + esc(n.name) +
         ' <span class="feat-badge">' + esc(n.status) + '</span></h3>' +
+        (n.imageId ? '<p style="margin:6px 0"><img src="/api/image/' + esc(n.imageId) +
+          '" alt="Imagem de ' + esc(n.name) + '" style="max-width:260px;width:100%;border:3px solid var(--ink);border-radius:8px"></p>' : '') +
         (n.description ? '<p style="white-space:pre-wrap;margin:0">' + esc(n.description) + '</p>' : '') + '</div>';
     }).join('');
     var ini = '';
@@ -154,6 +156,16 @@
       '<p style="margin:6px 0"><b>PV ' + n.hpCurrent + '/' + n.hpMax + '</b> · CA ' + n.armorClass +
       ' · iniciativa ' + (n.initiativeBonus >= 0 ? '+' : '') + n.initiativeBonus + '</p>' +
       '<div class="gm-hpbar"><span style="width:' + pct + '%"></span></div>' +
+      (n.imageId ? '<p style="margin:8px 0"><img src="/api/image/' + esc(n.imageId) +
+        '" alt="Imagem de ' + esc(n.name) + '" style="width:96px;height:96px;object-fit:cover;' +
+        'border-radius:50%;border:3px solid var(--ink)"></p>' : '') +
+      '<div class="row"><label class="btnlike small" style="cursor:pointer;margin:0">🖼 ' +
+        (n.imageId ? 'Trocar imagem do NPC' : 'Enviar imagem do NPC') +
+        '<input type="file" accept="image/*" class="hidden" onchange="GmPanel.npcImage(this)"></label>' +
+        (n.imageId ? '<button class="small ghost" onclick="GmPanel.npcImageRemove(this)">Remover imagem</button>' +
+          (window.presentButtonHtml ? presentButtonHtml({ campaignId: campId, npcId: n.id,
+            title: n.name, caption: n.publicNotes || '', label: '📣 Apresentar NPC pra mesa' }) : '') : '') +
+        '</div>' +
       '<div class="grid g3">' +
         '<div><label>PV atual</label><input class="gm-npc-hp" type="number" value="' + n.hpCurrent + '"></div>' +
         '<div><label>PV máximo</label><input class="gm-npc-hpmax" type="number" value="' + n.hpMax + '"></div>' +
@@ -191,6 +203,9 @@
       '<div class="row"><button class="small" onclick="GmPanel.openNpcSheet(' + c.id + ')">Abrir / editar ficha</button>' +
       '<button class="small ghost" onclick="GmPanel.npcSheetToMap(' + c.id + ')">♟ Token no mapa</button>' +
       '<button class="small ghost" onclick="GmPanel.npcSheetToInitiative(' + c.id + ')">⚔ Iniciativa</button>' +
+      ((c.portraitId || c.portrait) && window.presentButtonHtml
+        ? presentButtonHtml({ campaignId: campId, npcSheetId: c.id, title: c.name,
+            label: '📣 Apresentar NPC pra mesa' }) : '') +
       '<button class="small ghost" onclick="GmPanel.deleteNpcSheet(' + c.id + ')">Apagar</button></div>' +
       '</div></div></div>';
   }
@@ -216,12 +231,16 @@
     return d.party.map(function (p) {
       return '<div class="skill"><span><label style="display:inline;font-weight:normal;margin:0">' +
         '<input type="checkbox" class="gm-party-check" value="' + p.id + '" checked style="width:auto"> ' +
+        (window.portraitImg ? portraitImg(p, 'portrait-img portrait-chip') + ' ' : '') +
         '<b>' + esc(p.name) + '</b></label> <span class="muted">' + esc(p.className || '') + ' nível ' + p.level +
         ' · ' + esc(p.ownerName) + '</span><br><span class="muted">PV ' + p.hpCurrent + '/' + p.hpMax +
         (p.hpTemp ? ' (+' + p.hpTemp + ' temp)' : '') + ' · CA ' + p.armorClass +
         (p.conditions.length ? ' · ' + esc(p.conditions.join(', ')) : '') +
         (p.concentration ? ' · concentrando: ' + esc(p.concentration) : '') + '</span></span>' +
-        '<button class="small" onclick="viewCampSheet(' + campId + ',' + p.id + ')">👁 Ver ficha</button></div>';
+        '<span class="row" style="margin:0">' +
+        (p.portraitId && window.presentButtonHtml ? presentButtonHtml({
+          campaignId: campId, characterId: p.id, title: p.name, label: '📣 Apresentar' }) : '') +
+        '<button class="small" onclick="viewCampSheet(' + campId + ',' + p.id + ')">👁 Ver ficha</button></span></div>';
     }).join('') +
     '<div class="row"><input id="gmPartyAmt" type="number" value="1" min="0" style="width:90px" aria-label="Quantidade">' +
     '<button class="small" onclick="GmPanel.partyHp(\'damage\')">Dano em grupo</button>' +
@@ -455,9 +474,13 @@
       }
       var headRow = heading + '<div class="skill"><span>' + thumb + '<b>' + esc(m.pt) + '</b> ' +
         '<span class="muted">' + esc(m.tag) + (st ? ' · CA ' + st[0] + ' · PV ' + st[1] : '') +
-        '</span></span><button class="small ghost" onclick="GmPanel.bestiaryToggle(\'' +
+        '</span></span><span class="row" style="margin:0">' +
+        (imageId && window.presentButtonHtml ? presentButtonHtml({
+          campaignId: campId, imageId: imageId, title: m.pt, caption: m.summary,
+          label: '📣' }) : '') +
+        '<button class="small ghost" onclick="GmPanel.bestiaryToggle(\'' +
         esc(m.en).replace(/'/g, "\\'") + '\')">' +
-        (bestiaryOpen === m.en ? 'Fechar' : 'Ficha') + '</button></div>';
+        (bestiaryOpen === m.en ? 'Fechar' : 'Ficha') + '</button></span></div>';
       if (bestiaryOpen !== m.en) return headRow;
       var detail = '';
       if (imageId) {
@@ -488,7 +511,9 @@
         (imageId ? 'Trocar imagem do token' : 'Enviar imagem do token') +
         '<input type="file" accept="image/*" class="hidden" onchange="GmPanel.monsterImage(\'' + en + '\', this)"></label>' +
         (imageId ? '<button class="small ghost" onclick="GmPanel.monsterImageRemove(\'' + en + '\')">Remover imagem</button>' +
-          (window.PresentPanel ? '<button class="small ghost" onclick="PresentPanel.presentTopic(' + campId + ',\'' + imageId + '\',\'' + esc(m.pt).replace(/'/g, "\\'") + '\')">📣 Apresentar pra mesa</button>' : '') : '') +
+          (window.presentButtonHtml ? presentButtonHtml({ campaignId: campId,
+            imageId: imageId, title: m.pt, caption: m.summary,
+            label: '📣 Apresentar pra mesa' }) : '') : '') +
         '<span class="muted">vale pro token no mapa e pra esta ficha; sem imagem, fica o ícone do tipo</span></div>';
       detail += '<div class="row"><input id="gmBeastQty" type="number" value="1" min="1" max="20" ' +
         'style="width:64px" aria-label="Quantidade">' +
@@ -775,6 +800,33 @@
         attackName: c.val('gm-npc-atkname'), attackBonus: +c.val('gm-npc-atk'),
         damageExpr: c.val('gm-npc-dmg'), notes: c.val('gm-npc-notes'),
         publicNotes: c.val('gm-npc-public') } });
+    },
+    npcImage: function (input) {
+      var c = cardOf(input, 'data-npc');
+      var file = input.files && input.files[0];
+      input.value = '';
+      if (!file || !c.id) return;
+      var compress = window.compressPortrait
+        ? window.compressPortrait(file, { title: 'Imagem do NPC', defaultRatio: '1:1' })
+        : Promise.reject(new Error('Compressão de imagem indisponível.'));
+      compress.then(function (image) {
+        if (!image) return null; // cancelou no ajustador de proporção
+        // Salva o cartão antes, pra não perder edição ao recarregar.
+        return GmPanel.saveNpcSilent(c).then(function () {
+          return apiGm('/api/gm/npcs', { campaignId: campId, action: 'image',
+            id: c.id, image: image });
+        });
+      }).then(function (r) {
+        if (r) return reload();
+      }).catch(fail);
+    },
+    npcImageRemove: function (btn) {
+      var c = cardOf(btn, 'data-npc');
+      if (!confirm('Remover a imagem deste NPC?')) return;
+      GmPanel.saveNpcSilent(c).then(function () {
+        return apiGm('/api/gm/npcs', { campaignId: campId, action: 'image',
+          id: c.id, image: null });
+      }).then(reload).catch(fail);
     },
     npcHp: function (btn, sign) {
       var c = cardOf(btn, 'data-npc');

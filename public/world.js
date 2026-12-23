@@ -43,7 +43,11 @@
       (d.imageId ? '<p><img class="world-img" src="/api/image/' + esc(d.imageId) + '" alt="Imagem do tópico"></p>' : '') +
       '<div class="row"><label class="btnlike">🖼 ' + (d.imageId ? 'Trocar imagem' : 'Enviar imagem') +
       '<input type="file" accept="image/*" class="hidden" onchange="WorldPanel.uploadImage(this)"></label>' +
-      (d.imageId ? '<button type="button" class="ghost small" onclick="WorldPanel.removeImage()">Remover imagem</button>' : '') + '</div>' +
+      (d.imageId ? '<button type="button" class="ghost small" onclick="WorldPanel.removeImage()">Remover imagem</button>' +
+        (window.presentButtonHtml ? presentButtonHtml({ campaignId: campId,
+          imageId: d.imageId, title: d.title || 'World Building',
+          caption: String(d.text || '').slice(0, 500),
+          label: '📣 Apresentar imagem pra mesa' }) : '') : '') + '</div>' +
       '<label style="font-weight:normal"><input type="checkbox" id="worldHidden" style="width:auto"' + (d.hidden ? ' checked' : '') +
       '> 🔒 Oculto / rascunho — jogadores não veem até você publicar</label>' +
       '<div class="row" style="margin-top:8px"><button onclick="WorldPanel.save()">Salvar tópico</button>' +
@@ -57,8 +61,10 @@
         '<button class="small" onclick="WorldPanel.edit(\'' + t.id + '\')">✏️ Editar</button>' +
         '<button class="small ghost" onclick="WorldPanel.toggle(\'' + t.id + '\')">' +
           (t.hidden ? '👁 Publicar' : '🙈 Ocultar') + '</button>' +
-        (t.imageId && window.PresentPanel
-          ? '<button class="small ghost" onclick="PresentPanel.presentTopic(' + campId + ',\'' + t.imageId + '\',\'' + esc(t.title).replace(/'/g, "\\'") + '\')">📣 Apresentar imagem</button>' : '') +
+        (t.imageId && window.presentButtonHtml
+          ? presentButtonHtml({ campaignId: campId, imageId: t.imageId,
+              title: t.title, caption: String(t.text || '').slice(0, 500),
+              label: '📣 Apresentar imagem pra mesa' }) : '') +
         '<button class="small ghost" onclick="WorldPanel.del(\'' + t.id + '\')">Apagar</button></div>';
     }
     return '<article class="card world-topic' + (t.hidden ? ' world-hidden' : '') + '">' +

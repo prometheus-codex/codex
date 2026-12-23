@@ -16,6 +16,10 @@ window.portraitImg = (c, cls) => {
   return src ? `<img class="${cls || 'portrait-img'}" src="${esc(src)}" alt="Retrato de ${esc(c.name)}">`
     : `<span class="${cls || 'portrait-img'} portrait-initial" aria-hidden="true">${esc((c.name || '?').slice(0, 1).toUpperCase())}</span>`;
 };
+// Botão 📣 apresentar (pop-up pra mesa): HTML vem de present.js;
+// o clique é delegado lá. Sem present.js, nenhum botão quebrado.
+window.presentButtonHtml = opts =>
+  window.PresentPanel ? PresentPanel.buttonHtml(opts) : '';
 // Retrato no aparelho: abre o ajustador de proporção (padrão quadrada
 // 1:1, até 512px, WebP/JPEG). Cancelar devolve null e nada é enviado.
 async function compressPortrait(file, opts) {
@@ -164,7 +168,8 @@ async function refresh() {
     <p class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · CA ${ch.armorClass} · PV ${ch.hpCurrent}/${ch.hpMax}</p>
     <div class="row"><button class="small" onclick="openSheet(${ch.id})">Abrir ficha</button>
     <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(ch) ? 'Trocar foto' : 'Foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${ch.id}, this)"></label>
-    ${portraitSrc(ch) ? `<button class="small ghost" onclick="portraitRemove(${ch.id})">Remover foto</button>` : ''}
+    ${portraitSrc(ch) ? `<button class="small ghost" onclick="portraitRemove(${ch.id})">Remover foto</button>
+    ${presentButtonHtml({ characterId: ch.id, title: ch.name, label: '📣 Mostrar pra mesa' })}` : ''}
     <button class="small ghost" onclick="exportCharacterJson(${ch.id})" title="Baixar backup JSON desta ficha">⬇ JSON</button>
     <button class="small ghost" onclick="delChar(${ch.id})">Apagar</button></div></div></div>`).join('')
     : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
@@ -556,6 +561,16 @@ function renderSheet() {
   if (c.acMode === 'auto') c.armorClass = der.ac.value;
   const prof = c.proficiencyBonus;
   const sec = sectionState(c.id);
+  // 📣 na ficha: NPC do mestre, personagem próprio ou ficha do grupo
+  // aberta pelo mestre da campanha (ADM acompanhando não apresenta).
+  const activeCamp = campaigns.find(x => x.id === activeCampaign);
+  const presentBtn = !portraitSrc(c) ? '' : c.npcSheet
+    ? presentButtonHtml({ campaignId: c.npcCampaignId, npcSheetId: c.id,
+        title: c.name, label: '📣 Apresentar NPC pra mesa' })
+    : (!c.readonly || (activeCamp && activeCamp.isOwner && activeCamp.mine !== false))
+      ? presentButtonHtml({ campaignId: activeCampaign, characterId: c.id,
+          title: c.name, label: '📣 Mostrar pra mesa' })
+      : '';
   (window.__sheetBody || $('sheet')).innerHTML = `<div class="card">
     <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}${c.npcSheet ? ' <span class="feat-badge">NPC do mestre</span>' : ''}</h2>
       <button class="small ghost" onclick="rest('short')">Descanso curto</button>
@@ -570,6 +585,7 @@ function renderSheet() {
       <div class="row" style="margin-top:6px">
         <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(c) ? 'Trocar foto' : 'Enviar foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${c.id}, this)"></label>
         ${portraitSrc(c) ? `<button class="small ghost" onclick="portraitRemove(${c.id})">Remover foto</button>` : ''}
+        ${presentBtn}
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
       </div></div></div>
     <p class="muted">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
@@ -1071,6 +1087,9 @@ function renderCampRoom() {
       <p>${characters.length ? characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ')
         : '<span class="muted">Você ainda não tem personagem. Crie um na aba Personagens.</span>'}</p>
       <p class="muted">${linked.length ? 'Ligado(s): ' + linked.map(ch => esc(ch.name)).join(', ') + '. Personagem ligado aparece no mapa e rola pra esta campanha.' : 'Nenhum personagem seu ligado ainda — marque acima pra aparecer no mapa.'}</p>
+      ${linked.some(ch => portraitSrc(ch)) ? `<div class="row">${linked.filter(ch => portraitSrc(ch)).map(ch =>
+        presentButtonHtml({ campaignId: c.id, characterId: ch.id, title: ch.name,
+          label: '📣 Mostrar ' + ch.name + ' pra mesa' })).join('')}</div>` : ''}
     </div>
     ${c.isOwner ? `
     <div class="card" aria-label="Fichas do grupo">
@@ -1109,7 +1128,8 @@ function renderCampRoom() {
     </div>
     <div class="card" id="worldPanel" aria-label="World Building"></div>
     <div id="leva2Panel" aria-label="Mesa viva"></div>
-    ${c.isOwner && window.PresentPanel ? PresentPanel.senderHtml(c.id) : ''}
+    ${window.PresentPanel ? PresentPanel.senderHtml(c.id,
+      { isOwner: c.isOwner, characters: linked }) : ''}
     <div class="card"><h2>🎲 Rolagens e chat <span class="muted" id="feedTitle"></span></h2>
       <form class="row" onsubmit="return sendFeedChat(event)">
         <input id="feedChatInput" maxlength="1000" autocomplete="off" placeholder="Escrever pra mesa..." style="flex:1;min-width:180px">
@@ -1228,7 +1248,10 @@ async function loadCampSheets(campId) {
     <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
       <span class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · jogador: ${esc(ch.ownerName)}</span><br>
       <span class="muted">PV ${ch.hpCurrent}/${ch.hpMax}${ch.hpTemp ? ' (+' + ch.hpTemp + ' temp)' : ''} · CA ${ch.armorClass}${(ch.conditions || []).length ? ' · ' + esc(ch.conditions.join(', ')) : ''}${ch.concentration ? ' · concentrando: ' + esc(ch.concentration) : ''}</span></span>
-      <button class="small" onclick="viewCampSheet(${campId}, ${ch.id})">👁 Ver ficha</button></div>`).join('')
+      <span class="row" style="margin:0">${portraitSrc(ch) ? presentButtonHtml({
+        campaignId: campId, characterId: ch.id, title: ch.name,
+        label: '📣 Apresentar' }) : ''}
+      <button class="small" onclick="viewCampSheet(${campId}, ${ch.id})">👁 Ver ficha</button></span></div>`).join('')
     : '<p class="muted">Nenhum personagem ligado a esta campanha ainda.</p>';
 }
 window.viewCampSheet = async (campId, charId) => {

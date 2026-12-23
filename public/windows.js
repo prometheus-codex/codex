@@ -96,7 +96,18 @@
         `<div class="card char-card" style="margin:8px">${window.portraitImg ? portraitImg(c, 'portrait-img portrait-list') : ''}
          <div class="char-card-body"><h3>${esc(c.name)}</h3>
          <p class="muted">${esc(c.className)} nível ${c.level} · PV ${c.hpCurrent}/${c.hpMax} · CA ${c.armorClass}</p>
-         <button class="small" onclick="SheetWindows.focus(${id})">Focar esta ficha</button></div></div>`;
+         <div class="row"><button class="small" onclick="SheetWindows.focus(${id})">Focar esta ficha</button>
+         ${window.presentButtonHtml && (c.portraitId || c.portrait) && c.npcSheet
+           ? presentButtonHtml({ campaignId: c.npcCampaignId, npcSheetId: c.id,
+               title: c.name, label: '📣 Apresentar NPC' })
+           : window.presentButtonHtml && (c.portraitId || c.portrait) &&
+             ((typeof characters !== 'undefined' ? characters : []).some(x => x.id === c.id) ||
+              ((typeof campaigns !== 'undefined' ? campaigns : [])
+                .find(x => x.id === (typeof activeCampaign !== 'undefined' ? activeCampaign : null)) || {})
+                .mine === true)
+             ? presentButtonHtml({ campaignId: typeof activeCampaign !== 'undefined' ? activeCampaign : null,
+                 characterId: c.id, title: c.name, label: '📣 Apresentar' }) : ''}
+         </div></div></div>`;
     });
   }
 

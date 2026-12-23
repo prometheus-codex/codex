@@ -1,7 +1,9 @@
-// Apresentação de imagem do mestre: pop-up rápido na tela de todos os
-// jogadores da campanha (personagem, local, item...). Só o mestre envia
-// (upload ou imagem já hospedada). Fechar/minimizar é local: não afeta
-// os outros jogadores nem tira a imagem do ar — quem tira é o mestre.
+// Apresentação de imagem pra mesa: pop-up rápido na tela de todos os
+// jogadores da campanha (NPC, lugar, monstro, personagem...). O mestre
+// apresenta upload ou qualquer imagem salva que ele pode ver; jogador
+// apresenta a imagem do próprio personagem ligado à campanha (o
+// servidor confere a posse). Fechar/minimizar é local: não afeta os
+// outros nem tira do ar — tirar do ar é de quem enviou ou do mestre.
 (function () {
   var current = null;      // apresentação exibida agora
   var minimized = false;
@@ -30,20 +32,21 @@
       el.className = 'present-chip';
       el.innerHTML = '<button type="button" onclick="PresentPanel.reopen()" aria-label="Reabrir imagem apresentada">' +
         '<img src="/api/image/' + esc(p.imageId) + '" alt="">' +
-        '<span>' + esc(p.title || 'Imagem do mestre') + '</span></button>';
+        '<span>' + esc(p.title || 'Imagem apresentada') + '</span></button>';
       return;
     }
     el.className = 'present-overlay';
     el.innerHTML =
-      '<div class="present-card" role="dialog" aria-label="Imagem apresentada pelo mestre">' +
-      '<div class="present-head"><b>' + esc(p.title || 'Imagem do mestre') + '</b>' +
-      '<span class="muted">' + esc(p.campaignName || '') + '</span>' +
+      '<div class="present-card" role="dialog" aria-label="Imagem apresentada pra mesa">' +
+      '<div class="present-head"><b>' + esc(p.title || 'Imagem apresentada') + '</b>' +
+      '<span class="muted">' + esc(p.campaignName || '') +
+      (p.senderName ? ' · enviada por ' + esc(p.senderName) : '') + '</span>' +
       '<span style="flex:1"></span>' +
       '<button class="small ghost" onclick="PresentPanel.minimize()" aria-label="Minimizar">— Minimizar</button>' +
       '<button class="small ghost" onclick="PresentPanel.close()" aria-label="Fechar">✕ Fechar</button></div>' +
       '<img class="present-img" src="/api/image/' + esc(p.imageId) + '" alt="' + esc(p.title || 'Imagem apresentada') + '">' +
       (p.caption ? '<p class="present-caption">' + esc(p.caption) + '</p>' : '') +
-      (p.isOwner
+      (p.canClear || p.isOwner
         ? '<div class="row"><button class="small" onclick="PresentPanel.clear()">Tirar do ar pra todo mundo</button>' +
           '<span class="muted">Fechar/minimizar aqui só afeta a sua tela.</span></div>'
         : '') +
@@ -112,21 +115,97 @@
     return { dataUrl: dataUrl, w: dw, h: dh, name: file.name };
   }
 
+  function attr(v) { return esc(v == null ? '' : v); }
+  // Botão 📣 reutilizável (data-* + clique delegado abaixo): título e
+  // legenda com aspas não quebram o HTML/JS inline.
+  function buttonHtml(opts) {
+    opts = opts || {};
+    if (!opts.campaignId && !opts.characterId && !opts.npcSheetId && !opts.npcId) return '';
+    if (!opts.imageId && !opts.characterId && !opts.npcSheetId && !opts.npcId) return '';
+    return '<button type="button" class="small ghost present-send"' +
+      ' data-campaign-id="' + attr(opts.campaignId || '') + '"' +
+      ' data-image-id="' + attr(opts.imageId || '') + '"' +
+      ' data-character-id="' + attr(opts.characterId || '') + '"' +
+      ' data-npc-sheet-id="' + attr(opts.npcSheetId || '') + '"' +
+      ' data-npc-id="' + attr(opts.npcId || '') + '"' +
+      ' data-title="' + attr(opts.title || '') + '"' +
+      ' data-caption="' + attr(opts.caption || '') + '"' +
+      ' title="Mostrar esta imagem em pop-up pra todos da campanha">' +
+      esc(opts.label || '📣 Apresentar pra mesa') + '</button>';
+  }
+  function ownCharacter(charId) {
+    try {
+      return (typeof characters !== 'undefined' ? characters : [])
+        .find(function (c) { return c.id === Number(charId); }) || null;
+    } catch (e) { return null; }
+  }
+  function campaignName(campId) {
+    try {
+      var c = (typeof campaigns !== 'undefined' ? campaigns : [])
+        .find(function (x) { return x.id === Number(campId); });
+      return c ? c.name : ('campanha ' + campId);
+    } catch (e) { return 'campanha ' + campId; }
+  }
+  // Personagem em várias campanhas: pergunta pra qual mesa enviar.
+  // Sem campanha ligada: orienta a ligar antes (servidor também barra).
+  function chooseCampaign(charId, preferred) {
+    var ch = ownCharacter(charId);
+    var ids = ch && Array.isArray(ch.campaignIds) ? ch.campaignIds.slice() : [];
+    if (preferred && ids.indexOf(Number(preferred)) >= 0) return Number(preferred);
+    if (preferred && !ch) return Number(preferred); // ficha do grupo (mestre)
+    if (!ids.length) {
+      alert('Ligue este personagem a uma campanha antes de mostrar a imagem dele pra mesa.');
+      return null;
+    }
+    if (ids.length === 1) return ids[0];
+    var lines = ids.map(function (id, i) { return (i + 1) + ' — ' + campaignName(id); });
+    var answer = prompt('Mostrar a imagem de ' + (ch ? ch.name : 'personagem') +
+      ' pra qual campanha?\n' + lines.join('\n'), '1');
+    var n = parseInt(answer, 10);
+    return n >= 1 && n <= ids.length ? ids[n - 1] : null;
+  }
+  async function sendPayload(payload) {
+    await api('/api/present', payload);
+    poll();
+  }
+
   window.PresentPanel = {
     start: start,
     compressImage: compressImage,
-    // Caixa do mestre na sala da campanha: enviar imagem pra mesa toda.
-    senderHtml: function (campId) {
+    // Caixa na sala da campanha. Mestre: upload livre + tirar do ar.
+    // Jogador (e mestre com personagem ligado): mostrar o próprio
+    // personagem pra mesa, sem upload arbitrário.
+    senderHtml: function (campId, opts) {
+      opts = opts || {};
+      var chars = (opts.characters || []).filter(function (ch) {
+        return ch && (ch.portraitId || ch.portrait);
+      });
+      var charBtns = chars.length
+        ? '<div class="row" style="margin-top:8px">' + chars.map(function (ch) {
+            return buttonHtml({ campaignId: campId, characterId: ch.id,
+              title: ch.name, label: '📣 Mostrar ' + ch.name + ' pra mesa' });
+          }).join('') + '</div>'
+        : (opts.isOwner ? '' :
+          '<p class="muted">Ligue um personagem com foto a esta campanha pra poder mostrar a imagem dele pra mesa.</p>');
+      if (!opts.isOwner) {
+        return '<div class="card" aria-label="Mostrar meu personagem">' +
+          '<h2>📣 Mostrar meu personagem pra mesa</h2>' +
+          '<p class="muted">A imagem do seu personagem aparece em pop-up na tela de todos ' +
+          'da campanha. Cada um pode fechar ou minimizar na própria tela.</p>' +
+          charBtns + '</div>';
+      }
       return '<div class="card" aria-label="Apresentar imagem">' +
         '<h2>📣 Apresentar imagem pra mesa</h2>' +
-        '<p class="muted">Envie uma imagem (personagem, local, item...) e ela aparece em pop-up ' +
-        'na tela de todos os jogadores da campanha. Cada um pode fechar ou minimizar na própria tela.</p>' +
+        '<p class="muted">Envie uma imagem (NPC, lugar, item...) ou use o botão 📣 em qualquer ' +
+        'imagem salva — NPC, lugar do World Building, monstro, mapa, handout. Ela aparece em ' +
+        'pop-up na tela de todos da campanha; cada um fecha ou minimiza na própria tela.</p>' +
         '<label>Título (opcional)</label><input id="presentTitle" maxlength="120" placeholder="Ex.: A taverna do Corvo">' +
         '<label>Legenda (opcional)</label><input id="presentCaption" maxlength="500" placeholder="Ex.: É aqui que vocês acordam.">' +
         '<div class="row" style="margin-top:8px">' +
         '<label class="btnlike">🖼 Escolher imagem e apresentar' +
         '<input type="file" accept="image/*" class="hidden" onchange="PresentPanel.sendUpload(' + campId + ', this)"></label>' +
         '<button class="ghost" onclick="PresentPanel.clearCamp(' + campId + ')">Tirar imagem do ar</button></div>' +
+        charBtns +
         '<p class="err" id="presentErr"></p></div>';
     },
     sendUpload: async function (campId, input) {
@@ -144,17 +223,38 @@
         poll();
       } catch (e) { if (err) err.textContent = e.message; else alert(e.message); }
     },
-    // Imagem já hospedada (tópico do World Building, retrato de NPC/monstro...).
-    presentTopic: async function (campId, imageId, title) {
+    buttonHtml: buttonHtml,
+    // Imagem já hospedada (World Building, monstro, mapa, handout...).
+    presentTopic: async function (campId, imageId, title, caption) {
       try {
-        await api('/api/present', { campaignId: campId, imageId: imageId, title: title || '', caption: '' });
-        poll();
+        await sendPayload({ campaignId: campId, imageId: imageId,
+          title: title || '', caption: caption || '' });
       } catch (e) { alert(e.message); }
     },
     presentImage: async function (campId, imageId, title, caption) {
-      await api('/api/present', { campaignId: campId, imageId: imageId,
+      await sendPayload({ campaignId: campId, imageId: imageId,
         title: title || '', caption: caption || '' });
-      poll();
+    },
+    // Personagem: jogador só o próprio ligado; mestre também o do grupo.
+    presentCharacter: async function (campId, characterId, title, caption) {
+      var target = chooseCampaign(characterId, campId);
+      if (!target) return;
+      try {
+        await sendPayload({ campaignId: target, characterId: Number(characterId),
+          title: title || '', caption: caption || '' });
+      } catch (e) { alert(e.message); }
+    },
+    presentNpcSheet: async function (campId, npcSheetId, title, caption) {
+      try {
+        await sendPayload({ campaignId: campId, npcSheetId: Number(npcSheetId),
+          title: title || '', caption: caption || '' });
+      } catch (e) { alert(e.message); }
+    },
+    presentNpc: async function (campId, npcId, title, caption) {
+      try {
+        await sendPayload({ campaignId: campId, npcId: String(npcId),
+          title: title || '', caption: caption || '' });
+      } catch (e) { alert(e.message); }
     },
     clearCamp: async function (campId) {
       try { await api('/api/present', { campaignId: campId, action: 'clear' }); poll(); }
@@ -175,6 +275,24 @@
     minimize: function () { minimized = true; render(); },
     reopen: function () { minimized = false; render(); }
   };
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('.present-send') : null;
+    if (!btn) return;
+    var d = btn.dataset || {};
+    if (d.characterId) {
+      window.PresentPanel.presentCharacter(d.campaignId ? Number(d.campaignId) : null,
+        Number(d.characterId), d.title || '', d.caption || '');
+    } else if (d.npcSheetId) {
+      window.PresentPanel.presentNpcSheet(Number(d.campaignId), Number(d.npcSheetId),
+        d.title || '', d.caption || '');
+    } else if (d.npcId) {
+      window.PresentPanel.presentNpc(Number(d.campaignId), d.npcId,
+        d.title || '', d.caption || '');
+    } else if (d.imageId) {
+      window.PresentPanel.presentTopic(Number(d.campaignId), d.imageId,
+        d.title || '', d.caption || '');
+    }
+  });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start);
   } else start();
