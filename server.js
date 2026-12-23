@@ -12,6 +12,7 @@ const leva2Server = require('./leva2-server');
 const socialServer = require('./social-server');
 const discordServer = require('./discord-server');
 const { createLeva3 } = require('./leva3-server');
+const { createTormenta } = require('./tormenta-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 const spellDetails = require('./public/spell-details');
@@ -20,12 +21,16 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
-let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], homebrew: [], ordemSheets: [], seq: 1 };
+let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], homebrew: [], ordemSheets: [], tormentaSheets: [], seq: 1 };
 // Leva 3: tempo real SSE, chamada WebRTC (sinalização), ataque mirado,
 // homebrew e Ordem Paranormal. Funções passadas são declarações
 // (hoisted); o estado vai por getter porque initDb pode trocá-lo.
 const leva3 = createLeva3({ state: () => state, send, saveSoon,
   mapServer, gmServer, rollExpr });
+// Tormenta 20: fichas próprias separadas das de D&D; campanhas, mapa
+// e chat compartilhados (rolagem/conjuração caem no feed da campanha).
+const tormenta = createTormenta({ state: () => state, send, saveSoon,
+  mapServer, rollExpr, broadcast: (t, d) => leva3.broadcast(t, d) });
 let pgPool = null;
 // Imagens de mapa hospedadas fora do JSON do estado (tabela codex_images
 // no Postgres ou pasta codex-images/ ao lado do data.json).
@@ -159,6 +164,7 @@ async function initDb() {
       socialServer.purgeUser(state, target.id);
       state.homebrew = (state.homebrew || []).filter(x => x.ownerId !== target.id);
       state.ordemSheets = (state.ordemSheets || []).filter(x => x.ownerId !== target.id);
+      state.tormentaSheets = (state.tormentaSheets || []).filter(x => x.ownerId !== target.id);
       await save();
       console.log('ADMIN_RESET: conta ' + target.username + ' apagada (' + chars + ' personagens, ' + camps + ' campanhas). Cadastre-se de novo para nascer admin e remova ADMIN_RESET.');
     } else {
@@ -167,6 +173,7 @@ async function initDb() {
   }
   socialServer.ensureState(state);
   leva3.ensureState(state);
+  tormenta.ensureState(state);
   state.users.forEach(u => socialServer.ensureProfile(u));
   await imageStore.init();
   // Migração: mapas antigos guardavam a imagem em base64 dentro do estado.
@@ -503,7 +510,8 @@ function sanitizeSpellCast(raw) {
   return {
     name: str(raw.name, 80), displayName: str(raw.displayName, 180),
     level: Math.max(0, Math.min(9, parseInt(raw.level, 10) || 0)),
-    slotLevel: raw.slotLevel == null ? null : Math.max(0, Math.min(9, parseInt(raw.slotLevel, 10) || 0)),
+    slotLevel: raw.slotLevel == null ? null : Math.max(0, Math.min(99, parseInt(raw.slotLevel, 10) || 0)),
+    system: raw.system === 'tormenta20' ? 'tormenta20' : '',
     slotUsed: !!raw.slotUsed, freeUsed: !!raw.freeUsed,
     summary: str(raw.summary, 300), detail: str(raw.detail, 700),
     damage: str(raw.damage, 160), save: str(raw.save, 80),
@@ -941,6 +949,7 @@ async function handle(req, res) {
 
   // ---------- Leva 3: tempo real, chamada, combate, homebrew, Ordem ----------
   if (leva3.handle(req, res, p, url, body, me)) return;
+  if (tormenta.handle(req, res, p, url, body, me)) return;
 
   // ---------- Perfil e conversas privadas ----------
   // Cada conta tem perfil (nome, foto, bio); conversa 1x1 e grupos de
