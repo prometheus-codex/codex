@@ -9,6 +9,7 @@
 // envia só o que mudou (debounce no cliente), o servidor aplica sobre o
 // estado atual e incrementa a versão — ninguém sobrescreve o mapa do outro.
 'use strict';
+const crypto = require('crypto');
 
 const LIMITS = {
   tokens: 200, fog: 300, strokes: 300, strokePoints: 600,
@@ -170,8 +171,13 @@ function ensureChannels(campaign) {
 }
 function getChannel(campaign, channelId) {
   const channels = ensureChannels(campaign);
-  return channels.find(c => c.id === id(channelId)) ||
-    channels.find(c => c.id === campaign.activeChannelId) || channels[0];
+  const wanted = id(channelId);
+  if (wanted) {
+    // Canal informado que não existe é erro de quem chamou (escrita
+    // não pode cair calada no canal ativo e mexer no mapa errado).
+    return channels.find(c => c.id === wanted) || null;
+  }
+  return channels.find(c => c.id === campaign.activeChannelId) || channels[0];
 }
 // Lista de canais: jogador só vê canal liberado (não oculto); o mestre
 // vê todos, com a marca de oculto pra preparar cenário com antecedência.
@@ -191,7 +197,7 @@ function visibleChannel(campaign, user, channelId) {
   if (wanted && (owner || !wanted.hidden)) return wanted;
   const active = channels.find(c => c.id === campaign.activeChannelId);
   if (active && (owner || !active.hidden)) return active;
-  return channels.find(c => owner || !c.hidden) || channels[0];
+  return channels.find(c => !c.hidden) || active || channels[0];
 }
 // CRUD de canais (dono/admin). Retorna {channel?/removedImageId?} ou {error,code}.
 function channelAction(campaign, user, action, channelId, name) {
@@ -231,7 +237,13 @@ function channelAction(campaign, user, action, channelId, name) {
     if (campaign.mapChannels.length <= 1) return { error: 'A campanha precisa de pelo menos um canal.', code: 400 };
     const removedImageId = ch.image ? ch.image.id : null;
     campaign.mapChannels = campaign.mapChannels.filter(c => c.id !== ch.id);
-    if (campaign.activeChannelId === ch.id) campaign.activeChannelId = campaign.mapChannels[0].id;
+    if (campaign.activeChannelId === ch.id) {
+      // Novo ativo é o primeiro canal VISÍVEL (ativo oculto deixaria o
+      // grupo sem mapa); se todos estão ocultos, libera o primeiro.
+      const next = campaign.mapChannels.find(c => !c.hidden) || campaign.mapChannels[0];
+      next.hidden = false;
+      campaign.activeChannelId = next.id;
+    }
     touch();
     return { removedImageId, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign, user) };
   }
@@ -241,11 +253,17 @@ function prunePings(m) {
   const now = Date.now();
   m.pings = m.pings.filter(p => p && now - (p.at || 0) < 8000).slice(-LIMITS.pings);
 }
-function ensureCode(campaign) {
+function ensureCode(campaign, takenCodes) {
   if (!campaign.code) {
+    // Código de entrada é credencial: aleatório criptográfico e único
+    // entre as campanhas (takenCodes = códigos já usados nas outras).
+    const taken = new Set(takenCodes || []);
     const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
     let code = '';
-    for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    do {
+      code = '';
+      for (let i = 0; i < 6; i++) code += chars[crypto.randomInt(chars.length)];
+    } while (taken.has(code));
     campaign.code = code;
   }
   if (!Array.isArray(campaign.memberIds)) campaign.memberIds = [];
@@ -332,7 +350,20 @@ function sanitizeStroke(s, user) {
 // próprio personagem (incl. condições dele) e modelos de área próprios.
 function applyOps(campaign, user, ops, characters, channelId) {
   const m = getChannel(campaign, channelId);
+  if (!m) {
+    return { applied: 0, rejected: ['canal não encontrado'], version: 0,
+      channelId: null, error: 'Canal não encontrado.', code: 404 };
+  }
   const owner = isOwner(campaign, user);
+  // charId válido: ficha do próprio jogador, ou ficha ligada a esta
+  // campanha quando quem mexe é o mestre. Nunca ficha alheia solta.
+  const validCharId = charId => {
+    if (!charId) return true;
+    const linked = (characters || []).find(c => c.id === charId);
+    if (!linked) return false;
+    if (linked.ownerId === user.id) return true;
+    return owner && (linked.campaignIds || []).includes(campaign.id);
+  };
   if (m.hidden && !owner) {
     return { applied: 0, rejected: ['canal oculto do mestre'], version: m.version, channelId: m.id };
   }
@@ -347,7 +378,14 @@ function applyOps(campaign, user, ops, characters, channelId) {
         const linked = t.charId && (characters || []).find(c => c.id === t.charId);
         const ownChar = !!linked && linked.ownerId === user.id;
         if (!owner && !ownChar) { rejected.push('só o mestre adiciona tokens livres'); break; }
-        if (m.tokens.length >= LIMITS.tokens) { rejected.push('limite de tokens'); break; }
+        if (!validCharId(t.charId)) { rejected.push('personagem não pertence a você nem a esta campanha'); break; }
+        // Mesmo id de token de outro dono (inclusive oculto do mestre)
+        // não substitui: jogador só re-adiciona/atualiza o próprio.
+        const existing = m.tokens.find(x => x.id === t.id);
+        if (existing && !owner && (existing.ownerId !== user.id || existing.hidden)) {
+          rejected.push('já existe um token com esse id'); break;
+        }
+        if (!existing && m.tokens.length >= LIMITS.tokens) { rejected.push('limite de tokens'); break; }
         if (!owner) { t.hidden = false; t.locked = false; t.monsterEn = ''; t.npcId = ''; t.npcSheetId = null; t.revealed = false; t.imageId = ''; t.ac = null; t.resistances = []; t.vulnerabilities = []; t.immunities = []; }
         m.tokens = m.tokens.filter(x => x.id !== t.id);
         m.tokens.push(t); ok = true; break;
@@ -370,14 +408,19 @@ function applyOps(campaign, user, ops, characters, channelId) {
         // mesmo se foi o mestre quem colocou o token no mapa).
         const linkedChar = t.charId && (characters || []).find(c => c.id === t.charId);
         const mine = t.ownerId === user.id || (!!linkedChar && linkedChar.ownerId === user.id);
+        if (!owner && t.hidden) { rejected.push('token oculto'); break; }
         if (!owner && !mine) {
-          // jogador só mexe no PV de token visível (dano/cura na mesa)
-          if (patch.hp == null && patch.hpMax == null) { rejected.push('sem permissão no token'); break; }
-          if (patch.hp != null) t.hp = num(patch.hp, t.hp || 0, -999, 9999);
-          if (patch.hpMax != null) t.hpMax = num(patch.hpMax, t.hpMax || 0, 0, 9999);
-          ok = true; break;
+          // Token alheio: jogador não mexe em PV/PV máximo/id/charId/
+          // oculto (mover token destravado do grupo continua no
+          // token.move, que é o comportamento de mesa de propósito).
+          rejected.push('sem permissão no token'); break;
         }
         const merged = sanitizeToken(Object.assign({}, t, patch), user, t);
+        merged.id = t.id; // id do token não muda via patch
+        merged.ownerId = t.ownerId;
+        if (merged.charId !== (t.charId || null) && !validCharId(merged.charId)) {
+          rejected.push('personagem não pertence a você nem a esta campanha'); break;
+        }
         if (!owner) { merged.hidden = t.hidden; merged.locked = t.locked;
           merged.monsterEn = t.monsterEn; merged.npcId = t.npcId; merged.npcSheetId = t.npcSheetId || null; merged.revealed = t.revealed;
           merged.imageId = t.imageId || ''; merged.ac = t.ac != null ? t.ac : null; merged.resistances = t.resistances || []; merged.vulnerabilities = t.vulnerabilities || []; merged.immunities = t.immunities || []; }
@@ -386,6 +429,7 @@ function applyOps(campaign, user, ops, characters, channelId) {
       case 'token.remove': {
         const t = m.tokens.find(x => x.id === id(op.id));
         if (!t) { ok = true; break; }
+        if (!owner && t.hidden) { rejected.push('token oculto'); break; }
         if (!owner && t.ownerId !== user.id) { rejected.push('sem permissão no token'); break; }
         m.tokens = m.tokens.filter(x => x.id !== t.id);
         m.targets = (m.targets || []).filter(x => x.tokenId !== t.id); ok = true; break;
@@ -520,6 +564,7 @@ function applyOps(campaign, user, ops, characters, channelId) {
 // Retorna também a referência anterior para o servidor limpar o órfão.
 function setImageRef(campaign, user, channelId, imageRef) {
   const ch = getChannel(campaign, channelId);
+  if (!ch) return { error: 'Canal não encontrado.', code: 404 };
   if (!isOwner(campaign, user)) return { error: 'Só o mestre da mesa troca a imagem do mapa.', code: 403 };
   const previousImageId = ch.image ? ch.image.id : null;
   ch.image = imageRef ? normalizeChannel({ image: imageRef }).image : null;
@@ -576,12 +621,20 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion, char
   return Object.assign(base, {
     grid: { cell: ch.grid.cell, on: ch.grid.on },
     dynamicLight: !!ch.dynamicLight,
-    // Jogador não recebe a identidade secreta do token (monstro/NPC) —
-    // só depois que o mestre revela a ficha daquele token.
+    // Jogador não recebe a identidade secreta do token (monstro/NPC)
+    // nem PV/CA/resistências dele — só depois que o mestre revela a
+    // ficha daquele token. Token de personagem mantém os números
+    // (o grupo já acompanha o PV dos personagens no mapa).
     tokens: visibleTokens(ch, user, owner, characters).map(t => {
       if (owner || t.revealed) return t;
       const copy = Object.assign({}, t);
       delete copy.monsterEn; delete copy.npcId; delete copy.npcSheetId;
+      const isPlayerToken = t.charId &&
+        (characters || []).some(c => c.id === t.charId);
+      if (!isPlayerToken) {
+        copy.hp = null; copy.hpMax = null; copy.ac = null;
+        copy.resistances = []; copy.vulnerabilities = []; copy.immunities = [];
+      }
       return copy;
     }),
     fog: ch.fog, strokes: ch.strokes, texts: ch.texts, pings: ch.pings,

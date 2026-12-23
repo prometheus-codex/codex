@@ -52,10 +52,30 @@ function createLeva3(ctx) {
   function broadcast(type, data, onlyUserId) {
     const payload = 'event: ' + type + '\ndata: ' +
       JSON.stringify(Object.assign({ type, at: Date.now() }, data || {})) + '\n\n';
+    // Evento de campanha só vai pra quem tem acesso a ela (dono/membro/
+    // ADM): estranho nem fica sabendo que a mesa mexeu. Sem campaignId
+    // (ex.: homebrew/comunidade) continua pra todos os logados.
+    let allowed = null;
+    if (!onlyUserId && data && data.campaignId != null) {
+      const state = ctx.state();
+      const camp = (state.campaigns || []).find(c => c.id === data.campaignId);
+      allowed = new Set();
+      if (camp) {
+        for (const u of state.users || []) {
+          if (ctx.mapServer.canAccess(camp, u)) allowed.add(u.id);
+        }
+      }
+    }
     for (const s of streams) {
       if (onlyUserId && s.userId !== onlyUserId) continue;
+      if (allowed && !allowed.has(s.userId)) continue;
       try { s.res.write(payload); } catch (e) { streams.delete(s); }
     }
+  }
+  function pushRoll(state, roll) {
+    state.rolls.push(roll);
+    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+    return roll;
   }
   function handleStream(req, res, me) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
@@ -121,6 +141,12 @@ function createLeva3(ctx) {
     if (!to) return { error: 'Participante não está mais na chamada.', code: 404 };
     const kind = ['offer', 'answer', 'ice', 'bye'].includes(body.kind) ? body.kind : null;
     if (!kind) return { error: 'Sinal inválido.', code: 400 };
+    // Sinalização WebRTC é pequena (SDP/ICE): teto de 64 KB no payload,
+    // nada de usar a fila/SSE como canal de arquivo.
+    if (body.payload != null &&
+        JSON.stringify(body.payload).length > 64 * 1024) {
+      return { error: 'Sinal grande demais.', code: 413 };
+    }
     const msg = { campaignId: camp.id, kind, fromPeerId: from.peerId,
       fromUserId: me.id, fromName: socialServer.shownName(me),
       fromNickStyle: socialServer.nickStyleOf(me),
@@ -189,7 +215,7 @@ function createLeva3(ctx) {
       const npc = (camp.gmNpcs || []).find(n => n.id === token.npcId);
       if (npc) {
         out.npc = npc;
-        if (out.ac == null) out.ac = npc.ac;
+        if (out.ac == null) out.ac = npc.armorClass != null ? npc.armorClass : npc.ac;
         if (!out.resistances.length) out.resistances = sanitizeDamageTypes(npc.resistances);
         if (!out.vulnerabilities.length) out.vulnerabilities = sanitizeDamageTypes(npc.vulnerabilities);
         if (!out.immunities.length) out.immunities = sanitizeDamageTypes(npc.immunities);
@@ -222,6 +248,29 @@ function createLeva3(ctx) {
     token.hp = (token.hp == null ? 0 : token.hp) - remaining;
     return token.hp;
   }
+  // Teto são pra expressão de dano do ataque mirado: no máximo 20
+  // dados, faces até 100 e bônus total até 100 (crítico dobra os
+  // dados depois, como manda a regra).
+  function validDamageExpr(expr) {
+    const clean = String(expr || '').trim().toLowerCase().replace(/\s+/g, '');
+    if (!clean || clean.length > 60) return false;
+    if (!/^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/.test(clean)) return false;
+    const terms = clean.match(/[+-]?(\d*d\d+|\d+)/g) || [];
+    let dice = 0, bonus = 0, hasDice = false;
+    for (const t of terms) {
+      const sign = t.startsWith('-') ? -1 : 1;
+      const dm = t.replace(/^[+-]/, '').match(/^(\d*)d(\d+)$/);
+      if (dm) {
+        hasDice = true;
+        dice += parseInt(dm[1] || '1', 10);
+        const sides = parseInt(dm[2], 10);
+        if (sides < 2 || sides > 100) return false;
+      } else {
+        bonus += sign * parseInt(t.replace(/^[+-]/, ''), 10);
+      }
+    }
+    return hasDice && dice <= 20 && Math.abs(bonus) <= 100;
+  }
   function combatAttack(state, camp, me, body) {
     const channel = ctx.mapServer.visibleChannel(camp, me, body.channelId);
     const owner = ctx.mapServer.isOwner(camp, me);
@@ -236,6 +285,10 @@ function createLeva3(ctx) {
     const atkChar = attacker.charId && state.characters.find(c => c.id === attacker.charId);
     const mine = attacker.ownerId === me.id || (atkChar && atkChar.ownerId === me.id);
     if (!owner && !mine) return { error: 'Você só ataca com o seu token/personagem.', code: 403 };
+    if (body.damageExpr != null && String(body.damageExpr).trim() &&
+        !validDamageExpr(body.damageExpr)) {
+      return { error: 'Expressão de dano inválida ou grande demais (máx. 20 dados de até 100 faces). Ex.: 1d8+3', code: 400 };
+    }
     const bonus = Math.round(num(body.attackBonus, 0, -20, 40));
     const mode = body.mode === 'adv' || body.mode === 'dis' ? body.mode : 'normal';
     const dice = [1 + Math.floor(Math.random() * 20)];
@@ -257,9 +310,14 @@ function createLeva3(ctx) {
     const label = str(body.label, 80).trim() || 'Ataque';
     const damageType = normType(body.damageType).slice(0, 30);
     let damage = 0, damageRaw = 0, mitigation = '', concentrationDc = null;
+    // O detalhe que vai pro FEED (mesa inteira lê) não leva CA nem PV
+    // exatos do alvo; a versão completa só volta na resposta do mestre.
+    const critLabel = crit ? ' — CRÍTICO' : fumble ? ' — FALHA NATURAL' : '';
     let detail = label + ' em ' + targetToken.name + ': d20 [' + dice.join(', ') + ']' +
+      (bonus ? (bonus > 0 ? '+' : '') + bonus : '') + ' = ' + attackTotal + critLabel;
+    let detailFull = label + ' em ' + targetToken.name + ': d20 [' + dice.join(', ') + ']' +
       (bonus ? (bonus > 0 ? '+' : '') + bonus : '') + ' = ' + attackTotal +
-      ' vs CA ' + target.ac + (crit ? ' — CRÍTICO' : fumble ? ' — FALHA NATURAL' : '');
+      ' vs CA ' + target.ac + critLabel;
     if (hit) {
       const expr = crit ? doubleDiceExpr(body.damageExpr) : str(body.damageExpr, 60);
       const rolled = ctx.rollExpr(expr);
@@ -271,30 +329,37 @@ function createLeva3(ctx) {
       else if (damageType && target.vulnerabilities.includes(damageType)) { damage = damageRaw * 2; mitigation = 'vulnerabilidade'; }
       const hpAfter = applyDamage(state, targetToken, target, damage);
       target.hp = hpAfter;
-      detail += ' · ACERTOU · dano ' + expr + ' [' + rolled.dice.join(', ') + ']' +
+      const damageBit = ' · ACERTOU · dano ' + expr + ' [' + rolled.dice.join(', ') + ']' +
         (rolled.bonus ? (rolled.bonus > 0 ? '+' : '') + rolled.bonus : '') + ' = ' + damageRaw +
         (damageType ? ' ' + damageType : '') +
-        (mitigation ? ' → ' + damage + ' (' + mitigation + ')' : '') +
+        (mitigation ? ' → ' + damage + ' (' + mitigation + ')' : '');
+      detail += damageBit;
+      detailFull += damageBit +
         ' · ' + targetToken.name + ' PV ' + hpAfter + (target.hpMax != null ? '/' + target.hpMax : '');
       if (damage > 0 && target.concentration && hpAfter > 0) {
         concentrationDc = Math.max(10, Math.floor(damage / 2));
-        detail += ' · concentração (' + target.concentration + '): CD ' + concentrationDc;
+        detail += ' · concentração: CD ' + concentrationDc;
+        detailFull += ' · concentração (' + target.concentration + '): CD ' + concentrationDc;
       }
       channel.version++; channel.updatedAt = Date.now();
     } else {
       detail += ' · ERROU';
+      detailFull += ' · ERROU';
     }
     const roll = { id: state.seq++, ownerId: me.id, campaignId: camp.id,
       characterName: attacker.name, label: '⚔ ' + label + ' → ' + targetToken.name,
       detail, total: attackTotal, at: new Date().toISOString() };
-    state.rolls.push(roll);
-    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+    pushRoll(state, roll);
     broadcast('roll', { campaignId: camp.id });
     broadcast('map', { campaignId: camp.id, channelId: channel.id });
+    // CA/PV exatos do alvo só pro mestre (ou pro dono do personagem
+    // alvo); jogador recebe acerto/erro e o dano, sem os números.
+    const seeTargetStats = owner || (target.char && target.char.ownerId === me.id);
     return { hit, crit, fumble, dice, kept: keptFinal, attackTotal,
-      targetAc: target.ac, damage, damageRaw, mitigation,
-      targetHp: target.hp, targetHpMax: target.hpMax,
-      concentrationDc, detail, rollId: roll.id };
+      targetAc: seeTargetStats ? target.ac : null, damage, damageRaw, mitigation,
+      targetHp: seeTargetStats ? target.hp : null,
+      targetHpMax: seeTargetStats ? target.hpMax : null,
+      concentrationDc, detail: seeTargetStats ? detailFull : detail, rollId: roll.id };
   }
 
   // ---------- Homebrew ----------
@@ -549,7 +614,7 @@ function createLeva3(ctx) {
       const roll = { id: state.seq++, ownerId: me.id, campaignId: camp.id,
         characterName: sheet.data.name, label: '🌀 ' + label, detail,
         total, at: new Date().toISOString() };
-      state.rolls.push(roll);
+      pushRoll(state, roll);
       broadcast('roll', { campaignId: camp.id });
     }
     return { dice, kept, total, detail, sheet };
@@ -557,7 +622,7 @@ function createLeva3(ctx) {
 
   // ---------- Roteador ----------
   // Retorna true se tratou a rota. Chamado depois do needAuth.
-  function handle(req, res, p, url, body, me) {
+  async function handle(req, res, p, url, body, me) {
     const state = ensureState(ctx.state());
     const send = ctx.send;
     if (p === '/api/realtime/stream' && req.method === 'GET') {
@@ -607,7 +672,7 @@ function createLeva3(ctx) {
         send(res, 403, { error: 'Sem acesso a esta campanha.' }); return true;
       }
       const r = combatAttack(state, camp, me, body);
-      if (!r.error) ctx.saveSoon();
+      if (!r.error) await ctx.saveSoon();
       send(res, r.error ? (r.code || 400) : 200, r);
       return true;
     }
@@ -629,7 +694,7 @@ function createLeva3(ctx) {
       if (limitErr) { send(res, limitErr.code, limitErr); return true; }
       if (existing) Object.assign(existing, r.item);
       else state.homebrew.push(r.item);
-      ctx.saveSoon();
+      await ctx.saveSoon();
       broadcast('campaign', {});
       send(res, 200, { item: homebrewView(state, me, existing || r.item),
         limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) });
@@ -652,7 +717,7 @@ function createLeva3(ctx) {
       item.publishedAt = item.published
         ? (item.publishedAt || new Date().toISOString()) : null;
       item.updatedAt = new Date().toISOString();
-      ctx.saveSoon();
+      await ctx.saveSoon();
       broadcast('campaign', {});
       send(res, 200, { item: homebrewView(state, me, item),
         limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) });
@@ -660,7 +725,7 @@ function createLeva3(ctx) {
     }
     if (p === '/api/homebrew/copy' && req.method === 'POST') {
       const r = copyFromCommunity(state, me, body.id);
-      if (!r.error) { ctx.saveSoon(); broadcast('campaign', {}); }
+      if (!r.error) { await ctx.saveSoon(); broadcast('campaign', {}); }
       send(res, r.error ? (r.code || 400) : 200, r);
       return true;
     }
@@ -670,7 +735,7 @@ function createLeva3(ctx) {
       if (state.homebrew.length === before) {
         send(res, 404, { error: 'Homebrew não encontrado (só o dono apaga).' }); return true;
       }
-      ctx.saveSoon();
+      await ctx.saveSoon();
       send(res, 200, { ok: true, limit: HB_LIMIT_PER_KIND,
         counts: homebrewCounts(state, me) }); return true;
     }
@@ -688,7 +753,7 @@ function createLeva3(ctx) {
       if (r.error) { send(res, r.code || 400, { error: r.error }); return true; }
       if (existing) Object.assign(existing, r.sheet);
       else state.ordemSheets.push(r.sheet);
-      ctx.saveSoon();
+      await ctx.saveSoon();
       send(res, 200, { sheet: existing || r.sheet }); return true;
     }
     if (p === '/api/ordem/delete' && req.method === 'POST') {
@@ -697,12 +762,12 @@ function createLeva3(ctx) {
       if (state.ordemSheets.length === before) {
         send(res, 404, { error: 'Ficha de Ordem não encontrada.' }); return true;
       }
-      ctx.saveSoon();
+      await ctx.saveSoon();
       send(res, 200, { ok: true }); return true;
     }
     if (p === '/api/ordem/roll' && req.method === 'POST') {
       const r = ordemRoll(state, me, body);
-      if (!r.error) ctx.saveSoon();
+      if (!r.error) await ctx.saveSoon();
       send(res, r.error ? (r.code || 400) : 200, r);
       return true;
     }

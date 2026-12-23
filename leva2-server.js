@@ -110,6 +110,13 @@ function ensure(camp) {
   L.handouts = (Array.isArray(L.handouts) ? L.handouts : []).slice(0, LIMITS.handouts).map(cleanHandout).filter(Boolean);
   L.sessions = (Array.isArray(L.sessions) ? L.sessions : []).slice(0, LIMITS.sessions).map(cleanSession).filter(Boolean)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  // Compras já processadas (idempotência por requestId do cliente).
+  L.shopRequests = (Array.isArray(L.shopRequests) ? L.shopRequests : [])
+    .filter(r => r && typeof r === 'object' && str(r.id, 80))
+    .slice(-200)
+    .map(r => ({ id: str(r.id, 80), userId: int(r.userId, 0, 0, 1e9),
+      result: r.result && typeof r.result === 'object' ? r.result : null,
+      at: isoOrNull(r.at) }));
   L.lastTreasure = L.lastTreasure && typeof L.lastTreasure === 'object' ? {
     text: str(L.lastTreasure.text, 3000), at: isoOrNull(L.lastTreasure.at),
     byName: str(L.lastTreasure.byName, 60)
@@ -248,6 +255,14 @@ function action(camp, user, body, ctx) {
   const type = String(body.action || '');
   // Ações de jogador primeiro (comprar, presença, ler handout).
   if (type === 'shop.buy') {
+    // requestId opcional: clique repetido/retry com o mesmo id devolve
+    // o resultado da primeira compra, sem cobrar de novo. Cliente
+    // atual, que não manda requestId, continua igual.
+    const requestId = str(body.requestId, 80);
+    if (requestId) {
+      const seen = L.shopRequests.find(r => r.id === requestId && r.userId === user.id);
+      if (seen && seen.result) return Object.assign({}, seen.result, { duplicate: true });
+    }
     if (!L.shop.open && !mapServer.isOwner(camp, user)) return { error: 'A loja está fechada.', code: 403 };
     const chars = (ctx && ctx.characters) || [];
     const ch = chars.find(x => x.id === Number(body.characterId) && x.ownerId === user.id);
@@ -271,8 +286,14 @@ function action(camp, user, body, ctx) {
     else ch.inventory.push({ id: newId('i'), name: item.name, qty, weightKg: item.weightKg,
       description: item.description, source: 'Loja: ' + L.shop.name });
     if (item.stock >= 0) item.stock -= qty;
-    return { ok: true, bought: { item: item.name, qty, totalGp: total, characterId: ch.id,
+    const result = { ok: true, bought: { item: item.name, qty, totalGp: total, characterId: ch.id,
       characterName: ch.name, gold: ch.gold, weightKg: inventoryWeight(ch) } };
+    if (requestId) {
+      L.shopRequests.push({ id: requestId, userId: user.id,
+        result: JSON.parse(JSON.stringify(result)), at: now });
+      if (L.shopRequests.length > 200) L.shopRequests.splice(0, L.shopRequests.length - 200);
+    }
+    return result;
   }
   if (type === 'session.rsvp') {
     const s = L.sessions.find(x => x.id === body.id);

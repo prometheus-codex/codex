@@ -559,7 +559,7 @@ function createTormentaGm(ctx) {
   // ---------- Rotas /api/tormenta-gm/* ----------
   // ATENÇÃO à ordem no server.js: chamar ANTES de tormenta.handle,
   // porque ele captura todo '/api/tormenta*' e responde 404 no resto.
-  function handle(req, res, p, url, body, me) {
+  async function handle(req, res, p, url, body, me) {
     if (!p.startsWith('/api/tormenta-gm')) return false;
     const state = ctx.state();
     const send = ctx.send;
@@ -609,7 +609,7 @@ function createTormentaGm(ctx) {
       }
       if (r) {
         if (r.error) { send(res, r.code || 400, { error: r.error }); return true; }
-        ctx.saveSoon();
+        await ctx.saveSoon();
         // Avisa quem está olhando o revelado (revelar/postar/dano no
         // grupo); o payload não leva segredo nenhum, só o campaignId.
         if (typeof ctx.broadcast === 'function') {

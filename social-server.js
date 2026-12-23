@@ -334,7 +334,7 @@ function groupAction(state, me, body, isOnline) {
 function avatarReferenced(state, imageId) {
   return state.users.some(u => ensureProfile(u).avatarId === imageId);
 }
-// Conta apagada (ADMIN_RESET): sai dos grupos, conversas 1x1 dela somem.
+// Conta apagada: sai dos grupos, conversas 1x1 dela somem.
 function purgeUser(state, userId) {
   ensureState(state);
   state.socialChats = state.socialChats.filter(c =>

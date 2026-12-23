@@ -23,7 +23,33 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
-let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], homebrew: [], ordemSheets: [], tormentaSheets: [], tormentaHomebrew: [], seq: 1 };
+const STATE_DEFAULTS = () => ({ users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], homebrew: [], ordemSheets: [], tormentaSheets: [], tormentaHomebrew: [], castRequests: [], seq: 1 });
+let state = STATE_DEFAULTS();
+// Estado carregado (arquivo/Postgres) pode vir de versão antiga ou
+// parcial: completa os campos que faltam e garante seq acima de todo
+// id já usado, pra nunca reusar id de usuário/ficha/campanha/rolagem.
+function normalizeLoadedState(raw) {
+  const out = STATE_DEFAULTS();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const k of Object.keys(out)) {
+    if (k === 'seq') continue;
+    out[k] = Array.isArray(raw[k]) ? raw[k] : [];
+  }
+  // Campos extras de versões futuras/antigas são preservados.
+  for (const [k, v] of Object.entries(raw)) if (!(k in out)) out[k] = v;
+  let maxId = 0;
+  const scan = list => { for (const x of (Array.isArray(list) ? list : [])) {
+    const id = x && Number(x.id);
+    if (Number.isFinite(id) && id > maxId) maxId = id;
+  } };
+  scan(out.users); scan(out.characters); scan(out.campaigns); scan(out.rolls);
+  scan(out.homebrew); scan(out.ordemSheets); scan(out.tormentaSheets);
+  scan(out.tormentaHomebrew); scan(out.socialChats);
+  for (const camp of out.campaigns) if (camp && typeof camp === 'object') scan(camp.gmNpcSheets);
+  const seq = Number(raw.seq);
+  out.seq = Math.max(Number.isFinite(seq) ? Math.floor(seq) : 1, maxId + 1, 1);
+  return out;
+}
 // Leva 3: tempo real SSE, chamada WebRTC (sinalização), ataque mirado,
 // homebrew e Ordem Paranormal. Funções passadas são declarações
 // (hoisted); o estado vai por getter porque initDb pode trocá-lo.
@@ -32,7 +58,8 @@ const leva3 = createLeva3({ state: () => state, send, saveSoon,
 // Tormenta 20: fichas próprias separadas das de D&D; campanhas, mapa
 // e chat compartilhados (rolagem/conjuração caem no feed da campanha).
 const tormenta = createTormenta({ state: () => state, send, saveSoon,
-  mapServer, rollExpr, broadcast: (t, d) => leva3.broadcast(t, d) });
+  mapServer, rollExpr, keepImageRef,
+  broadcast: (t, d) => leva3.broadcast(t, d) });
 // Escudo + Oficina/comunidade do Tormenta 20: mesma senha/token do
 // Escudo D&D (gmShieldLocked) e permissões de campanha existentes.
 const tormentaGm = createTormentaGm({ state: () => state, send, saveSoon,
@@ -143,11 +170,24 @@ async function initDb() {
     pgPool = new Pool({ connectionString: DATABASE_URL, ssl: DATABASE_URL.includes('localhost') ? false : { rejectUnauthorized: false } });
     await pgPool.query('CREATE TABLE IF NOT EXISTS codex_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
     const r = await pgPool.query('SELECT data FROM codex_state WHERE id=1');
-    if (r.rows.length) state = r.rows[0].data;
+    if (r.rows.length) state = normalizeLoadedState(r.rows[0].data);
     else await save();
     console.log('Banco: Postgres (DATABASE_URL)');
   } else {
-    if (fs.existsSync(DATA_FILE)) { try { state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch (e) { console.error('data.json inválido, começando vazio'); } }
+    if (fs.existsSync(DATA_FILE)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('formato inválido');
+        state = normalizeLoadedState(parsed);
+      } catch (e) {
+        // Nunca apaga o arquivo corrompido: renomeia pra backup (dá pra
+        // recuperar na mão) e só então começa vazio — o próximo save
+        // não destrói o que restou dos dados.
+        const backup = DATA_FILE + '.corrompido-' + new Date().toISOString().replace(/[:.]/g, '-');
+        try { fs.renameSync(DATA_FILE, backup); console.error('data.json inválido (' + e.message + '); original guardado em ' + backup + ', começando vazio'); }
+        catch (e2) { console.error('data.json inválido e não consegui renomear pra backup:', e2.message); }
+      }
+    }
     console.log('Banco: arquivo JSON local em ' + DATA_FILE + ' (no Render free o disco é efêmero — use DATABASE_URL)');
   }
   // Admin nasce pelo cadastro normal: se ainda não existe nenhum admin e
@@ -158,29 +198,23 @@ async function initDb() {
   // e conta recriada com uma senha de ambiente que ninguém conhece).
   // Se a conta com esse nome já existir sem ser admin e ainda não houver
   // nenhum admin, ela é promovida sem trocar a senha dela.
-  // ADMIN_RESET=1: apaga a conta admin (ex.: criada com senha aleatória
-  // desconhecida) e os personagens/campanhas dela, para o dono se cadastrar
-  // de novo e nascer admin com a própria senha. Remova a variável depois.
-  if (process.env.ADMIN_RESET === '1') {
-    const target = state.users.find(u => u.username.toLowerCase() === adminUsername().toLowerCase());
-    if (target) {
-      const chars = state.characters.filter(c => c.ownerId === target.id).length;
-      const camps = state.campaigns.filter(c => c.ownerId === target.id).length;
-      state.users = state.users.filter(u => u.id !== target.id);
-      state.characters = state.characters.filter(c => c.ownerId !== target.id);
-      state.campaigns = state.campaigns.filter(c => c.ownerId !== target.id);
-      state.sessions = state.sessions.filter(s => s.userId !== target.id);
-      state.rolls = state.rolls.filter(r => r.ownerId !== target.id);
-      socialServer.purgeUser(state, target.id);
-      state.homebrew = (state.homebrew || []).filter(x => x.ownerId !== target.id);
-      state.ordemSheets = (state.ordemSheets || []).filter(x => x.ownerId !== target.id);
-      state.tormentaSheets = (state.tormentaSheets || []).filter(x => x.ownerId !== target.id);
-      state.tormentaHomebrew = (state.tormentaHomebrew || []).filter(x => x.ownerId !== target.id);
-      await save();
-      console.log('ADMIN_RESET: conta ' + target.username + ' apagada (' + chars + ' personagens, ' + camps + ' campanhas). Cadastre-se de novo para nascer admin e remova ADMIN_RESET.');
-    } else {
-      console.log('ADMIN_RESET: nenhuma conta ' + adminUsername() + ' encontrada, nada apagado.');
+  // Código de campanha é único: duplicado antigo (gerado sem checagem)
+  // ganha código novo, e campanha sem código recebe um já único.
+  {
+    const seenCodes = new Set();
+    let codesFixed = false;
+    for (const camp of state.campaigns) {
+      if (!camp.code || seenCodes.has(camp.code)) {
+        delete camp.code;
+        mapServer.ensureCode(camp, seenCodes);
+        codesFixed = true;
+      }
+      seenCodes.add(camp.code);
     }
+    // Sessão vencida (30 dias) não volta do banco.
+    const beforeSessions = state.sessions.length;
+    state.sessions = state.sessions.filter(x => x && x.at && Date.now() - x.at < SESSION_MS);
+    if (codesFixed || state.sessions.length !== beforeSessions) await save();
   }
   socialServer.ensureState(state);
   leva3.ensureState(state);
@@ -208,16 +242,53 @@ async function initDb() {
     console.log('Conta existente promovida a admin (senha mantida): ' + existing.username);
   }
 }
-let saveTimer = null;
-async function save() {
+// Saves serializados numa fila: dois saves concorrentes nunca gravam
+// fora de ordem (o mais antigo não sobrescreve o mais novo no
+// Postgres). Quem chama enquanto um save ainda está na fila entra no
+// mesmo save — o retrato do estado é tirado na hora de gravar, então
+// já inclui a mudança de quem chegou depois. Quem chama durante a
+// gravação agenda o próximo.
+let saveChain = Promise.resolve();
+let saveScheduled = null;
+async function writeState() {
+  const snapshot = JSON.stringify(state);
   if (pgPool) {
-    await pgPool.query('INSERT INTO codex_state(id,data) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET data=$1', [JSON.stringify(state)]);
+    await pgPool.query('INSERT INTO codex_state(id,data) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET data=$1', [snapshot]);
   } else {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(state));
+    // Escrita atômica: grava em temporário no mesmo diretório e renomeia
+    // por cima — queda no meio nunca deixa o data.json truncado.
+    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+    const tmp = DATA_FILE + '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
+    try {
+      const fd = fs.openSync(tmp, 'w');
+      try { fs.writeSync(fd, snapshot); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(tmp, DATA_FILE);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch (e2) { /* temporário já sumiu */ }
+      throw e;
+    }
   }
 }
-// Salva na hora: com atraso, um reinício/deploy logo após uma escrita perdia os dados.
-function saveSoon() { save().catch(e => console.error(e)); }
+function save() {
+  if (saveScheduled) return saveScheduled;
+  const run = saveChain.then(async () => {
+    if (saveScheduled === run) saveScheduled = null;
+    await writeState();
+  });
+  saveScheduled = run;
+  saveChain = run.catch(() => {});
+  return run;
+}
+// Salva na hora: com atraso, um reinício/deploy logo após uma escrita
+// perdia os dados. Devolve a promessa pra rota de escrita poder
+// aguardar a gravação antes de responder (erro só loga, como antes).
+function saveSoon() { return save().catch(e => console.error(e)); }
+// Rolagem/chat no feed com teto (mesmo limite de sempre: 8000).
+function pushRoll(roll) {
+  state.rolls.push(roll);
+  if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+  return roll;
+}
 
 // ---------- Imagens de mapa hospedadas ----------
 function decodeDataUrl(dataUrl) {
@@ -332,9 +403,17 @@ function hashPassword(pw) {
   return salt + ':' + hash;
 }
 function checkPassword(pw, stored) {
-  const [salt, hash] = stored.split(':');
-  const test = crypto.scryptSync(pw, salt, 64).toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(test));
+  // Hash malformado no banco = senha errada, nunca exceção/500.
+  try {
+    if (typeof stored !== 'string') return false;
+    const idx = stored.indexOf(':');
+    if (idx <= 0) return false;
+    const salt = stored.slice(0, idx), hash = stored.slice(idx + 1);
+    if (!/^[a-f0-9]+$/i.test(hash)) return false;
+    const test = crypto.scryptSync(String(pw == null ? '' : pw), salt, 64);
+    const expected = Buffer.from(hash, 'hex');
+    return expected.length === test.length && crypto.timingSafeEqual(expected, test);
+  } catch (e) { return false; }
 }
 function makeUser(username, password, isAdmin) {
   return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now(), macros: [],
@@ -346,9 +425,12 @@ function isOnlineUser(u) {
 }
 function adminUsername() { return (process.env.ADMIN_USERNAME || 'Prometheus').trim() || 'Prometheus'; }
 function hasAdmin() { return state.users.some(u => u.isAdmin); }
+const SESSION_MS = 30 * 24 * 60 * 60 * 1000; // sessão vale 30 dias no servidor
 function newSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
-  state.sessions.push({ token, userId, at: Date.now() });
+  const now = Date.now();
+  state.sessions = state.sessions.filter(x => x && x.at && now - x.at < SESSION_MS);
+  state.sessions.push({ token, userId, at: now });
   return token;
 }
 function userFromReq(req) {
@@ -356,8 +438,50 @@ function userFromReq(req) {
   const m = cookie.match(/codex_session=([a-f0-9]+)/);
   if (!m) return null;
   const s = state.sessions.find(x => x.token === m[1]);
-  return s ? state.users.find(u => u.id === s.userId) : null;
+  if (!s) return null;
+  if (!s.at || Date.now() - s.at >= SESSION_MS) {
+    state.sessions = state.sessions.filter(x => x.token !== m[1]);
+    saveSoon();
+    return null;
+  }
+  return state.users.find(u => u.id === s.userId) || null;
 }
+// Cookie de sessão: Secure só quando a requisição chegou por HTTPS
+// (atrás do proxy do Render, x-forwarded-proto) — em http local o
+// navegador descartaria um cookie Secure e o login não grudaria.
+function sessionCookie(req, token) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const secure = proto === 'https' ? '; Secure' : '';
+  return token
+    ? 'codex_session=' + token + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000' + secure
+    : 'codex_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0' + secure;
+}
+// Rate-limit generoso de login/cadastro/entrada por código: só barra
+// força bruta (30 falhas em 10 min por IP+conta), uso normal nem vê.
+const authAttempts = new Map(); // chave -> [timestamps]
+const AUTH_WINDOW_MS = 10 * 60 * 1000;
+function clientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || (req.socket && req.socket.remoteAddress) || '?';
+}
+function authRateLimited(key, limit) {
+  const now = Date.now();
+  const list = (authAttempts.get(key) || []).filter(t => now - t < AUTH_WINDOW_MS);
+  if (list.length) authAttempts.set(key, list); else authAttempts.delete(key);
+  return list.length >= limit;
+}
+function authRecordAttempt(key) {
+  const now = Date.now();
+  const list = (authAttempts.get(key) || []).filter(t => now - t < AUTH_WINDOW_MS);
+  list.push(now);
+  authAttempts.set(key, list);
+  if (authAttempts.size > 5000) {
+    for (const [k, v] of authAttempts) {
+      if (!v.some(t => now - t < AUTH_WINDOW_MS)) authAttempts.delete(k);
+    }
+  }
+}
+function authClearAttempts(key) { authAttempts.delete(key); }
 function send(res, code, obj, headers) {
   const body = JSON.stringify(obj);
   const h = Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers || {});
@@ -379,9 +503,32 @@ function send(res, code, obj, headers) {
 const staticGzipCache = new Map();
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let size = 0; const chunks = [];
-    req.on('data', c => { size += c.length; if (size > 15 * 1024 * 1024) { reject(new Error('grande demais')); req.destroy(); } chunks.push(c); });
-    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { resolve({}); } });
+    let size = 0, tooLarge = false; const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > 15 * 1024 * 1024) {
+        // Descarta o resto sem guardar e responde 413 limpo no fim —
+        // destruir o socket no meio virava erro de rede no cliente.
+        tooLarge = true; chunks.length = 0;
+        if (size > 64 * 1024 * 1024) req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        const err = new Error('Corpo grande demais.');
+        err.status = 413;
+        return reject(err);
+      }
+      let parsed = {};
+      try { parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; }
+      catch (e) { parsed = {}; }
+      // Body JSON null/array/número/texto vira {} num lugar só: nenhuma
+      // rota quebra com 500 por body estranho.
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
+      resolve(parsed);
+    });
     req.on('error', reject);
   });
 }
@@ -844,7 +991,14 @@ async function handle(req, res) {
     res.writeHead(200, headers);
     return fs.createReadStream(full).pipe(res);
   }
-  const body = req.method === 'POST' ? await readBody(req) : {};
+  let body = {};
+  if (req.method === 'POST') {
+    try { body = await readBody(req); }
+    catch (e) {
+      if (e && e.status === 413) return send(res, 413, { error: 'Envio grande demais (limite de 15 MB).' });
+      throw e;
+    }
+  }
   const me = userFromReq(req);
   if (me && p !== '/api/logout' && p !== '/api/presence/heartbeat' &&
     !isAutoPoll(p, req.method)) touchActivity(me);
@@ -856,6 +1010,9 @@ async function handle(req, res) {
     // conta nova — o login de contas existentes não é revalidado.
     const name = String(body.username || '').trim().normalize('NFC');
     const password = String(body.password || '');
+    const regKey = 'register:' + clientIp(req);
+    if (authRateLimited(regKey, 30)) return send(res, 429, { error: 'Muitas tentativas de cadastro. Espere alguns minutos.' });
+    authRecordAttempt(regKey);
     if (!name || password.length < 4) return send(res, 400, { error: 'Escolha um login livre e uma senha (mín. 4). Não precisa de email.' });
     if (name.length < 3 || name.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(name)) {
       return send(res, 400, { error: 'Login de 3 a 40 caracteres: letras, números, ponto, hífen ou underline, começando com letra ou número.' });
@@ -866,13 +1023,22 @@ async function handle(req, res) {
     const bornAdmin = !hasAdmin() && name.toLowerCase() === adminUsername().toLowerCase();
     const u = makeUser(name, password, bornAdmin); state.users.push(u);
     if (bornAdmin) console.log('Conta admin criada pelo cadastro: ' + u.username);
-    const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    const token = newSession(u.id); await saveSoon(); broadcastPresence();
+    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': sessionCookie(req, token) });
   }
   if (p === '/api/login' && req.method === 'POST') {
     const loginName = String(body.username || '').trim().normalize('NFC').toLowerCase();
+    const loginKey = 'login:' + clientIp(req) + ':' + loginName;
+    const loginIpKey = 'login-ip:' + clientIp(req);
+    if (authRateLimited(loginKey, 30) || authRateLimited(loginIpKey, 100)) {
+      return send(res, 429, { error: 'Muitas tentativas de login. Espere alguns minutos e tente de novo.' });
+    }
     const u = state.users.find(x => String(x.username).trim().normalize('NFC').toLowerCase() === loginName);
-    if (!u || !checkPassword(String(body.password || ''), u.pass)) return send(res, 401, { error: 'Login ou senha errados.' });
+    if (!u || !checkPassword(String(body.password || ''), u.pass)) {
+      authRecordAttempt(loginKey); authRecordAttempt(loginIpKey);
+      return send(res, 401, { error: 'Login ou senha errados.' });
+    }
+    authClearAttempts(loginKey);
     // Promoção tardia: conta com o nome admin criada antes desta regra,
     // ainda sem nenhum admin no banco — promove sem trocar a senha.
     if (!u.isAdmin && !hasAdmin() && u.username.toLowerCase() === adminUsername().toLowerCase()) {
@@ -880,10 +1046,10 @@ async function handle(req, res) {
       console.log('Conta existente promovida a admin no login (senha mantida): ' + u.username);
     }
     touchActivity(u);
-    const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    const token = newSession(u.id); await saveSoon(); broadcastPresence();
+    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': sessionCookie(req, token) });
   }
-  if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); saveSoon(); broadcastPresence(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'codex_session=; Path=/; Max-Age=0' }); }
+  if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); await saveSoon(); broadcastPresence(); return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '') }); }
   if (p === '/api/me') return send(res, 200, me ? { id: me.id, username: me.username, isAdmin: me.isAdmin, macros: sanitizeMacros(me.macros), profile: socialServer.publicProfile(me, isOnlineUser) } : { username: null });
   // Heartbeat de presença: o cliente logado manda a cada ~8s com a aba
   // aberta/visível — é o "estou aqui dentro" que acende a luzinha na aba
@@ -949,7 +1115,7 @@ async function handle(req, res) {
         prof.avatarId = ref.id;
         photoOk = true;
       }
-      saveSoon();
+      await saveSoon();
       if (previousId && previousId !== prof.avatarId) cleanupImage(previousId);
       return back('discord=ok' + (photoOk ? '' : '&foto=0'));
     } catch (e) {
@@ -960,11 +1126,11 @@ async function handle(req, res) {
   if (needAuth()) return;
 
   // ---------- Leva 3: tempo real, chamada, combate, homebrew, Ordem ----------
-  if (leva3.handle(req, res, p, url, body, me)) return;
+  if (await leva3.handle(req, res, p, url, body, me)) return;
   // Antes de tormenta.handle: ele captura todo /api/tormenta*.
-  if (tormentaGm.handle(req, res, p, url, body, me)) return;
-  if (tormentaHomebrew.handle(req, res, p, url, body, me)) return;
-  if (tormenta.handle(req, res, p, url, body, me)) return;
+  if (await tormentaGm.handle(req, res, p, url, body, me)) return;
+  if (await tormentaHomebrew.handle(req, res, p, url, body, me)) return;
+  if (await tormenta.handle(req, res, p, url, body, me)) return;
 
   // ---------- Perfil e conversas privadas ----------
   // Cada conta tem perfil (nome, foto, bio); conversa 1x1 e grupos de
@@ -980,7 +1146,7 @@ async function handle(req, res) {
     }
     if (p === '/api/social/profile' && req.method === 'POST') {
       socialServer.updateProfile(me, body);
-      saveSoon();
+      await saveSoon();
       return send(res, 200, { profile: socialServer.publicProfile(me, isOnlineUser) });
     }
     if (p === '/api/social/profile/avatar' && req.method === 'POST') {
@@ -997,7 +1163,7 @@ async function handle(req, res) {
           ownerId: me.id, source: 'profile' });
         prof.avatarId = ref.id;
       } else prof.avatarId = '';
-      saveSoon();
+      await saveSoon();
       if (previousId && previousId !== prof.avatarId) cleanupImage(previousId);
       return send(res, 200, { profile: socialServer.publicProfile(me, isOnlineUser) });
     }
@@ -1016,7 +1182,7 @@ async function handle(req, res) {
     }
     if (p === '/api/social/discord/unlink' && req.method === 'POST') {
       socialServer.ensureProfile(me).discord = null;
-      saveSoon();
+      await saveSoon();
       return send(res, 200, { profile: socialServer.publicProfile(me, isOnlineUser) });
     }
     if (p === '/api/social/users' && req.method === 'GET') {
@@ -1040,7 +1206,7 @@ async function handle(req, res) {
       else if (p === '/api/social/chats/read') r = socialServer.markRead(state, me, body.chatId);
       else if (p === '/api/social/chats/members') r = socialServer.groupAction(state, me, body, isOnlineUser);
       if (r) {
-        if (!r.error) { saveSoon(); leva3.broadcast('social', {}); }
+        if (!r.error) { await saveSoon(); leva3.broadcast('social', {}); }
         return send(res, r.error ? (r.code || 400) : 200, r);
       }
     }
@@ -1128,7 +1294,7 @@ async function handle(req, res) {
     if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
     const c = state.campaigns.find(x => x.id === parseInt(url.searchParams.get('id') || '0', 10));
     if (!c) return send(res, 404, { error: 'Campanha não encontrada.' });
-    mapServer.ensureCode(c);
+    mapServer.ensureCode(c, state.campaigns.map(x => x.code).filter(Boolean));
     const owner = state.users.find(u => u.id === c.ownerId);
     // Mesmo formato da lista de campanhas: a sala abre igual, sem o ADM
     // entrar como membro (nada muda pros outros jogadores).
@@ -1169,12 +1335,19 @@ async function handle(req, res) {
   if (p === '/api/characters' && req.method === 'POST') {
     const mine = state.characters.filter(c => c.ownerId === me.id);
     if (!me.isAdmin && mine.length >= 5) return send(res, 403, { error: 'Limite de 5 personagens. Apague um para substituir.' });
-    const d = body.data || {};
+    const d = (body.data && typeof body.data === 'object' && !Array.isArray(body.data)) ? body.data : {};
     if (!d.name) return send(res, 400, { error: 'Nome obrigatório.' });
-    const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: body.campaignId ? [body.campaignId] : [] }, sanitizeChar(d));
+    // Ligar à campanha na criação exige o mesmo acesso do /api/link
+    // (membro/dono/ADM): estranho não liga ficha à mesa alheia.
+    const linkCamp = body.campaignId
+      ? state.campaigns.find(x => x.id === body.campaignId && mapServer.canAccess(x, me)) : null;
+    const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: linkCamp ? [linkCamp.id] : [] }, sanitizeChar(d));
+    // portraitId arbitrário não libera imagem privada: só fica se quem
+    // salva já pode ver a imagem (dono dela ou acesso legítimo).
+    if (c.portraitId) c.portraitId = await keepImageRef(c.portraitId, me);
     state.characters.push(c);
     await migratePortrait(c); // retrato da criação guiada vira imagem hospedada
-    saveSoon();
+    await saveSoon();
     return send(res, 200, { id: c.id, portraitId: c.portraitId || '' });
   }
   if (p === '/api/characters/update' && req.method === 'POST') {
@@ -1182,11 +1355,15 @@ async function handle(req, res) {
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
     const oldPortraitId = c.portraitId;
     Object.assign(c, sanitizeChar(body.data || {}));
+    if (c.portraitId && c.portraitId !== oldPortraitId) {
+      // Trocar pra imagem que não pode ver não vale: mantém a atual.
+      c.portraitId = (await keepImageRef(c.portraitId, me)) || oldPortraitId || '';
+    }
     // Retrato novo em base64 (ex.: formulário antigo) hospeda e troca o antigo.
     if (c.portrait && await migratePortrait(c) && oldPortraitId && oldPortraitId !== c.portraitId) {
       cleanupImage(oldPortraitId);
     }
-    saveSoon();
+    await saveSoon();
     return send(res, 200, { ok: true, portraitId: c.portraitId || '' });
   }
   // Retrato do personagem: enviar/trocar (image) ou remover (image null).
@@ -1196,14 +1373,14 @@ async function handle(req, res) {
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
     const r = await setSheetPortrait(c, me, body.image || null);
     if (r.error) return send(res, r.code || 400, { error: r.error });
-    saveSoon();
+    await saveSoon();
     if (r.previousId && r.previousId !== r.portraitId) cleanupImage(r.previousId);
     delete r.previousId;
     return send(res, 200, r);
   }
   if (p === '/api/characters/delete' && req.method === 'POST') {
     const gone = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
-    state.characters = state.characters.filter(x => !(x.id === body.id && x.ownerId === me.id)); saveSoon();
+    state.characters = state.characters.filter(x => !(x.id === body.id && x.ownerId === me.id)); await saveSoon();
     if (gone && gone.portraitId) cleanupImage(gone.portraitId);
     return send(res, 200, { ok: true });
   }
@@ -1212,14 +1389,14 @@ async function handle(req, res) {
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
     const r = applyLevelUp(c, body.mode);
     if (r.error) return send(res, r.code || 400, { error: r.error });
-    saveSoon();
+    await saveSoon();
     return send(res, 200, r);
   }
   if (p === '/api/characters/rest' && req.method === 'POST') {
     const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
     const r = applyRest(c, body.kind, body.hitDice);
-    saveSoon();
+    await saveSoon();
     return send(res, 200, r);
   }
   if (p === '/api/campaigns' && req.method === 'GET') {
@@ -1235,10 +1412,10 @@ async function handle(req, res) {
     let changed = false;
     const campaigns = list.map(c => {
       if (!c.code) changed = true;
-      mapServer.ensureCode(c);
+      mapServer.ensureCode(c, state.campaigns.map(x => x.code).filter(Boolean));
       return campaignListView(c, me);
     });
-    if (changed) saveSoon();
+    if (changed) await saveSoon();
     return send(res, 200, { campaigns });
   }
   if (p === '/api/campaigns' && req.method === 'POST') {
@@ -1252,8 +1429,8 @@ async function handle(req, res) {
     const c = { id: state.seq++, ownerId: me.id, name: String(body.name).slice(0, 80), description: String(body.description || '').slice(0, 500), memberIds: [],
       gmPasswordHash: hashPassword(gmPassword),
       playerNotes: {}, sharedNote: { text: '', updatedBy: null, updatedByName: '', updatedAt: null } };
-    mapServer.ensureCode(c);
-    state.campaigns.push(c); saveSoon();
+    mapServer.ensureCode(c, state.campaigns.map(x => x.code).filter(Boolean));
+    state.campaigns.push(c); await saveSoon();
     return send(res, 200, { id: c.id, code: c.code, gmPasswordSet: true });
   }
   // ---------- Anotações da campanha: privada + em conjunto ----------
@@ -1281,12 +1458,12 @@ async function handle(req, res) {
     camp.sharedNote = camp.sharedNote || { text: '', updatedBy: null, updatedByName: '', updatedAt: null };
     if (body.kind === 'private') {
       camp.playerNotes[me.id] = { text, updatedAt: at };
-      saveSoon();
+      await saveSoon();
       return send(res, 200, { ok: true, kind: 'private', updatedAt: at });
     }
     if (body.kind === 'shared') {
       camp.sharedNote = { text, updatedBy: me.id, updatedByName: me.username, updatedAt: at };
-      saveSoon();
+      await saveSoon();
       return send(res, 200, { ok: true, kind: 'shared', updatedAt: at, updatedByName: me.username });
     }
     return send(res, 400, { error: 'Tipo de anotação inválido.' });
@@ -1305,9 +1482,19 @@ async function handle(req, res) {
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
     if (!worldServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre modifica o World Building.' });
     const previousImageIds = worldServer.ensureWorld(camp).worldTopics.map(t => t.imageId).filter(Boolean);
+    // imageId arbitrário não libera imagem privada de outra pessoa:
+    // só fica se o mestre já pode ver a imagem; senão mantém a atual
+    // (update) ou fica sem imagem (create).
+    if (body.imageId) {
+      const kept = await keepImageRef(body.imageId, me);
+      if (!kept) {
+        const existingTopic = camp.worldTopics.find(t => t.id === body.id);
+        body = Object.assign({}, body, { imageId: existingTopic ? existingTopic.imageId || '' : '' });
+      }
+    }
     const r = worldServer.action(camp, body);
     if (r.error) return send(res, r.code || 400, { error: r.error });
-    saveSoon();
+    await saveSoon();
     for (const imageId of previousImageIds) cleanupImage(imageId);
     return send(res, 200, r);
   }
@@ -1354,7 +1541,7 @@ async function handle(req, res) {
         return send(res, 403, { error: 'Só quem enviou ou o mestre tira esta imagem do ar.' });
       }
       camp.presented = null;
-      saveSoon(); leva3.broadcast('present', { campaignId: camp.id });
+      await saveSoon(); leva3.broadcast('present', { campaignId: camp.id });
       if (previous && previous.uploaded) cleanupImage(previous.imageId);
       return send(res, 200, { ok: true, cleared: true });
     }
@@ -1430,7 +1617,7 @@ async function handle(req, res) {
       title, caption,
       byName: me.username, at: new Date().toISOString()
     };
-    saveSoon(); leva3.broadcast('present', { campaignId: camp.id });
+    await saveSoon(); leva3.broadcast('present', { campaignId: camp.id });
     if (previous && previous.uploaded && previous.imageId !== imageId) cleanupImage(previous.imageId);
     const pub = Object.assign({}, camp.presented); delete pub.senderId;
     return send(res, 200, { ok: true, presentation: pub });
@@ -1479,22 +1666,26 @@ async function handle(req, res) {
       if (payload.uploaded && payload.imageId) cleanupImage(payload.imageId);
       return send(res, r.code || 400, { error: r.error });
     }
-    saveSoon(); leva3.broadcast('campaign', { campaignId: camp.id });
+    await saveSoon(); leva3.broadcast('campaign', { campaignId: camp.id });
     if (r.removedImageId) cleanupImage(r.removedImageId);
     return send(res, 200, r);
   }
   if (p === '/api/campaigns/join' && req.method === 'POST') {
     const code = String(body.code || '').trim().toUpperCase();
-    const camp = state.campaigns.find(c => { mapServer.ensureCode(c); return c.code === code; });
-    if (!camp) return send(res, 404, { error: 'Código não encontrado. Confira com o mestre.' });
+    const joinKey = 'join:' + clientIp(req) + ':' + me.id;
+    if (authRateLimited(joinKey, 30)) return send(res, 429, { error: 'Muitas tentativas de entrada. Espere alguns minutos.' });
+    const camp = state.campaigns.find(c => { mapServer.ensureCode(c, state.campaigns.filter(x => x !== c).map(x => x.code).filter(Boolean)); return c.code === code; });
+    if (!camp) { authRecordAttempt(joinKey); return send(res, 404, { error: 'Código não encontrado. Confira com o mestre.' }); }
     ensureMembership(camp);
     // Já é o mestre ou já está dentro: entra direto, como sempre.
     if (camp.ownerId === me.id || camp.memberIds.includes(me.id)) {
       return send(res, 200, { id: camp.id, name: camp.name, status: 'member' });
     }
     if (camp.bannedMembers.some(b => b.userId === me.id)) {
+      authRecordAttempt(joinKey);
       return send(res, 403, { error: 'Você foi banido desta mesa pelo mestre e não pode entrar com o código.' });
     }
+    authClearAttempts(joinKey);
     // Pedido novo (ou de novo, depois de recusado): fica aguardando o
     // mestre permitir. Nada da campanha abre antes da aprovação —
     // canAccess só reconhece dono/membro.
@@ -1503,7 +1694,7 @@ async function handle(req, res) {
       camp.joinRequests.push({ userId: me.id, username: me.username,
         at: new Date().toISOString() });
     }
-    saveSoon(); leva3.broadcast('join', { campaignId: camp.id });
+    await saveSoon(); leva3.broadcast('join', { campaignId: camp.id });
     return send(res, 200, { id: camp.id, name: camp.name, status: 'pending' });
   }
   if (p === '/api/campaigns/join/cancel' && req.method === 'POST') {
@@ -1513,9 +1704,21 @@ async function handle(req, res) {
       ensureMembership(camp);
       camp.joinRequests = camp.joinRequests.filter(r => r.userId !== me.id);
       camp.deniedRequests = camp.deniedRequests.filter(r => r.userId !== me.id);
-      saveSoon();
+      await saveSoon();
     }
     return send(res, 200, { ok: true });
+  }
+  if (p === '/api/campaigns/code' && req.method === 'POST') {
+    // Rotacionar o código de entrada (ex.: vazou): só o mestre da mesa;
+    // membros atuais continuam dentro, pedidos pendentes ficam.
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.isOwner(camp, me)) {
+      return send(res, 403, { error: 'Só o mestre desta mesa troca o código de entrada.' });
+    }
+    delete camp.code;
+    mapServer.ensureCode(camp, state.campaigns.filter(x => x !== camp).map(x => x.code).filter(Boolean));
+    await saveSoon();
+    return send(res, 200, { ok: true, code: camp.code });
   }
   if (p === '/api/campaigns/members' && req.method === 'POST') {
     // Só o mestre da mesa (dono; ADM como sempre, discreto) aprova,
@@ -1575,7 +1778,7 @@ async function handle(req, res) {
     } else {
       return send(res, 400, { error: 'Ação inválida.' });
     }
-    saveSoon(); leva3.broadcast('join', { campaignId: camp.id });
+    await saveSoon(); leva3.broadcast('join', { campaignId: camp.id });
     return send(res, 200, Object.assign({ ok: true, action,
       memberCount: camp.memberIds.length, pendingCount: camp.joinRequests.length },
       membershipView(camp)));
@@ -1603,13 +1806,13 @@ async function handle(req, res) {
       camp.memberIds = (camp.memberIds || []).filter(id => id !== me.id);
       state.characters.forEach(ch => { if (ch.ownerId === me.id) ch.campaignIds = (ch.campaignIds || []).filter(id => id !== body.id); });
     }
-    saveSoon(); return send(res, 200, { ok: true });
+    await saveSoon(); return send(res, 200, { ok: true });
   }
   // ---------- Mapa da campanha: canais, ops, imagem hospedada, IA ----------
   if (p === '/api/campaign-map' && req.method === 'GET') {
     const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha. Entre com o código do mestre.' });
-    if (await migrateLegacyImages(camp)) saveSoon();
+    if (await migrateLegacyImages(camp)) await saveSoon();
     const out = mapServer.publicMap(camp, me, url.searchParams.get('channelId'),
       url.searchParams.get('since'), url.searchParams.get('channelsVersion'),
       state.characters);
@@ -1633,8 +1836,14 @@ async function handle(req, res) {
     const token = (channel.tokens || []).find(t => t.id === url.searchParams.get('tokenId'));
     const owner = mapServer.isOwner(camp, me);
     if (!token || (token.hidden && !owner)) return send(res, 404, { error: 'Token não encontrado.' });
+    // PV exato de NPC/monstro não revelado não sai pra jogador (nem
+    // pelo resumo do token); token de personagem mantém, como no mapa.
+    const linkedChar = token.charId
+      ? state.characters.find(c => c.id === token.charId) : null;
+    const showHp = owner || token.revealed || !!linkedChar;
     const summary = { kind: 'free', name: token.name, icon: token.icon || '',
-      hp: token.hp, hpMax: token.hpMax, revealed: !!token.revealed };
+      hp: showHp ? token.hp : null, hpMax: showHp ? token.hpMax : null,
+      revealed: !!token.revealed };
     if (token.charId) {
       const ch = state.characters.find(c => c.id === token.charId);
       if (!ch) return send(res, 200, summary);
@@ -1672,7 +1881,7 @@ async function handle(req, res) {
     }
     if (token.monsterEn && (owner || token.revealed)) {
       return send(res, 200, { kind: 'monster', monsterEn: token.monsterEn,
-        name: token.name, hp: token.hp, hpMax: token.hpMax, revealed: !!token.revealed,
+        name: token.name, hp: showHp ? token.hp : null, hpMax: showHp ? token.hpMax : null, revealed: !!token.revealed,
         imageId: token.imageId || '' });
     }
     return send(res, 200, summary);
@@ -1681,7 +1890,7 @@ async function handle(req, res) {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
     const r = mapServer.applyOps(camp, me, body.ops, state.characters, body.channelId);
-    if (r.applied > 0) { saveSoon(); leva3.broadcast('map', { campaignId: camp.id, channelId: r.channelId }); }
+    if (r.applied > 0) { await saveSoon(); leva3.broadcast('map', { campaignId: camp.id, channelId: r.channelId }); }
     return send(res, 200, r);
   }
   if (p === '/api/campaign-map/channels' && req.method === 'POST') {
@@ -1689,7 +1898,7 @@ async function handle(req, res) {
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
     const r = mapServer.channelAction(camp, me, body.action, body.channelId, body.name);
     if (r.error) return send(res, r.code || 400, { error: r.error });
-    saveSoon(); leva3.broadcast('map', { campaignId: camp.id });
+    await saveSoon(); leva3.broadcast('map', { campaignId: camp.id });
     if (r.removedImageId) cleanupImage(r.removedImageId);
     return send(res, 200, r);
   }
@@ -1718,7 +1927,7 @@ async function handle(req, res) {
     } // body.image null/ausente e sem imageId = remover a imagem do canal
     const r = mapServer.setImageRef(camp, me, body.channelId, ref);
     if (r.error) { if (ref && body.image) cleanupImage(ref.id); return send(res, r.code || 400, { error: r.error }); }
-    saveSoon();
+    await saveSoon();
     if (r.previousImageId && r.previousImageId !== (ref && ref.id)) cleanupImage(r.previousImageId);
     return send(res, 200, Object.assign(r, {
       image: r.image ? Object.assign({}, r.image, { url: '/api/map-image/' + r.image.id }) : null }));
@@ -1741,7 +1950,9 @@ async function handle(req, res) {
   // Imagem hospedada do mapa: bytes fora do estado, cache forte no celular
   // (id único por upload => immutable) e ETag para revalidar barato.
   if ((p.startsWith('/api/map-image/') || p.startsWith('/api/image/')) && (req.method === 'GET' || req.method === 'HEAD')) {
-    const imageId = decodeURIComponent(p.slice(p.lastIndexOf('/') + 1));
+    let imageId = '';
+    try { imageId = decodeURIComponent(p.slice(p.lastIndexOf('/') + 1)); }
+    catch (e) { return send(res, 404, { error: 'Imagem não encontrada.' }); }
     const meta = await imageStore.get(imageId);
     if (!meta || !canSeeImage(Object.assign({ id: imageId }, meta), me)) {
       return send(res, 404, { error: 'Imagem não encontrada.' });
@@ -1761,7 +1972,7 @@ async function handle(req, res) {
     ch.campaignIds = ch.campaignIds || [];
     if (body.link === false) ch.campaignIds = ch.campaignIds.filter(id => id !== camp.id);
     else if (!ch.campaignIds.includes(camp.id)) ch.campaignIds.push(camp.id);
-    saveSoon(); return send(res, 200, { ok: true });
+    await saveSoon(); return send(res, 200, { ok: true });
   }
   // ---------- Escudo do mestre: segredos por campanha ----------
   // Filtro no servidor: segredo só sai para dono/admin da campanha, e com
@@ -1787,12 +1998,12 @@ async function handle(req, res) {
         body.characterId, () => 1 + Math.floor(Math.random() * 20));
       if (r.error) return send(res, r.code || 400, { error: r.error });
       const reqRoll = r.request;
-      state.rolls.push({ id: state.seq++, ownerId: me.id, campaignId: camp.id,
+      pushRoll({ id: state.seq++, ownerId: me.id, campaignId: camp.id,
         characterName: reqRoll.characterName, label: 'Iniciativa',
         detail: 'd20 [' + reqRoll.die + ']' +
           (reqRoll.bonus ? (reqRoll.bonus > 0 ? '+' : '') + reqRoll.bonus : ''),
         total: reqRoll.total, at: new Date().toISOString() });
-      saveSoon();
+      await saveSoon();
       return send(res, 200, { request: { characterId: reqRoll.characterId,
         characterName: reqRoll.characterName, ownerName: reqRoll.ownerName,
         bonus: reqRoll.bonus, status: reqRoll.status, die: reqRoll.die,
@@ -1832,13 +2043,17 @@ async function handle(req, res) {
         if (body.action === 'remove') {
           camp.gmPasswordHash = null;
           for (const [t, u] of gmUnlocks) if (u.campaignId === camp.id) gmUnlocks.delete(t);
-          saveSoon();
+          await saveSoon();
           return send(res, 200, { ok: true, passwordSet: false });
         }
         const pw = String(body.password || '');
         if (pw.length < 4) return send(res, 400, { error: 'Senha do escudo com pelo menos 4 caracteres.' });
         camp.gmPasswordHash = hashPassword(pw);
-        saveSoon();
+        // Senha nova revoga os desbloqueios antigos (quem estava com o
+        // escudo aberto pela senha velha precisa desbloquear de novo);
+        // o token novo de quem trocou é emitido logo abaixo.
+        for (const [t, u] of gmUnlocks) if (u.campaignId === camp.id) gmUnlocks.delete(t);
+        await saveSoon();
         return send(res, 200, { ok: true, passwordSet: true,
           token: gmNewUnlock(camp, me), expiresIn: GM_UNLOCK_MS });
       } else if (p === '/api/gm/notes') {
@@ -1878,7 +2093,7 @@ async function handle(req, res) {
           }
           if (touched) { ch.version++; ch.updatedAt = Date.now(); }
         }
-        saveSoon();
+        await saveSoon();
         if (previousId && previousId !== imageId) cleanupImage(previousId);
         return send(res, 200, { ok: true, id: npc.id, imageId, updatedTokens });
       } else if (p === '/api/gm/npcs') {
@@ -1953,7 +2168,7 @@ async function handle(req, res) {
           }
           if (touched) { ch.version++; ch.updatedAt = Date.now(); }
         }
-        saveSoon();
+        await saveSoon();
         if (previousId && previousId !== imageId) cleanupImage(previousId);
         return send(res, 200, { ok: true, monsterEn, imageId,
           imageUrl: imageId ? '/api/image/' + imageId : '', updatedTokens });
@@ -1969,9 +2184,10 @@ async function handle(req, res) {
           const sheet = Object.assign({ id: state.seq++, ownerId: me.id },
             sanitizeChar(d), { createdAt: new Date().toISOString(),
               updatedAt: new Date().toISOString() });
+          if (sheet.portraitId) sheet.portraitId = await keepImageRef(sheet.portraitId, me);
           camp.gmNpcSheets.push(sheet);
           await migratePortrait(sheet);
-          saveSoon();
+          await saveSoon();
           return send(res, 200, { ok: true, id: sheet.id,
             character: npcSheetView(camp, sheet) });
         }
@@ -1979,7 +2195,7 @@ async function handle(req, res) {
         if (!sheet) return send(res, 404, { error: 'Ficha de NPC não encontrada.' });
         if (action === 'delete') {
           camp.gmNpcSheets = camp.gmNpcSheets.filter(x => x.id !== sheet.id);
-          saveSoon();
+          await saveSoon();
           if (sheet.portraitId) cleanupImage(sheet.portraitId);
           return send(res, 200, { ok: true });
         }
@@ -1996,7 +2212,7 @@ async function handle(req, res) {
             }
             if (touched) { ch.version++; ch.updatedAt = Date.now(); }
           }
-          saveSoon();
+          await saveSoon();
           if (pr.previousId && pr.previousId !== pr.portraitId) cleanupImage(pr.previousId);
           delete pr.previousId;
           return send(res, 200, pr);
@@ -2006,7 +2222,7 @@ async function handle(req, res) {
             : applyRest(sheet, body.kind, body.hitDice);
           if (lr.error) return send(res, lr.code || 400, { error: lr.error });
           sheet.updatedAt = new Date().toISOString();
-          saveSoon();
+          await saveSoon();
           return send(res, 200, Object.assign({}, lr,
             { character: npcSheetView(camp, sheet) }));
         }
@@ -2015,11 +2231,14 @@ async function handle(req, res) {
         const keep = { id: sheet.id, ownerId: sheet.ownerId, createdAt: sheet.createdAt };
         Object.assign(sheet, sanitizeChar(body.data || {}), keep,
           { updatedAt: new Date().toISOString() });
+        if (sheet.portraitId && sheet.portraitId !== oldPortraitId) {
+          sheet.portraitId = (await keepImageRef(sheet.portraitId, me)) || oldPortraitId || '';
+        }
         if (sheet.portrait && await migratePortrait(sheet) &&
             oldPortraitId && oldPortraitId !== sheet.portraitId) {
           cleanupImage(oldPortraitId);
         }
-        saveSoon();
+        await saveSoon();
         return send(res, 200, { ok: true, id: sheet.id,
           portraitId: sheet.portraitId || '',
           character: npcSheetView(camp, sheet) });
@@ -2053,7 +2272,7 @@ async function handle(req, res) {
         if (r && !r.error) {
           // Iniciativas roladas pelo servidor entram no feed da campanha.
           for (const fr of r.feedRolls || []) {
-            state.rolls.push({ id: state.seq++, ownerId: fr.ownerId, campaignId: camp.id,
+            pushRoll({ id: state.seq++, ownerId: fr.ownerId, campaignId: camp.id,
               characterName: fr.characterName, label: 'Iniciativa',
               detail: 'd20 [' + fr.die + ']' +
                 (fr.bonus ? (fr.bonus > 0 ? '+' : '') + fr.bonus : ''),
@@ -2062,7 +2281,7 @@ async function handle(req, res) {
           delete r.feedRolls;
           // Postar a iniciativa também cai no feed/histórico dos jogadores.
           if (body.action === 'post' && r.feedDetail) {
-            state.rolls.push({ id: state.seq++, ownerId: me.id, campaignId: camp.id,
+            pushRoll({ id: state.seq++, ownerId: me.id, campaignId: camp.id,
               characterName: 'Mestre', label: '⚔ Iniciativa postada',
               detail: r.feedDetail, total: r.feedTotal, at: new Date().toISOString() });
             delete r.feedDetail; delete r.feedTotal;
@@ -2073,9 +2292,10 @@ async function handle(req, res) {
         // campanha — nunca entra em state.rolls (feed/histórico).
         let result, detail;
         if (body.expr) {
-          result = rollExpr(body.expr);
+          const expr = String(body.expr).slice(0, 60);
+          result = rollExpr(expr);
           if (!result) return send(res, 400, { error: 'Expressão inválida. Ex.: 2d6+3' });
-          detail = `${body.expr} → [${result.dice.join(', ')}]${result.bonus ? (result.bonus > 0 ? '+' : '') + result.bonus : ''}`;
+          detail = `${expr} → [${result.dice.join(', ')}]${result.bonus ? (result.bonus > 0 ? '+' : '') + result.bonus : ''}`;
         } else {
           const bonus = parseInt(body.bonus || 0, 10) || 0;
           const dice = [1 + Math.floor(Math.random() * 20)];
@@ -2087,12 +2307,12 @@ async function handle(req, res) {
         const roll = gmServer.addSecretRoll(camp, {
           label: body.label || 'Rolagem secreta', characterName: body.characterName || me.username,
           detail, total: result.total, crit: result.crit, fumble: result.fumble });
-        saveSoon();
+        await saveSoon();
         return send(res, 200, { roll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble, secret: true });
       }
       if (r) {
         if (r.error) return send(res, r.code || 400, { error: r.error });
-        saveSoon();
+        await saveSoon();
         return send(res, 200, r);
       }
     }
@@ -2101,11 +2321,12 @@ async function handle(req, res) {
   if (p === '/api/roll' && req.method === 'POST') {
     let result, detail;
     if (body.expr) {
-      result = rollExpr(body.expr);
+      const expr = String(body.expr).slice(0, 60);
+      result = rollExpr(expr);
       if (!result) return send(res, 400, { error: 'Expressão inválida. Ex.: 2d6+3' });
-      detail = `${body.expr} → [${result.dice.join(', ')}]${result.bonus ? (result.bonus > 0 ? '+' : '') + result.bonus : ''}`;
+      detail = `${expr} → [${result.dice.join(', ')}]${result.bonus ? (result.bonus > 0 ? '+' : '') + result.bonus : ''}`;
     } else {
-      const bonus = parseInt(body.bonus || 0, 10);
+      const bonus = parseInt(body.bonus, 10) || 0;
       let dice = [1 + Math.floor(Math.random() * 20)];
       if (body.mode === 'adv' || body.mode === 'dis') dice.push(1 + Math.floor(Math.random() * 20));
       let kept = body.mode === 'adv' ? Math.max(...dice) : body.mode === 'dis' ? Math.min(...dice) : dice[0];
@@ -2131,11 +2352,11 @@ async function handle(req, res) {
       const secretRoll = gmServer.addSecretRoll(rollCamp, {
         label: body.label || 'Rolagem secreta', characterName: body.characterName || me.username,
         detail, total: result.total, crit: result.crit, fumble: result.fumble });
-      saveSoon();
+      await saveSoon();
       return send(res, 200, { roll: secretRoll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble, secret: true });
     }
     const roll = { id: state.seq++, ownerId: me.id, campaignId: rollCamp ? rollCamp.id : null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
-    state.rolls.push(roll); saveSoon();
+    pushRoll(roll); await saveSoon();
     leva3.broadcast('roll', { campaignId: roll.campaignId });
     return send(res, 200, { roll: publicRoll(roll), dice: result.dice, crit: !!result.crit, fumble: !!result.fumble });
   }
@@ -2238,9 +2459,8 @@ async function handle(req, res) {
       whisperToId: whisperTo ? whisperTo.id : null,
       whisperToName: whisperTo ? whisperTo.username : '',
       asNpc, npcName: asNpc ? npcName : '' };
-    state.rolls.push(msg);
-    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
-    saveSoon(); leva3.broadcast('chat', { campaignId: camp.id });
+    pushRoll(msg);
+    await saveSoon(); leva3.broadcast('chat', { campaignId: camp.id });
     return send(res, 200, { message: publicRoll(msg) });
   }
 
@@ -2346,10 +2566,9 @@ async function handle(req, res) {
       text, spell: info, castRequestId: requestId || undefined,
       at: new Date().toISOString(), whisperToId: null, whisperToName: '',
       asNpc, npcName: asNpc ? sheet.name : '' };
-    state.rolls.push(msg);
-    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+    pushRoll(msg);
     if (asNpc) sheet.updatedAt = new Date().toISOString();
-    saveSoon(); leva3.broadcast('chat', { campaignId: camp.id });
+    await saveSoon(); leva3.broadcast('chat', { campaignId: camp.id });
     return send(res, 200, { ok: true, message: publicRoll(msg), spell: info,
       character: { id: sheet.id, spellSlots: sheet.spellSlots || [],
         spells: sheet.spells || [], concentration: sheet.concentration || '' } });
@@ -2357,10 +2576,10 @@ async function handle(req, res) {
   if (p === '/api/rollcontrol' && req.method === 'POST') {
     if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
     me.rollControl = body.clear ? null : { kind: body.kind === 'min' ? 'min' : 'exact', value: parseInt(body.value, 10) || 20 };
-    saveSoon(); return send(res, 200, { ok: true, active: !!me.rollControl });
+    await saveSoon(); return send(res, 200, { ok: true, active: !!me.rollControl });
   }
   if (p === '/api/import-pdf' && req.method === 'POST') {
-    if (!body.base64) return send(res, 400, { error: 'Arquivo não recebido.' });
+    if (typeof body.base64 !== 'string' || !body.base64) return send(res, 400, { error: 'Arquivo não recebido.' });
     const buf = Buffer.from(body.base64, 'base64');
     const { text, fields } = extractPdfText(buf);
     if (!text && !Object.keys(fields).length) return send(res, 200, { draft: null, warning: 'Não achei texto nesse PDF (pode ser imagem escaneada). Use a criação guiada ou preencha manualmente.' });
@@ -2376,13 +2595,13 @@ async function handle(req, res) {
     const v = validateMacrosInput(body.macros);
     if (v.error) return send(res, 400, { error: v.error });
     if (body.scope === 'account') {
-      me.macros = v.macros; saveSoon();
+      me.macros = v.macros; await saveSoon();
       return send(res, 200, { ok: true, scope: 'account', macros: me.macros });
     }
     if (body.scope === 'character') {
       const c = state.characters.find(x => x.id === body.characterId && x.ownerId === me.id);
       if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
-      c.macros = v.macros; saveSoon();
+      c.macros = v.macros; await saveSoon();
       return send(res, 200, { ok: true, scope: 'character', characterId: c.id, macros: c.macros });
     }
     return send(res, 400, { error: 'Escopo inválido (account ou character).' });
@@ -2404,7 +2623,7 @@ async function handle(req, res) {
       await importCharacterData(raw, me));
     state.characters.push(c);
     await migratePortrait(c);
-    saveSoon();
+    await saveSoon();
     return send(res, 200, { ok: true, id: c.id, name: c.name });
   }
   if (p === '/api/backup/campaign' && req.method === 'GET') {
@@ -2421,7 +2640,7 @@ async function handle(req, res) {
     if (gmPassword.length < 4) return send(res, 400, { error: 'Defina a senha de mestre da campanha importada (pelo menos 4 caracteres). A senha antiga não vem no backup.' });
     const r = await importCampaignData(raw, me, gmPassword);
     if (r.error) return send(res, r.code || 400, { error: r.error });
-    saveSoon();
+    await saveSoon();
     return send(res, 200, { ok: true, id: r.campaign.id, name: r.campaign.name,
       code: r.campaign.code, charactersCreated: r.charactersCreated,
       charactersSkipped: r.charactersSkipped, rollsRestored: r.rollsRestored,
@@ -2521,8 +2740,9 @@ function npcSheetView(camp, sheet) {
     campaignIds: [camp.id], readonly: false });
 }
 function sanitizeChar(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) d = {};
   const num = (v, def, min, max) => { const n = parseInt(v, 10); return isNaN(n) ? def : Math.max(min, Math.min(max, n)); };
-  const ab = d.abilities || {};
+  const ab = (d.abilities && typeof d.abilities === 'object' && !Array.isArray(d.abilities)) ? d.abilities : {};
   const c = {
     name: String(d.name || '').slice(0, 80), className: String(d.className || '').slice(0, 60), subclass: String(d.subclass || '').slice(0, 60),
     level: num(d.level, 1, 1, 20), species: String(d.species || '').slice(0, 60), background: String(d.background || '').slice(0, 60),
@@ -2531,11 +2751,15 @@ function sanitizeChar(d) {
     initiative: num(d.initiative, 0, -10, 30), speed: String(d.speed || '9 m').slice(0, 30),
     proficiencyBonus: profForLevel(num(d.level, 1, 1, 20)), // sempre derivado do nível
     abilities: { str: num(ab.str, 10, 1, 30), dex: num(ab.dex, 10, 1, 30), con: num(ab.con, 10, 1, 30), int: num(ab.int, 10, 1, 30), wis: num(ab.wis, 10, 1, 30), cha: num(ab.cha, 10, 1, 30) },
-    saveProficiencies: d.saveProficiencies || {}, skills: d.skills || {},
-    attacks: Array.isArray(d.attacks) ? d.attacks.slice(0, 30).map(a => ({ ...a, kind: a.kind === 'ranged' || a.kind === 'melee' ? a.kind : undefined })) : [],
+    saveProficiencies: (d.saveProficiencies && typeof d.saveProficiencies === 'object' && !Array.isArray(d.saveProficiencies)) ? d.saveProficiencies : {},
+    skills: (d.skills && typeof d.skills === 'object' && !Array.isArray(d.skills)) ? d.skills : {},
+    attacks: Array.isArray(d.attacks) ? d.attacks.slice(0, 30)
+      .filter(a => a && typeof a === 'object' && !Array.isArray(a))
+      .map(a => ({ ...a, kind: a.kind === 'ranged' || a.kind === 'melee' ? a.kind : undefined })) : [],
     // Magias conhecidas com marca de preparada; registros antigos sem a marca
     // contam como preparadas (comportamento anterior), truques sempre preparados.
-    spells: Array.isArray(d.spells) ? d.spells.slice(0, 120).map((s, i) => ({
+    spells: Array.isArray(d.spells) ? d.spells.slice(0, 120)
+      .filter(s => s && typeof s === 'object' && !Array.isArray(s)).map((s, i) => ({
       id: String(s.id || 's' + i).slice(0, 40), name: String(s.name || 'Magia').slice(0, 80),
       level: num(s.level, 0, 0, 9),
       prepared: num(s.level, 0, 0, 9) === 0 ? true : s.prepared !== false,
@@ -2548,12 +2772,16 @@ function sanitizeChar(d) {
       description: s.homebrew ? String(s.description || '').slice(0, 2000) : undefined,
       notes: String(s.notes || '').slice(0, 200)
     })) : [],
-    spellSlots: Array.isArray(d.spellSlots) ? d.spellSlots.slice(0, 9) : slotsFor(d.className, num(d.level, 1, 1, 20)),
+    spellSlots: Array.isArray(d.spellSlots) ? d.spellSlots.slice(0, 9)
+      .filter(x => x && typeof x === 'object' && !Array.isArray(x))
+      .map(x => ({ level: num(x.level, 1, 1, 9), max: num(x.max, 0, 0, 99),
+        used: num(x.used, 0, 0, 99), ...(x.pact ? { pact: true } : {}) }))
+      : slotsFor(d.className, num(d.level, 1, 1, 20)),
     spellAttackBonus: d.spellAttackBonus == null || d.spellAttackBonus === '' ? null : num(d.spellAttackBonus, 0, -10, 30),
     spellSaveDc: d.spellSaveDc == null || d.spellSaveDc === '' ? null : num(d.spellSaveDc, 10, 0, 40),
     // true = valores digitados à mão (não recalcular); false/ausente = automático
     spellStatsManual: !!d.spellStatsManual && ((d.spellAttackBonus != null && d.spellAttackBonus !== '') || (d.spellSaveDc != null && d.spellSaveDc !== '')),
-    feats: Array.isArray(d.feats) ? d.feats.map(f => String(f).slice(0, 100)).filter(Boolean).slice(0, 40)
+    feats: Array.isArray(d.feats) ? d.feats.filter(f => f != null).map(f => String(f).slice(0, 100)).filter(Boolean).slice(0, 40)
       : String(d.feats || '').split(',').map(f => f.trim()).filter(Boolean).slice(0, 40),
     inventory: Array.isArray(d.inventory) ? d.inventory.slice(0, 200)
       .filter(it => it && String(it.name || '').trim()).map((it, i) => ({
@@ -2592,7 +2820,7 @@ function sanitizeChar(d) {
     portrait: (typeof d.portrait === 'string' && d.portrait.startsWith('data:image/') && d.portrait.length < 400000) ? d.portrait : '',
     portraitId: (typeof d.portraitId === 'string' && /^img_[a-zA-Z0-9_-]{6,64}$/.test(d.portraitId)) ? d.portraitId : '',
     gold: num(d.gold, 0, 0, 10000000),
-    conditions: Array.isArray(d.conditions) ? d.conditions.map(x => String(x).slice(0, 40)).slice(0, 20) : [],
+    conditions: Array.isArray(d.conditions) ? d.conditions.filter(x => x != null).map(x => String(x).slice(0, 40)).slice(0, 20) : [],
     exhaustion: num(d.exhaustion, 0, 0, 6),
     concentration: String(d.concentration || '').slice(0, 80),
     deathSaves: { successes: num((d.deathSaves||{}).successes, 0, 0, 3), failures: num((d.deathSaves||{}).failures, 0, 0, 3) },
@@ -2644,7 +2872,7 @@ function sanitizeChar(d) {
       base = 10 + dex + (c.className === 'Bárbaro' ? mod(c.abilities.con) : c.className === 'Monge' ? mod(c.abilities.wis) : 0);
     } else {
       const [b, cap] = ARMOR_BASE[c.equippedArmor];
-      base = b + Math.min(dex, cap);
+      base = b + (cap === 0 ? 0 : Math.min(dex, cap)); // pesada ignora Des (negativa também)
     }
     c.armorClass = base + (c.equippedShield ? 2 : 0) + c.acBonus;
   }
@@ -2760,7 +2988,7 @@ async function importCharacterData(raw, user) {
   if (data.portraitId) data.portrait = '';
   return data;
 }
-function exportChannel(ch, owner) {
+function exportChannel(ch, owner, user) {
   const stripOwner = list => (list || []).map(x => {
     const copy = Object.assign({}, x); delete copy.ownerId; return copy;
   });
@@ -2770,11 +2998,21 @@ function exportChannel(ch, owner) {
     image: ch.image ? { id: ch.image.id, w: ch.image.w, h: ch.image.h,
       name: ch.image.name || '', bytes: ch.image.bytes || 0,
       mime: ch.image.mime || '', source: ch.image.source || '' } : null,
-    // Jogador não recebe token oculto nem a identidade secreta do token
-    // (mesma regra do publicMap); mestre exporta o canal inteiro.
+    // Jogador não recebe token oculto, a identidade secreta do token
+    // nem PV/CA/resistências de NPC/monstro não revelado (mesma regra
+    // do publicMap); token de personagem e revelado mantêm. Mestre
+    // exporta o canal inteiro.
     tokens: (ch.tokens || []).filter(t => owner || !t.hidden).map(t => {
       const copy = Object.assign({}, t); delete copy.ownerId;
-      if (!owner && !t.revealed) { delete copy.monsterEn; delete copy.npcId; delete copy.npcSheetId; }
+      const isPlayerToken = t.charId &&
+        state.characters.some(c => c.id === t.charId);
+      if (!owner && !t.revealed && !isPlayerToken) {
+        delete copy.monsterEn; delete copy.npcId; delete copy.npcSheetId;
+        copy.hp = null; copy.hpMax = null; copy.ac = null;
+        copy.resistances = []; copy.vulnerabilities = []; copy.immunities = [];
+      } else if (!owner && !t.revealed) {
+        delete copy.monsterEn; delete copy.npcId; delete copy.npcSheetId;
+      }
       return copy;
     }),
     fog: ch.fog || [], strokes: stripOwner(ch.strokes),
@@ -2791,7 +3029,7 @@ function exportCampaignData(camp, user) {
   worldServer.ensureWorld(camp);
   const channels = mapServer.ensureChannels(camp)
     .filter(ch => owner || !ch.hidden)
-    .map(ch => exportChannel(ch, owner));
+    .map(ch => exportChannel(ch, owner, user));
   const myPrivate = (camp.playerNotes || {})[user.id] || null;
   const data = {
     name: camp.name, description: camp.description || '',
@@ -2877,7 +3115,7 @@ async function importCampaignData(raw, user, gmPassword) {
     camp.playerNotes[user.id] = { text: backupStr(src.myPrivateNote.text, 20000),
       updatedAt: src.myPrivateNote.updatedAt || new Date().toISOString() };
   }
-  mapServer.ensureCode(camp); // código novo: o do backup nunca é reusado
+  mapServer.ensureCode(camp, state.campaigns.map(x => x.code).filter(Boolean)); // código novo e único: o do backup nunca é reusado
   gmServer.ensureGm(camp);
   // World Building (ensureWorld saneia; imagem só se ainda acessível).
   camp.worldTopics = [];
@@ -3057,14 +3295,14 @@ async function importCampaignData(raw, user, gmPassword) {
       const at = r.at && !isNaN(Date.parse(r.at)) ? new Date(r.at).toISOString() : new Date().toISOString();
       if (r.kind === 'chat') {
         if (!backupStr(r.text, 1000).trim()) { rollsSkipped++; continue; }
-        state.rolls.push({ id: state.seq++, kind: 'chat', ownerId: user.id,
+        pushRoll({ id: state.seq++, kind: 'chat', ownerId: user.id,
           campaignId: camp.id, characterName: backupStr(r.characterName, 80),
           username: backupStr(r.username, 60), text: backupStr(r.text, 1000), at,
           whisperToId: null, whisperToName: '',
           asNpc: !!r.asNpc, npcName: r.asNpc ? backupStr(r.npcName, 60) : '',
           spell: sanitizeSpellCast(r.spell) || undefined });
       } else {
-        state.rolls.push({ id: state.seq++, ownerId: user.id, campaignId: camp.id,
+        pushRoll({ id: state.seq++, ownerId: user.id, campaignId: camp.id,
           characterName: backupStr(r.characterName, 80),
           label: backupStr(r.label, 80) || 'Rolagem',
           detail: backupStr(r.detail, 300),

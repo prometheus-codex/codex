@@ -70,7 +70,12 @@ function skillBonus(data, name) {
 // PV/PM máximos pela classe (o jogador pode sobrescrever na ficha com
 // hpMaxManual/pmMaxManual; sem sobrescrita, vale a fórmula).
 function derived(data) {
-  const cls = CLASSES[data.className] || CLASSES['Guerreiro'];
+  const hb = data.classHomebrew && data.classHomebrew.name === data.className
+    ? data.classHomebrew : null;
+  const cls = CLASSES[data.className] || (hb
+    ? { hp: hb.hp || 12, hpLevel: hb.hpLevel || 3,
+        pm: hb.pm != null ? hb.pm : 3, key: hb.key || null }
+    : CLASSES['Guerreiro']);
   const con = data.attributes.con || 0;
   const hpFormula = Math.max(1, cls.hp + con +
     (data.level - 1) * Math.max(1, cls.hpLevel + con));
@@ -103,7 +108,39 @@ function createTormenta(ctx) {
   // ctx: { state: () => state, send, saveSoon, mapServer, rollExpr, broadcast }
   function ensureState(state) {
     if (!Array.isArray(state.tormentaSheets)) state.tormentaSheets = [];
+    if (!Array.isArray(state.castRequests)) state.castRequests = [];
     return state;
+  }
+  function pushRoll(state, roll) {
+    state.rolls.push(roll);
+    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+    return roll;
+  }
+  // Idempotência de poder/magia vale com ou sem campanha: o requestId
+  // fica registrado no estado (não só na mensagem do feed, que sem
+  // campanha nem existe) e clique repetido não gasta PM de novo.
+  function castDuplicate(state, me, camp, requestId) {
+    if (!requestId) return null;
+    const seen = (state.castRequests || []).find(r =>
+      r.ownerId === me.id && r.requestId === requestId &&
+      (camp ? r.campaignId === camp.id : r.campaignId == null));
+    if (seen) return { message: null };
+    if (camp) {
+      const dup = state.rolls.find(r => r.kind === 'chat' &&
+        r.ownerId === me.id && r.campaignId === camp.id &&
+        r.castRequestId === requestId);
+      if (dup) return { message: dup };
+    }
+    return null;
+  }
+  function recordCast(state, me, camp, requestId) {
+    if (!requestId) return;
+    state.castRequests = Array.isArray(state.castRequests) ? state.castRequests : [];
+    state.castRequests.push({ ownerId: me.id, requestId,
+      campaignId: camp ? camp.id : null, at: Date.now() });
+    if (state.castRequests.length > 2000) {
+      state.castRequests.splice(0, state.castRequests.length - 2000);
+    }
   }
   function list(v, max, fn) {
     return Array.isArray(v) ? v.slice(0, max).map(fn).filter(Boolean) : [];
@@ -137,9 +174,27 @@ function createTormenta(ctx) {
       ? state.campaigns.find(c => c.id === campaignId) : null;
     const manualOrNull = v => (v == null || v === ''
       ? null : int(v, 0, 0, 9999));
+    const hbRaw = d.classHomebrew && typeof d.classHomebrew === 'object'
+      ? d.classHomebrew : null;
+    const classHomebrew = hbRaw && str(hbRaw.name, 60).trim() ? {
+      name: str(hbRaw.name, 60).trim(),
+      hp: int(hbRaw.hp, 12, 1, 60), hpLevel: int(hbRaw.hpLevel, 3, 0, 20),
+      pm: int(hbRaw.pm, 3, 0, 20),
+      key: ATTRS.includes(hbRaw.key) ? hbRaw.key : '',
+      fixed: list(hbRaw.fixed, 10, x => SKILLS[str(x, 40)] ? str(x, 40) : null),
+      choose: int(hbRaw.choose, 0, 0, 10),
+      list: list(hbRaw.list, 29, x => SKILLS[str(x, 40)] ? str(x, 40) : null),
+      summary: str(hbRaw.summary, 2000)
+    } : null;
     const data = {
       name,
-      race: str(d.race, 60), className: CLASSES[d.className] ? d.className : 'Guerreiro',
+      race: str(d.race, 60),
+      className: CLASSES[d.className] ? d.className
+        : (classHomebrew && classHomebrew.name === str(d.className, 60).trim()
+          ? classHomebrew.name : 'Guerreiro'),
+      classHomebrew: classHomebrew &&
+        classHomebrew.name === (CLASSES[d.className] ? d.className
+          : str(d.className, 60).trim()) ? classHomebrew : null,
       origin: str(d.origin, 80), deity: str(d.deity, 60),
       level: int(d.level, 1, 1, 20),
       attributes,
@@ -159,7 +214,7 @@ function createTormenta(ctx) {
       size: str(d.size, 30) || 'Médio',
       speed: str(d.speed, 20) || '9m',
       keyAttr: ATTRS.includes(d.keyAttr) ? d.keyAttr : '',
-      portraitId: d.portraitId ? int(d.portraitId, 0, 0, 999999999) : null,
+      portraitId: (typeof d.portraitId === 'string' && /^img_[a-zA-Z0-9_-]{6,64}$/.test(d.portraitId)) ? d.portraitId : null,
       description: str(d.description, 2000),
       raceTraits: list(d.raceTraits, 40, x => x && str(x.name, 100).trim() ? {
         name: str(x.name, 100).trim(), description: str(x.description, 2000)
@@ -252,10 +307,7 @@ function createTormenta(ctx) {
     const roll = { id: state.seq++, ownerId: me.id, campaignId: camp.id,
       characterName: sheet.data.name, label: '⚔️ ' + label, detail,
       total, at: new Date().toISOString() };
-    state.rolls.push(roll);
-    if (state.rolls.length > 8000) {
-      state.rolls.splice(0, state.rolls.length - 8000);
-    }
+    pushRoll(state, roll);
     if (ctx.broadcast) ctx.broadcast('roll', { campaignId: camp.id });
     return roll;
   }
@@ -332,13 +384,11 @@ function createTormenta(ctx) {
     if (kind === 'power') {
       const pmCost = Math.max(0, int(body.pmCost, 0, 0, 99));
       const requestId = str(body.requestId, 80);
-      if (camp && requestId) {
-        const dup = state.rolls.find(r => r.kind === 'chat' &&
-          r.ownerId === me.id && r.campaignId === camp.id &&
-          r.castRequestId === requestId);
-        if (dup) return { duplicate: true, sheet: view(sheet), message: dup };
-      }
-      if (pmCost > derived(d).pmLimit && !body.ignorePmLimit) {
+      const dupPower = castDuplicate(state, me, camp, requestId);
+      if (dupPower) return { duplicate: true, sheet: view(sheet), message: dupPower.message };
+      // Ignorar o limite de PM é decisão do mestre/ADM, não do cliente.
+      const canIgnorePm = me.isAdmin || (camp && camp.ownerId === me.id);
+      if (pmCost > derived(d).pmLimit && !(body.ignorePmLimit && canIgnorePm)) {
         return { error: 'Custo acima do limite de PM por uso (' +
           derived(d).pmLimit + ' no nível ' + d.level + ').', code: 400 };
       }
@@ -358,9 +408,10 @@ function createTormenta(ctx) {
           at: new Date().toISOString(), whisperToId: null,
           whisperToName: '', asNpc: false, npcName: '',
           castRequestId: requestId || undefined };
-        state.rolls.push(message);
+        pushRoll(state, message);
         if (ctx.broadcast) ctx.broadcast('chat', { campaignId: camp.id });
       }
+      recordCast(state, me, camp, requestId);
       sheet.updatedAt = new Date().toISOString();
       return { dice, total, detail, crit, fumble, sheet: view(sheet), message };
     }
@@ -370,16 +421,13 @@ function createTormenta(ctx) {
     if (kind === 'spell') {
       const pmCost = Math.max(0, int(body.pmCost, 0, 0, 99));
       const requestId = str(body.requestId, 80);
-      if (camp && requestId) {
-        const dup = state.rolls.find(r => r.kind === 'chat' &&
-          r.ownerId === me.id && r.campaignId === camp.id &&
-          r.castRequestId === requestId);
-        if (dup) return { duplicate: true, sheet: view(sheet), message: dup };
-      }
-      if (pmCost > derived(d).pmLimit && !body.ignorePmLimit) {
+      const dupSpell = castDuplicate(state, me, camp, requestId);
+      if (dupSpell) return { duplicate: true, sheet: view(sheet), message: dupSpell.message };
+      const canIgnorePm = me.isAdmin || (camp && camp.ownerId === me.id);
+      if (pmCost > derived(d).pmLimit && !(body.ignorePmLimit && canIgnorePm)) {
         return { error: 'Custo acima do limite de PM por uso (' +
           derived(d).pmLimit + ' no nível ' + d.level +
-          '). Reduza os aprimoramentos ou confirme ignorar o limite.', code: 400 };
+          '). Reduza os aprimoramentos.', code: 400 };
       }
       if (pmCost > d.pmCur) {
         return { error: 'PM insuficiente (' + d.pmCur + '/' +
@@ -403,9 +451,10 @@ function createTormenta(ctx) {
               (body.school ? ' · ' + str(body.school, 40) : ''),
             damage: str(body.damage, 60), dc: der.spellDc,
             save: '', attackBonus: null, concentration: false } };
-        state.rolls.push(message);
+        pushRoll(state, message);
         if (ctx.broadcast) ctx.broadcast('chat', { campaignId: camp.id });
       }
+      recordCast(state, me, camp, requestId);
       detail += ' · −' + pmCost + ' PM · CD ' + der.spellDc;
     }
     const posted = feedRoll(state, me, sheet, camp, label, detail, total);
@@ -414,7 +463,7 @@ function createTormenta(ctx) {
       roll: posted, message };
   }
 
-  function handle(req, res, p, url, body, me) {
+  async function handle(req, res, p, url, body, me) {
     if (!p.startsWith('/api/tormenta')) return false;
     const state = ensureState(ctx.state());
     const send = ctx.send;
@@ -439,9 +488,16 @@ function createTormenta(ctx) {
       }
       const r = sanitize(state, me, body, existing);
       if (r.error) { send(res, r.code || 400, { error: r.error }); return true; }
+      // Retrato só fica se quem salva já pode ver a imagem (id arbitrário
+      // não libera imagem privada de outra pessoa).
+      if (r.sheet.data.portraitId && ctx.keepImageRef) {
+        const kept = await ctx.keepImageRef(r.sheet.data.portraitId, me);
+        r.sheet.data.portraitId = kept ||
+          (existing && existing.data && existing.data.portraitId) || null;
+      }
       if (existing) Object.assign(existing, r.sheet);
       else state.tormentaSheets.push(r.sheet);
-      ctx.saveSoon();
+      await ctx.saveSoon();
       send(res, 200, { sheet: view(existing || r.sheet) });
       return true;
     }
@@ -453,13 +509,13 @@ function createTormenta(ctx) {
         send(res, 404, { error: 'Ficha de Tormenta 20 não encontrada (só o dono apaga).' });
         return true;
       }
-      ctx.saveSoon();
+      await ctx.saveSoon();
       send(res, 200, { ok: true });
       return true;
     }
     if (p === '/api/tormenta/roll' && req.method === 'POST') {
       const r = roll(state, me, body);
-      if (!r.error) ctx.saveSoon();
+      if (!r.error) await ctx.saveSoon();
       send(res, r.error ? (r.code || 400) : 200, r);
       return true;
     }

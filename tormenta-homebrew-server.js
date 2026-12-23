@@ -337,7 +337,7 @@ function createTormentaHomebrew(ctx) {
   // Retorna true se tratou a rota. Chamado depois do needAuth e
   // ANTES de tormenta.handle (que responde 404 pra qualquer
   // /api/tormenta* desconhecida).
-  function handle(req, res, p, url, body, me) {
+  async function handle(req, res, p, url, body, me) {
     if (!p.startsWith('/api/tormenta-homebrew')) return false;
     const state = ensureState(ctx.state());
     const send = ctx.send;
@@ -367,7 +367,7 @@ function createTormentaHomebrew(ctx) {
       if (limitErr) { send(res, limitErr.code, limitErr); return true; }
       if (existing) Object.assign(existing, r.item);
       else state.tormentaHomebrew.push(r.item);
-      ctx.saveSoon();
+      await ctx.saveSoon();
       ping();
       send(res, 200, { item: view(state, me, existing || r.item),
         limit: LIMIT_PER_KIND, counts: counts(state, me) });
@@ -389,7 +389,7 @@ function createTormentaHomebrew(ctx) {
       item.publishedAt = item.published
         ? (item.publishedAt || new Date().toISOString()) : null;
       item.updatedAt = new Date().toISOString();
-      ctx.saveSoon();
+      await ctx.saveSoon();
       ping();
       send(res, 200, { item: view(state, me, item),
         limit: LIMIT_PER_KIND, counts: counts(state, me) });
@@ -397,7 +397,7 @@ function createTormentaHomebrew(ctx) {
     }
     if (p === '/api/tormenta-homebrew/copy' && req.method === 'POST') {
       const r = copyFromCommunity(state, me, body.id);
-      if (!r.error) { ctx.saveSoon(); ping(); }
+      if (!r.error) { await ctx.saveSoon(); ping(); }
       send(res, r.error ? (r.code || 400) : 200, r);
       return true;
     }
@@ -409,7 +409,7 @@ function createTormentaHomebrew(ctx) {
         send(res, 404, { error: 'Homebrew não encontrado (só o dono apaga).' });
         return true;
       }
-      ctx.saveSoon();
+      await ctx.saveSoon();
       ping();
       send(res, 200, { ok: true, limit: LIMIT_PER_KIND, counts: counts(state, me) });
       return true;

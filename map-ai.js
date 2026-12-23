@@ -73,25 +73,54 @@ function parseImageSize(buf) {
   return null;
 }
 
+// Lê o corpo com teto DURANTE a leitura: resposta gigante é cortada
+// no limite, sem baixar tudo pra memória primeiro.
+async function readLimited(res, maxBytes) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > maxBytes) throw new Error('grande demais');
+    return buffer;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch (e) { /* já fechou */ }
+      throw new Error('grande demais');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
 async function fetchImage(url, headers, timeoutMs) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs || 120000);
-  let res;
+  let res, buffer;
   try {
     res = await fetch(url, { headers: headers || {}, signal: ctrl.signal, redirect: 'follow' });
+    if (res.status === 429 || res.status === 402) {
+      throw new Error('O serviço de IA gratuito está no limite agora (1 imagem a cada ~45s). Espere um pouco e tente de novo.');
+    }
+    if (!res.ok) {
+      throw new Error('O serviço de IA respondeu erro ' + res.status + '. Tente de novo em instantes.');
+    }
+    try {
+      buffer = await readLimited(res, 8 * 1024 * 1024);
+    } catch (e) {
+      if (e.message === 'grande demais') throw new Error('A imagem gerada veio grande demais. Tente gerar outra.');
+      throw e;
+    }
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('O serviço de IA demorou demais e a geração foi cancelada. Tente de novo.');
+    if (/^O serviço de IA|^A imagem gerada/.test(e.message)) throw e;
     throw new Error('Não consegui falar com o serviço de IA (' + e.message + '). Tente de novo em instantes.');
   } finally { clearTimeout(timer); }
-  if (res.status === 429 || res.status === 402) {
-    throw new Error('O serviço de IA gratuito está no limite agora (1 imagem a cada ~45s). Espere um pouco e tente de novo.');
-  }
-  if (!res.ok) {
-    throw new Error('O serviço de IA respondeu erro ' + res.status + '. Tente de novo em instantes.');
-  }
   const mime = String(res.headers.get('content-type') || '').split(';')[0].trim();
-  const buffer = Buffer.from(await res.arrayBuffer());
-  if (buffer.length > 8 * 1024 * 1024) throw new Error('A imagem gerada veio grande demais. Tente gerar outra.');
   const parsed = parseImageSize(buffer);
   if (!parsed || !mime.startsWith('image/')) {
     throw new Error('O serviço de IA não devolveu uma imagem válida. Tente de novo.');

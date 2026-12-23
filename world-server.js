@@ -50,6 +50,7 @@ function view(campaign, user) {
 }
 
 function cleanInput(body) {
+  body = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   const title = str(body.title, LIMITS.title).trim();
   if (!title) return { error: 'Dê um título ao tópico.', code: 400 };
   return {
@@ -63,6 +64,7 @@ function cleanInput(body) {
 
 // Criar/modificar/apagar/publicar-ocultar. Quem chama confere isOwner antes.
 function action(campaign, body) {
+  body = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   ensureWorld(campaign);
   const topics = campaign.worldTopics;
   const now = new Date().toISOString();

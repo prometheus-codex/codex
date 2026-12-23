@@ -111,14 +111,35 @@ function avatarUrl(discordUser) {
 // Baixa a foto pra hospedar no site (igual retrato): se o Discord
 // trocar a foto depois, a do perfil continua a importada. Devolve
 // null se não der (o vínculo vale mesmo sem a foto).
+// Lê com teto durante a leitura (não baixa tudo pra conferir depois).
+async function readLimited(res, maxBytes) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return buffer.length > maxBytes ? null : buffer;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch (e) { /* já fechou */ }
+      return null;
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
 async function downloadAvatar(discordUser) {
   try {
     const res = await fetchWithTimeout(avatarUrl(discordUser), {}, 15000);
     if (!res.ok) return null;
     const type = String(res.headers.get('content-type') || '').split(';')[0].trim();
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) return null;
-    const buffer = Buffer.from(await res.arrayBuffer());
-    if (!buffer.length || buffer.length > 2 * 1024 * 1024) return null;
+    const buffer = await readLimited(res, 2 * 1024 * 1024);
+    if (!buffer || !buffer.length) return null;
     return { buffer, mime: type };
   } catch (e) { return null; }
 }

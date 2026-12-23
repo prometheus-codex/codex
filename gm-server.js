@@ -438,6 +438,7 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
     // Arrastar na tela manda a nova ordem completa (ids).
     const ids = Array.isArray(input.ids) ? input.ids.map(String) : [];
     if (ids.length !== ini.entries.length ||
+        new Set(ids).size !== ids.length ||
         !ids.every(id => ini.entries.some(e => e.id === id))) {
       return { error: 'Ordem inválida.', code: 400 };
     }

@@ -33,8 +33,9 @@ function createImageStore(getPool, dataFile) {
     if (!MIME_EXT[mime]) throw new Error('Formato de imagem não suportado (use WebP, JPEG ou PNG).');
     const id = 'img_' + crypto.randomBytes(12).toString('hex');
     const etag = crypto.createHash('sha256').update(buffer).digest('hex');
-    const meta = { id, mime, w: w || 0, h: h || 0, name: String(name || '').slice(0, 80),
-      ownerId: ownerId || null, source: source || 'upload',
+    const dim = v => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(8192, Math.round(n))) : 0; };
+    const meta = { id, mime, w: dim(w), h: dim(h), name: String(name || '').slice(0, 80),
+      ownerId: ownerId || null, source: String(source || 'upload').slice(0, 40),
       bytes: buffer.length, etag, createdAt: Date.now() };
     const pool = getPool();
     if (pool) {
