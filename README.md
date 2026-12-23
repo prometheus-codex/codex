@@ -96,7 +96,12 @@ próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 A conta admin também tem a **aba 👑 ADM** (só ela vê o botão e só ela
 recebe os dados do servidor): todos os usuários do site com as fichas
 de cada um, campanhas de cada conta e acompanhamento de qualquer ficha
-em só leitura (a própria abre editável, como sempre).
+em só leitura (a própria abre editável, como sempre). Cada usuário tem
+**sinal de presença** (só o ADM vê): verde = logado e mexendo no site
+agora, cinza = offline com "visto há X"; a aba atualiza sozinha a cada
+20s. O cliente logado manda heartbeat leve a cada ~25s só com aba
+visível e interação recente, e o servidor guarda o último acesso de
+cada conta (`lastSeenAt`, gravado no máximo 1x/min).
 
 Dentro de cada campanha, o mestre acompanha as **fichas do grupo**
 (personagens ligados, só leitura, PV/estado atualizados) na sala da
@@ -124,7 +129,17 @@ nenhuma do controle.
   idiomas. Os dados
   grandes ficam em `public/libdata-*.js`, carregados sob demanda ao abrir a
   aba Biblioteca. Texto completo de livros protegidos não é copiado; fora do
-  SRD 5.2 (licença CC) entra só nome traduzido + resumo + link.
+  SRD 5.2 (licença CC) entra só nome traduzido + resumo + link. As **classes
+  abrem para leitura completa** (`public/class-details.js`): visão geral, dado
+  de vida, atributo principal, resistências, armaduras/armas/ferramentas,
+  perícias, equipamento inicial, multiclasse, conjuração, tabela de progressão
+  1–20 (proficiência, características, recursos, escala, truques, preparadas e
+  espaços), habilidades nível a nível, catálogos de escolha (estilos de luta,
+  ordens, invocações, metamagia, manobras) e as 52 subclasses com magias
+  sempre preparadas e todas as habilidades por nível — resumos próprios
+  completos em português, com números e efeitos, sem copiar texto do
+  5etools/livros. A busca da biblioteca também encontra nomes de habilidades
+  de classe e subclasse.
 - Sessões e dados ficam num único registro JSON no Postgres — ótimo para um
   grupo de RPG; não é arquitetura para milhares de usuários simultâneos.
 
@@ -155,7 +170,7 @@ criação da campanha** (a tela de nova campanha explica que o login de
 mestre é o usuário dele no site e pede a senha, com confirmação; pode
 ser a mesma senha do login no site ou outra, e dá pra trocar/remover
 depois nas configurações do escudo — hash scrypt no servidor; abrir
-pede a senha e o desbloqueio vale 30 minutos, renovando a cada uso).
+pede a senha e o desbloqueio fica aberto enquanto o mestre estiver usando o site — qualquer atividade renova, e só tranca após 1 hora sem mexer em nada; polls automáticos de aba parada não contam).
 Campanhas antigas sem senha continuam abrindo e podem definir uma nas
 configurações. Dentro: notas
 secretas em tópicos, a **📁 Pasta de fichas de NPC**, rolagens
