@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v10';
+const CACHE_VERSION = 'codex-v11';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -30,12 +30,11 @@ const PRECACHE = [
   '/gm.js',
   '/world.js',
   '/present.js',
-  '/leva2.js',
-  '/libdata-spells.js',
-  '/libdata-monsters.js',
-  '/libdata-monster-stats.js',
-  '/libdata-items.js',
-  '/libdata-extra.js'
+  '/leva2.js'
+  // libdata-*.js e class-details.js NÃO entram no precache: são
+  // ~390 KB que só quem abre a Biblioteca/Escudo usa. Eles entram
+  // no cache em tempo de uso (cache-first abaixo), então cada
+  // atualização do site não obriga todo aparelho a baixar tudo.
 ];
 
 self.addEventListener('install', event => {
