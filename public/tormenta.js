@@ -438,7 +438,7 @@
   var S = { view: 'chars', sheets: [], loaded: false, err: '', draft: null,
     draftId: null, saveState: '', lastRoll: null, libQ: '', libCat: '',
     libPowerCat: '', wizPowerCat: '',
-    wizard: null, campMsg: '', gmCampaignId: null, libSub: '' };
+    wizard: null, wizErr: '', creating: false, campMsg: '', gmCampaignId: null, libSub: '' };
   var saveTimer = null;
 
   function el(id) { return document.getElementById(id); }
@@ -562,6 +562,40 @@
       } else if (byPt[value]) {
         bonus[byPt[value]] = (bonus[byPt[value]] || 0) + 1;
       }
+    });
+    return bonus;
+  }
+  // Bônus racial FIXO (o que não é escolha): lê o texto de atributos da
+  // raça no catálogo ("Constituição +2, Sabedoria +1, Destreza −1") e
+  // devolve {con:2, sab:1, des:-1}. Partes "à escolha"/"variados" ficam
+  // de fora — essas entram pelo pop-up (raceAttributes).
+  function fixedRaceBonus(raceName) {
+    var bonus = {};
+    var entry = LIB.find(function (e) {
+      return e.cat === 'Raça' && e.name === raceName && e.raw;
+    });
+    var raw = entry && entry.raw ? entry.raw : {};
+    // Catálogo atual traz attributeBonuses estruturado; usa ele direto.
+    if (raw.attributeBonuses && typeof raw.attributeBonuses === 'object') {
+      Object.keys(raw.attributeBonuses).forEach(function (k) {
+        if (ATTRS.some(function (a) { return a[0] === k; })) {
+          bonus[k] = Number(raw.attributeBonuses[k]) || 0;
+        }
+      });
+      return bonus;
+    }
+    var text = String(raw.attributes || '');
+    var byPt = { 'Força':'for', 'Destreza':'des', 'Constituição':'con',
+      'Inteligência':'int', 'Sabedoria':'sab', 'Carisma':'car',
+      'FOR':'for', 'DES':'des', 'CON':'con', 'INT':'int', 'SAB':'sab',
+      'CAR':'car' };
+    text.split(',').forEach(function (part) {
+      var m = part.trim().match(
+        /^(Força|Destreza|Constituição|Inteligência|Sabedoria|Carisma|FOR|DES|CON|INT|SAB|CAR)\s*([+\-−])\s*(\d+)$/);
+      if (!m) return;
+      var key = byPt[m[1]];
+      bonus[key] = (bonus[key] || 0) +
+        (m[2] === '+' ? 1 : -1) * Number(m[3]);
     });
     return bonus;
   }
@@ -1276,6 +1310,11 @@
   }
   function saveNow() {
     if (!S.draft) return Promise.resolve(null);
+    if (!String(S.draft.name || '').trim()) {
+      setSaveState('⚠️ dê um nome pro herói pra salvar');
+      return Promise.reject(new Error(
+        'Dê um nome pro herói antes de salvar a ficha.'));
+    }
     setSaveState('salvando...');
     var body = { data: S.draft };
     if (S.draftId) body.id = S.draftId;
@@ -1315,6 +1354,7 @@
   var ATTR_COST = { '-1': -1, '0': 0, '1': 1, '2': 2, '3': 4, '4': 7 };
   function wizardStart() {
     S.wizard = { step: 0, draft: blankDraft(), q: '', src: '' };
+    S.wizErr = ''; S.creating = false;
     S.wizard.draft.attributes = { for: 0, des: 0, con: 0, int: 0, sab: 0, car: 0 };
     S.wizard.draft.trained = clsOf(S.wizard.draft).fixed.slice();
     S.wizard.draft.attacks = [];
@@ -1511,9 +1551,14 @@
       (w.step > 0 ? '<button type="button" class="ghost" data-t20="wiz-back">← Voltar</button>' : '<span></span>') +
       (w.step < 4
         ? '<button type="button" data-t20="wiz-next">Continuar →</button>'
-        : '<button type="button" data-t20="wiz-finish">Criar personagem</button>') +
+        : '<button type="button" data-t20="wiz-finish"' +
+        (S.creating ? ' disabled' : '') + '>' +
+        (S.creating ? 'Criando...' : 'Criar personagem') + '</button>') +
       '</div>';
-    return head + body + foot + '</div>';
+    var errHtml = S.wizErr
+      ? '<p class="err" role="alert">⚠️ Não deu pra criar: ' + E(S.wizErr) +
+        ' Confira e tente de novo — nada foi perdido.</p>' : '';
+    return head + errHtml + body + foot + '</div>';
   }
 
   // ---------- eventos ----------
@@ -1848,8 +1893,13 @@
         render(); break;
       }
       case 'wiz-finish': {
+        if (S.creating) break;
         var fd = S.wizard.draft;
-        if (!fd.name.trim()) { alert('Dê um nome pro herói.'); break; }
+        if (!fd.name.trim()) {
+          S.wizErr = 'dê um nome pro herói no passo de revisão.';
+          render(); alert('Dê um nome pro herói.'); break;
+        }
+        S.wizErr = '';
         var pending = t20PendingChoices(fd);
         if (pending.length && !confirm(
           'Ainda faltam escolhas obrigatórias: ' +
@@ -1899,12 +1949,20 @@
             damageBonus: fd.attributes.for || 0, crit: '20/x2',
             range: 'corpo a corpo', notes: '' }];
         }
-        run(apiCall('/api/tormenta', { data: fd }).then(function (r) {
+        S.creating = true; render();
+        apiCall('/api/tormenta', { data: fd }).then(function (r) {
+          S.creating = false; S.wizErr = '';
           S.wizard = null;
           S.draft = normalize(r.sheet.data); S.draftId = r.sheet.id;
           S.saveState = 'salvo ✓';
           return load();
-        }).then(render));
+        }).then(render).catch(function (e) {
+          // Nunca travar em silêncio: erro visível na guiada + alerta.
+          S.creating = false;
+          S.wizErr = e.message || 'erro inesperado ao criar a ficha.';
+          render();
+          alert('Não deu pra criar o personagem: ' + S.wizErr);
+        });
         break;
       }
     }
@@ -1961,6 +2019,10 @@
       if (wk === 'origin' && previous !== wd.origin) {
         clearChoiceKeys(wd, /^origin/);
       }
+      // Nome/divindade: só grava no rascunho. Re-renderizar a cada
+      // tecla recriava o campo, perdia o foco e parecia travado.
+      if (wk === 'name' || wk === 'deity') return;
+      if (wk === 'level' && e.type !== 'change') return;
       render();
       if (['race', 'className', 'origin'].includes(wk) ||
           (wk === 'level' && e.type === 'change')) {
@@ -2031,9 +2093,19 @@
     var host = el('t20Root');
     if (!host || host.__t20Wired) return;
     host.__t20Wired = true;
-    host.addEventListener('click', onClick);
-    host.addEventListener('input', onInput);
-    host.addEventListener('change', onInput);
+    var guard = function (fn) {
+      return function (e) {
+        try { fn(e); } catch (err) {
+          S.creating = false;
+          S.wizErr = err.message || String(err);
+          try { render(); } catch (e2) { /* mantém o alerta abaixo */ }
+          alert('Algo impediu a ação: ' + S.wizErr);
+        }
+      };
+    };
+    host.addEventListener('click', guard(onClick));
+    host.addEventListener('input', guard(onInput));
+    host.addEventListener('change', guard(onInput));
   }
   window.TormentaPanel = {
     open: function () {
