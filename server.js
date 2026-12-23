@@ -160,8 +160,14 @@ async function migratePortrait(c) {
 }
 function imageReferenced(imageId) {
   return state.characters.some(c => c.portraitId === imageId) ||
-    state.campaigns.some(camp =>
-      mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === imageId));
+    state.campaigns.some(camp => {
+      gmServer.ensureGm(camp);
+      return Object.values(camp.gmMonsterImages).includes(imageId) ||
+        (camp.gmNpcSheets || []).some(x => x.portraitId === imageId) ||
+        mapServer.ensureChannels(camp).some(ch =>
+          (ch.image && ch.image.id === imageId) ||
+          (ch.tokens || []).some(t => t.imageId === imageId));
+    });
 }
 // Apaga a imagem hospedada se nenhum canal a usa mais (troca/apagar canal).
 async function cleanupImage(imageId) {
@@ -175,8 +181,15 @@ function canSeeImage(meta, user) {
   if (!user) return false;
   if (meta.ownerId === user.id || user.isAdmin) return true;
   if (state.campaigns.some(camp => mapServer.canAccess(camp, user) &&
-    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === meta.id &&
-      (!ch.hidden || mapServer.isOwner(camp, user))))) return true;
+    mapServer.ensureChannels(camp).some(ch => {
+      const owner = mapServer.isOwner(camp, user);
+      if (ch.hidden && !owner) return false;
+      return (ch.image && ch.image.id === meta.id) ||
+        (ch.tokens || []).some(t => t.imageId === meta.id && (owner || !t.hidden));
+    }))) return true;
+  // Retrato de ficha de NPC da pasta: só o mestre/admin da campanha.
+  if (state.campaigns.some(camp => mapServer.isOwner(camp, user) &&
+      (gmServer.ensureGm(camp), camp.gmNpcSheets.some(x => x.portraitId === meta.id)))) return true;
   return state.characters.some(c => c.portraitId === meta.id &&
     (c.campaignIds || []).some(id => {
       const camp = state.campaigns.find(x => x.id === id);
@@ -527,25 +540,12 @@ async function handle(req, res) {
   if (p === '/api/characters/portrait' && req.method === 'POST') {
     const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
-    const previousId = c.portraitId || '';
-    if (body.image) {
-      const decoded = decodeDataUrl(body.image.dataUrl);
-      if (!decoded) return send(res, 400, { error: 'Imagem inválida (use WebP, JPEG ou PNG).' });
-      if (String(body.image.dataUrl).length > 900000) {
-        return send(res, 413, { error: 'Retrato grande demais mesmo comprimido. Tente uma imagem menor.' });
-      }
-      const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
-        w: body.image.w, h: body.image.h, name: body.image.name || ('Retrato de ' + c.name),
-        ownerId: me.id, source: 'portrait' });
-      c.portraitId = ref.id;
-    } else {
-      c.portraitId = '';
-    }
-    c.portrait = '';
+    const r = await setSheetPortrait(c, me, body.image || null);
+    if (r.error) return send(res, r.code || 400, { error: r.error });
     saveSoon();
-    if (previousId && previousId !== c.portraitId) cleanupImage(previousId);
-    return send(res, 200, { ok: true, portraitId: c.portraitId,
-      portraitUrl: c.portraitId ? '/api/image/' + c.portraitId : '' });
+    if (r.previousId && r.previousId !== r.portraitId) cleanupImage(r.previousId);
+    delete r.previousId;
+    return send(res, 200, r);
   }
   if (p === '/api/characters/delete' && req.method === 'POST') {
     const gone = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
@@ -556,60 +556,17 @@ async function handle(req, res) {
   if (p === '/api/characters/levelup' && req.method === 'POST') {
     const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
-    if (c.level >= 20) return send(res, 400, { error: 'Nível máximo.' });
-    const die = HIT_DIE[c.className] || 8;
-    const gain = (body.mode === 'roll' ? 1 + Math.floor(Math.random() * die) : Math.floor(die / 2) + 1) + mod(c.abilities.con);
-    c.level += 1;
-    if (c.hpMode === 'auto') { // PV recalcula pela fórmula; ganho = diferença
-      const con = mod(c.abilities.con);
-      let hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
-      if (c.species === 'Anão') hp += c.level;
-      const diff = Math.max(0, hp - c.hpMax);
-      c.hpMax = hp; c.hpCurrent = Math.min(c.hpMax, c.hpCurrent + diff);
-    } else { c.hpMax += Math.max(1, gain); c.hpCurrent += Math.max(1, gain); }
-    const hpBeforeFeats = c.hpMax; applyFeatEffects(c); // Robustez: +2 PV neste nível
-    const featHpGain = c.hpMax - hpBeforeFeats;
-    c.proficiencyBonus = profForLevel(c.level);
-    applySpellStats(c); // ataque de magia/CD acompanham a proficiência (se automático)
-    const oldUsed = {}; (c.spellSlots || []).forEach(s => oldUsed[s.level] = s.used);
-    c.spellSlots = slotsFor(c.className, c.level).map(s => ({ ...s, used: Math.min(oldUsed[s.level] || 0, s.max) }));
-    c.levelHistory = (c.levelHistory || []).concat([{ level: c.level, hpGain: Math.max(1, gain) + featHpGain, at: new Date().toISOString() }]);
+    const r = applyLevelUp(c, body.mode);
+    if (r.error) return send(res, r.code || 400, { error: r.error });
     saveSoon();
-    return send(res, 200, { character: c, hpGain: Math.max(1, gain) + featHpGain });
+    return send(res, 200, r);
   }
   if (p === '/api/characters/rest' && req.method === 'POST') {
     const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
-    applyFeatEffects(c);
-    c.resourceState = c.resourceState || {};
-    const die = HIT_DIE[c.className] || 8;
-    let healed = 0, diceSpent = 0;
-    if (body.kind === 'long') {
-      c.hpCurrent = c.hpMax; c.hpTemp = 0;
-      (c.spellSlots || []).forEach(s => s.used = 0);
-      (c.spells || []).forEach(s => { if (s.fromFeat) s.freeUsed = false; });
-      c.featState = c.featState || {}; c.featState.luckyUsed = 0;
-      c.resourceState = {}; // todos os recursos de classe voltam
-      c.hitDiceUsed = Math.max(0, (c.hitDiceUsed || 0) - Math.max(1, Math.floor(c.level / 2)));
-      c.deathSaves = { successes: 0, failures: 0 };
-      c.exhaustion = Math.max(0, (c.exhaustion || 0) - 1);
-      c.concentration = '';
-    } else {
-      // Descanso curto: gastar dados de vida pedidos (body.hitDice), pacto e
-      // recursos de descanso curto voltam. Recursos curtos conhecidos:
-      const SHORT_RESOURCES = ['canalizar', 'forma', 'folego', 'foco', 'inspiracao'];
-      SHORT_RESOURCES.forEach(k => delete c.resourceState[k]);
-      if (CASTER[c.className] === 'pact') (c.spellSlots || []).forEach(s => s.used = 0);
-      const want = Math.max(0, Math.min(c.level - (c.hitDiceUsed || 0), parseInt(body.hitDice || 0, 10) || 0));
-      for (let i = 0; i < want; i++) {
-        const gain = Math.max(0, 1 + Math.floor(Math.random() * die) + mod(c.abilities.con));
-        healed += gain; diceSpent++;
-      }
-      c.hitDiceUsed = (c.hitDiceUsed || 0) + diceSpent;
-      c.hpCurrent = Math.min(c.hpMax, c.hpCurrent + healed);
-    }
+    const r = applyRest(c, body.kind, body.hitDice);
     saveSoon();
-    return send(res, 200, { character: c, healed, diceSpent });
+    return send(res, 200, r);
   }
   if (p === '/api/campaigns' && req.method === 'GET') {
     // Campanhas próprias + as que o jogador entrou com código (mapa/feed compartilhados).
@@ -648,7 +605,15 @@ async function handle(req, res) {
   if (p === '/api/campaigns/delete' && req.method === 'POST') {
     const camp = state.campaigns.find(x => x.id === body.id);
     if (camp && mapServer.isOwner(camp, me) && camp.ownerId === me.id) {
-      const imageIds = mapServer.ensureChannels(camp).map(ch => ch.image && ch.image.id).filter(Boolean);
+      gmServer.ensureGm(camp);
+      const imageIds = [...new Set([
+        ...Object.values(camp.gmMonsterImages),
+        ...(camp.gmNpcSheets || []).map(x => x.portraitId),
+        ...mapServer.ensureChannels(camp).flatMap(ch => [
+          ch.image && ch.image.id,
+          ...(ch.tokens || []).map(t => t.imageId)
+        ])
+      ].filter(Boolean))];
       state.campaigns = state.campaigns.filter(x => x.id !== body.id);
       for (const imageId of imageIds) cleanupImage(imageId);
       state.characters.forEach(ch => ch.campaignIds = (ch.campaignIds || []).filter(id => id !== body.id));
@@ -698,6 +663,14 @@ async function handle(req, res) {
       return send(res, 200, Object.assign(summary, { kind: 'character',
         ownerName: o ? o.username : '', className: ch.className, level: ch.level }));
     }
+    if (token.npcSheetId) {
+      gmServer.ensureGm(camp);
+      const sheet = (camp.gmNpcSheets || []).find(x => x.id === token.npcSheetId);
+      // Ficha completa de NPC é só do mestre: jogador vê só o resumo do token.
+      if (sheet && owner) return send(res, 200, { kind: 'npc-sheet',
+        character: npcSheetView(camp, sheet) });
+      return send(res, 200, summary);
+    }
     if (token.npcId) {
       gmServer.ensureGm(camp);
       const npc = (camp.gmNpcs || []).find(n => n.id === token.npcId);
@@ -712,7 +685,8 @@ async function handle(req, res) {
     }
     if (token.monsterEn && (owner || token.revealed)) {
       return send(res, 200, { kind: 'monster', monsterEn: token.monsterEn,
-        name: token.name, hp: token.hp, hpMax: token.hpMax, revealed: !!token.revealed });
+        name: token.name, hp: token.hp, hpMax: token.hpMax, revealed: !!token.revealed,
+        imageId: token.imageId || '' });
     }
     return send(res, 200, summary);
   }
@@ -901,13 +875,124 @@ async function handle(req, res) {
             color: String(t.color || '#7b2d8b'), icon: String(t.icon || '').slice(0, 8),
             charId: null, hp: t.hp, hpMax: t.hpMax,
             monsterEn: String(t.monsterEn || '').slice(0, 80),
+            imageId: (gmServer.ensureGm(camp), t.npcSheetId
+              ? ((camp.gmNpcSheets.find(x => x.id === Number(t.npcSheetId)) || {}).portraitId || '')
+              : camp.gmMonsterImages[String(t.monsterEn || '').slice(0, 80)] || ''),
             npcId: String(t.npcId || '').slice(0, 40),
+            npcSheetId: t.npcSheetId ? Number(t.npcSheetId) || null : null,
             revealed: !!t.revealed,
             hidden: !!t.hidden, locked: false } });
         }
         const applied = mapServer.applyOps(camp, me, ops, state.characters, channel.id);
         r = { ok: true, applied: applied.applied, rejected: applied.rejected,
           channelId: channel.id, channelName: channel.name };
+      } else if (p === '/api/gm/monster-image') {
+        // Imagem personalizada do monstro (por campanha): só o mestre,
+        // com o Escudo desbloqueado. Vale pro bestiário e pra todos os
+        // tokens desse monstro, inclusive os que já estão no mapa.
+        gmServer.ensureGm(camp);
+        const monsterEn = String(body.monsterEn || '').trim().slice(0, 80);
+        if (!monsterEn) return send(res, 400, { error: 'Monstro não informado.' });
+        const previousId = camp.gmMonsterImages[monsterEn] || '';
+        let imageId = '';
+        if (body.image) {
+          const decoded = decodeDataUrl(body.image.dataUrl);
+          if (!decoded) return send(res, 400, { error: 'Imagem inválida (use WebP, JPEG ou PNG).' });
+          if (String(body.image.dataUrl).length > 600000) {
+            return send(res, 413, { error: 'Imagem grande demais mesmo comprimida. Tente uma menor.' });
+          }
+          const parsed = mapAi.parseImageSize(decoded.buffer) || {};
+          const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+            w: body.image.w || parsed.w || 512, h: body.image.h || parsed.h || 512,
+            name: body.image.name || ('Token de ' + monsterEn),
+            ownerId: me.id, source: 'monster-token' });
+          imageId = ref.id;
+          camp.gmMonsterImages[monsterEn] = imageId;
+        } else {
+          delete camp.gmMonsterImages[monsterEn];
+        }
+        let updatedTokens = 0;
+        for (const ch of mapServer.ensureChannels(camp)) {
+          let touched = false;
+          for (const token of ch.tokens || []) {
+            if (token.monsterEn === monsterEn && token.imageId !== imageId) {
+              token.imageId = imageId;
+              updatedTokens++;
+              touched = true;
+            }
+          }
+          if (touched) { ch.version++; ch.updatedAt = Date.now(); }
+        }
+        saveSoon();
+        if (previousId && previousId !== imageId) cleanupImage(previousId);
+        return send(res, 200, { ok: true, monsterEn, imageId,
+          imageUrl: imageId ? '/api/image/' + imageId : '', updatedTokens });
+      } else if (p === '/api/gm/npc-sheets') {
+        // Pasta de fichas de NPC (completas, iguais às de jogador): moram
+        // na campanha, sem limite e fora do limite de 5 da conta. Só o
+        // mestre/admin com escudo desbloqueado chega aqui (filtro acima).
+        gmServer.ensureGm(camp);
+        const action = body.action || (body.id ? 'update' : 'create');
+        if (action === 'create') {
+          const d = body.data || {};
+          if (!String(d.name || '').trim()) return send(res, 400, { error: 'Nome obrigatório.' });
+          const sheet = Object.assign({ id: state.seq++, ownerId: me.id },
+            sanitizeChar(d), { createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString() });
+          camp.gmNpcSheets.push(sheet);
+          await migratePortrait(sheet);
+          saveSoon();
+          return send(res, 200, { ok: true, id: sheet.id,
+            character: npcSheetView(camp, sheet) });
+        }
+        const sheet = camp.gmNpcSheets.find(x => x.id === Number(body.id));
+        if (!sheet) return send(res, 404, { error: 'Ficha de NPC não encontrada.' });
+        if (action === 'delete') {
+          camp.gmNpcSheets = camp.gmNpcSheets.filter(x => x.id !== sheet.id);
+          saveSoon();
+          if (sheet.portraitId) cleanupImage(sheet.portraitId);
+          return send(res, 200, { ok: true });
+        }
+        if (action === 'portrait') {
+          const pr = await setSheetPortrait(sheet, me, body.image || null);
+          if (pr.error) return send(res, pr.code || 400, { error: pr.error });
+          // Token já no mapa acompanha o retrato novo da ficha.
+          for (const ch of mapServer.ensureChannels(camp)) {
+            let touched = false;
+            for (const token of ch.tokens || []) {
+              if (token.npcSheetId === sheet.id && token.imageId !== pr.portraitId) {
+                token.imageId = pr.portraitId; touched = true;
+              }
+            }
+            if (touched) { ch.version++; ch.updatedAt = Date.now(); }
+          }
+          saveSoon();
+          if (pr.previousId && pr.previousId !== pr.portraitId) cleanupImage(pr.previousId);
+          delete pr.previousId;
+          return send(res, 200, pr);
+        }
+        if (action === 'levelup' || action === 'rest') {
+          const lr = action === 'levelup' ? applyLevelUp(sheet, body.mode)
+            : applyRest(sheet, body.kind, body.hitDice);
+          if (lr.error) return send(res, lr.code || 400, { error: lr.error });
+          sheet.updatedAt = new Date().toISOString();
+          saveSoon();
+          return send(res, 200, Object.assign({}, lr,
+            { character: npcSheetView(camp, sheet) }));
+        }
+        // update: salvar a ficha completa editada na janela
+        const oldPortraitId = sheet.portraitId;
+        const keep = { id: sheet.id, ownerId: sheet.ownerId, createdAt: sheet.createdAt };
+        Object.assign(sheet, sanitizeChar(body.data || {}), keep,
+          { updatedAt: new Date().toISOString() });
+        if (sheet.portrait && await migratePortrait(sheet) &&
+            oldPortraitId && oldPortraitId !== sheet.portraitId) {
+          cleanupImage(oldPortraitId);
+        }
+        saveSoon();
+        return send(res, 200, { ok: true, id: sheet.id,
+          portraitId: sheet.portraitId || '',
+          character: npcSheetView(camp, sheet) });
       } else if (p === '/api/gm/party') {
         r = gmServer.partyAction(camp, state.characters, body);
       } else if (p === '/api/gm/initiative') {
@@ -1033,6 +1118,83 @@ async function handle(req, res) {
     return send(res, 200, { draft: parseSheetText(text, fields), fieldsFound: Object.keys(fields).length });
   }
   return send(res, 404, { error: 'Rota não encontrada.' });
+}
+
+// Mesma ficha completa pra personagem da conta e pra ficha de NPC da
+// pasta do Escudo: retrato, subida de nível e descansos num lugar só.
+async function setSheetPortrait(c, user, image) {
+  const previousId = c.portraitId || '';
+  if (image) {
+    const decoded = decodeDataUrl(image.dataUrl);
+    if (!decoded) return { error: 'Imagem inválida (use WebP, JPEG ou PNG).', code: 400 };
+    if (String(image.dataUrl).length > 900000) {
+      return { error: 'Retrato grande demais mesmo comprimido. Tente uma imagem menor.', code: 413 };
+    }
+    const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+      w: image.w, h: image.h, name: image.name || ('Retrato de ' + c.name),
+      ownerId: user.id, source: 'portrait' });
+    c.portraitId = ref.id;
+  } else c.portraitId = '';
+  c.portrait = '';
+  return { ok: true, portraitId: c.portraitId, previousId,
+    portraitUrl: c.portraitId ? '/api/image/' + c.portraitId : '' };
+}
+function applyLevelUp(c, mode) {
+  if (c.level >= 20) return { error: 'Nível máximo.', code: 400 };
+  const die = HIT_DIE[c.className] || 8;
+  const gain = (mode === 'roll' ? 1 + Math.floor(Math.random() * die) : Math.floor(die / 2) + 1) + mod(c.abilities.con);
+  c.level += 1;
+  if (c.hpMode === 'auto') {
+    const con = mod(c.abilities.con);
+    let hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
+    if (c.species === 'Anão') hp += c.level;
+    const diff = Math.max(0, hp - c.hpMax);
+    c.hpMax = hp; c.hpCurrent = Math.min(c.hpMax, c.hpCurrent + diff);
+  } else { c.hpMax += Math.max(1, gain); c.hpCurrent += Math.max(1, gain); }
+  const hpBeforeFeats = c.hpMax; applyFeatEffects(c);
+  const featHpGain = c.hpMax - hpBeforeFeats;
+  c.proficiencyBonus = profForLevel(c.level);
+  applySpellStats(c);
+  const oldUsed = {}; (c.spellSlots || []).forEach(x => oldUsed[x.level] = x.used);
+  c.spellSlots = slotsFor(c.className, c.level).map(x => ({ ...x, used: Math.min(oldUsed[x.level] || 0, x.max) }));
+  const hpGain = Math.max(1, gain) + featHpGain;
+  c.levelHistory = (c.levelHistory || []).concat([{ level: c.level, hpGain, at: new Date().toISOString() }]);
+  return { character: c, hpGain };
+}
+function applyRest(c, kind, hitDice) {
+  applyFeatEffects(c);
+  c.resourceState = c.resourceState || {};
+  const die = HIT_DIE[c.className] || 8;
+  let healed = 0, diceSpent = 0;
+  if (kind === 'long') {
+    c.hpCurrent = c.hpMax; c.hpTemp = 0;
+    (c.spellSlots || []).forEach(x => x.used = 0);
+    (c.spells || []).forEach(x => { if (x.fromFeat) x.freeUsed = false; });
+    c.featState = c.featState || {}; c.featState.luckyUsed = 0;
+    c.resourceState = {};
+    c.hitDiceUsed = Math.max(0, (c.hitDiceUsed || 0) - Math.max(1, Math.floor(c.level / 2)));
+    c.deathSaves = { successes: 0, failures: 0 };
+    c.exhaustion = Math.max(0, (c.exhaustion || 0) - 1);
+    c.concentration = '';
+  } else {
+    const SHORT_RESOURCES = ['canalizar', 'forma', 'folego', 'foco', 'inspiracao'];
+    SHORT_RESOURCES.forEach(k => delete c.resourceState[k]);
+    if (CASTER[c.className] === 'pact') (c.spellSlots || []).forEach(x => x.used = 0);
+    const want = Math.max(0, Math.min(c.level - (c.hitDiceUsed || 0), parseInt(hitDice || 0, 10) || 0));
+    for (let i = 0; i < want; i++) {
+      healed += Math.max(0, 1 + Math.floor(Math.random() * die) + mod(c.abilities.con));
+      diceSpent++;
+    }
+    c.hitDiceUsed = (c.hitDiceUsed || 0) + diceSpent;
+    c.hpCurrent = Math.min(c.hpMax, c.hpCurrent + healed);
+  }
+  return { character: c, healed, diceSpent };
+}
+// Vista da ficha completa de NPC: só sai pro mestre (rota do escudo),
+// marcada pra tela salvar de volta na pasta, não na conta.
+function npcSheetView(camp, sheet) {
+  return Object.assign({}, sheet, { npcSheet: true, npcCampaignId: camp.id,
+    campaignIds: [camp.id], readonly: false });
 }
 function sanitizeChar(d) {
   const num = (v, def, min, max) => { const n = parseInt(v, 10); return isNaN(n) ? def : Math.max(min, Math.min(max, n)); };
