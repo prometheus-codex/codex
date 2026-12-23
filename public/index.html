@@ -1203,6 +1203,8 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
 .theme-preview i:nth-child(1){height:34%}
 .theme-preview i:nth-child(2){height:62%}
 .theme-preview i:nth-child(3){height:88%}
+.settings-frames{margin-top:16px;padding-top:4px;border-top:2px solid var(--ink)}
+.settings-frames .soc-frames{margin-top:10px}
 .preview-paper{background:repeating-linear-gradient(#fff 0 13px,#dbe7f3 13px 14px)}
 .preview-paper i{background:#fff}.preview-paper i:nth-child(2){background:#245a8f}.preview-paper i:nth-child(3){background:#b3261e}
 .preview-parchment{background:radial-gradient(circle at 25% 20%,#f3e2bb,#d9bd8a 62%,#b98d55)}
@@ -2301,7 +2303,7 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
 <div id="settingsOverlay" class="settings-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <section class="settings-card">
     <div class="settings-head"><div><h2 id="settingsTitle">⚙️ Configurações</h2>
-      <p class="muted">Tema do site/app inteiro: ficha, mapa, biblioteca, campanha, gaveta e bandeja.</p></div>
+      <p class="muted">Tema do site/app inteiro e moldura do seu avatar.</p></div>
       <button type="button" class="small ghost" onclick="closeSettings()" aria-label="Fechar configurações">✕</button></div>
     <div class="theme-grid" role="radiogroup" aria-label="Tema do CODEX">
       <button type="button" class="theme-option" data-theme-option="paper" role="radio" aria-checked="false">
@@ -2322,6 +2324,7 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
         <em class="theme-check">✓ Tema atual</em></button>
     </div>
     <p class="muted" id="themeSavedNote">A escolha fica salva neste aparelho e, quando você está logado, também ligada à sua conta neste aparelho.</p>
+    <div id="settingsFrames" class="settings-frames"></div>
   </section>
 </div>
 <script src="theme.js"></script>
