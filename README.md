@@ -9,7 +9,7 @@ link ao 5etools e importação de PDF com prévia editável.
 
 ```bash
 npm install
-ADMIN_PASSWORD="uma-senha-forte" npm start
+npm start
 # abra http://localhost:3000
 ```
 
@@ -26,13 +26,15 @@ Sem `DATABASE_URL`, os dados ficam em `data.json` na pasta do projeto.
    - Runtime: Node · Build Command: `npm install` · Start Command: `npm start`
    - Instance Type: **Free**
 5. Em **Environment Variables**, adicione:
-   - `ADMIN_USERNAME` = `Prometheus`
-   - `ADMIN_PASSWORD` = a senha que você quer para a conta admin
-     (ela NÃO fica no código; só existe nessa variável)
+   - `ADMIN_USERNAME` = `Prometheus` (opcional; é o padrão)
    - `DATABASE_URL` = endereço do banco Postgres (veja abaixo)
 6. Clique em **Create Web Service** e espere o deploy. O link fica algo como
    `https://codex-rpg.onrender.com` — esse é o seu site, na sua conta.
-7. Domínio próprio (opcional, ~R$40/ano): compre em registro.br ou similar e
+7. Abra o site e **cadastre-se com o login `Prometheus`** (ou o de
+   `ADMIN_USERNAME`): se ainda não existe nenhum admin, essa conta nasce
+   admin, com a senha que você escolher no cadastro. Faça isso antes de
+   divulgar o link. Não precisa de `ADMIN_PASSWORD`.
+8. Domínio próprio (opcional, ~R$40/ano): compre em registro.br ou similar e
    aponte em Render → Settings → Custom Domains.
 
 ## Banco de dados (importante)
@@ -55,11 +57,11 @@ alguns minutos antes da sessão resolve.
 |---|---|
 | `PORT` | Porta (o Render define sozinho) |
 | `ADMIN_USERNAME` | Login da conta admin (padrão: Prometheus) |
-| `ADMIN_PASSWORD` | Senha da conta admin, criada na 1ª execução |
 | `DATABASE_URL` | Postgres (recomendado em produção) |
 | `DATA_FILE` | Caminho do JSON local (só sem DATABASE_URL) |
 
-A conta admin tem personagens ilimitados e o painel discreto de controle do
+A conta admin (primeiro cadastro com o login de `ADMIN_USERNAME`, enquanto
+não houver nenhum admin) tem personagens ilimitados e o painel discreto de controle do
 próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 
 ## Limitações honestas
