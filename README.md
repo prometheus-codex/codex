@@ -455,3 +455,23 @@ e só os handouts dele), e a importação saneia tudo de novo.
 - Contraste corrigido nos estados ligados do neon (aba ativa,
   acordeão, total da rolagem) e nos títulos do Escudo/login do
   mestre em papel, pergaminho e neon.
+
+## Mapa limpo no celular
+
+- No celular (até 760px) a barra de cima do mapa (voltar, título,
+  canal, imagem, apresentar, Mapa IA, token, grade, ajustar, zoom)
+  vira uma **gaveta recolhível**: o mapa abre limpo ocupando a tela
+  até o dock e sobra só a abinha **🗺 Mapa** pendurada no topo —
+  toque ou arraste pra baixo pra abrir, toque em **Recolher**,
+  arraste pra cima, toque no mapa ou Esc pra recolher. Aberta, ela
+  desce sobre o mapa com os controles em grade (canal e ações sem
+  corte) e rola por dentro sem cobrir dock, bandeja nem histórico.
+  Escolher uma ação devolve o mapa limpo (zoom fica aberto pra
+  repetir). No PC a barra continua fixa no topo, como antes.
+- O dock de ferramentas no celular tem botões largos (64px) com o
+  **rótulo inteiro legível** (Mão, Token, Névoa, Desenhar, Medir,
+  Área, Alvo, Ponteiro, Texto), rolando de lado; a ferramenta
+  escolhida entra inteira na vista sozinha.
+- A abinha da campanha ganhou largura/respiro garantidos (44px,
+  área segura respeitada, aberta sem sair da tela) — não fica mais
+  cortada na borda esquerda. Vale nos 4 temas.
