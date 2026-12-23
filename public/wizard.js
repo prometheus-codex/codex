@@ -24,7 +24,7 @@
       classSkills:[], extraSkill:'', expertise:[],
       cantrips:[], spells:[], spellSearch:'',
       classEquip:0, bgEquip:'itens', armor:'', shield:false, weapons:[], gold:0,
-      featChoice:'', choices:{}, asiPicks:{}, featSearch:'' };
+      featChoice:'', choices:{}, speciesChoices:{}, asiPicks:{}, featSearch:'' };
   }
   // ---------- homebrew (Oficina) ----------
   const hbOf = kind => hbItems.filter(i => i.kind === kind);
@@ -99,12 +99,13 @@
     const hbSp = hbSpecies(), hbCls = hbClass();
     const abilities = baseAbilities();
     const skills = {};
-    [...(bg ? bg.skills : []), ...d.classSkills, ...(d.extraSkill ? [d.extraSkill] : [])]
+    const speciesSkill = (d.speciesChoices.speciesSkill || [])[0] || d.extraSkill;
+    [...(bg ? bg.skills : []), ...d.classSkills, ...(speciesSkill ? [speciesSkill] : [])]
       .forEach(n => skills[n] = Math.max(skills[n] || 0, 1));
     d.expertise.forEach(n => { if (skills[n]) skills[n] = 2; });
     const feats = [];
     if (bg) feats.push(bg.feat);
-    if (sp && sp.extraFeat) feats.push(d.featChoice || 'Alerta');
+    if (sp && sp.extraFeat) feats.push((d.speciesChoices.speciesFeat || [])[0] || d.featChoice || 'Alerta');
     // Talento vindo direto da comunidade entra mesmo sem Humano.
     const hbFeat = d.hbFeatId != null ? hbById(d.hbFeatId) : null;
     if (hbFeat && !feats.includes(hbFeat.name)) feats.push(hbFeat.name);
@@ -143,10 +144,16 @@
     }
     // Características automáticas de todos os níveis + escolhas (subclasse,
     // estilo, invocações, manobras, maestria, talentos/Aumentos de Atributo)
+    c.choices = {};
+    Object.entries(d.speciesChoices || {}).forEach(([k, v]) => {
+      if (Array.isArray(v) && v.length) c.choices[k] = v.slice();
+    });
     for (let l = 1; l <= d.level; l++) {
       const picks = {};
       if (d.asiPicks[l]) picks['asi' + l] = d.asiPicks[l];
-      if (l === d.level) Object.assign(picks, d.choices, d.level >= 3 && d.subclass ? { subclass:[d.subclass] } : {});
+      if (l === d.level) Object.assign(picks, d.choices,
+        d.expertise.length ? { expertise: d.expertise } : {},
+        d.level >= 3 && d.subclass ? { subclass:[d.subclass] } : {});
       PROGRESSION.applyPicks(c, l, picks);
     }
     const der = R.derive(c);
@@ -203,7 +210,15 @@
           (creditNote(it) ? ' ' + creditNote(it) : ''));
       }
     });
-    c.features = [...speciesLines, ...hbLines, c.features].filter(Boolean).join('\n');
+    const speciesChoiceLines = [];
+    if (window.CODEX_CHOICES && !hbSp) {
+      CODEX_CHOICES.dndSpeciesChoices(d.species, { level: d.level }).forEach(def => {
+        const picked = d.speciesChoices[def.key] || [];
+        if (picked.length) speciesChoiceLines.push('Escolha da espécie — ' +
+          def.title + ': ' + picked.join(', '));
+      });
+    }
+    c.features = [...speciesLines, ...speciesChoiceLines, ...hbLines, c.features].filter(Boolean).join('\n');
     c.notes = [d.lineage?('Linhagem: '+d.lineage):'', bg?('Ferramenta do antecedente: '+bg.tool):''].filter(Boolean).join('\n');
     return c;
   }
@@ -225,8 +240,26 @@
       const spent = Object.values(d.base).reduce((a,v)=>a+(POINT_COST[v]??99),0);
       if (spent > 27) p.push('compra de pontos passou de 27');
     }
+    if (window.CODEX_CHOICES && !hbSpecies()) {
+      const initial = Object.assign({}, d.speciesChoices, {
+        speciesLineage: d.lineage ? [d.lineage] : [],
+        speciesSkill: d.speciesChoices.speciesSkill ||
+          (d.extraSkill ? [d.extraSkill] : []),
+        speciesFeat: d.speciesChoices.speciesFeat ||
+          (d.featChoice ? [d.featChoice] : [])
+      });
+      CODEX_CHOICES.pending(
+        CODEX_CHOICES.dndSpeciesChoices(d.species, { level: d.level }), initial)
+        .forEach(def => p.push('escolha ' + def.title.toLowerCase() + ' da espécie'));
+    }
     PROGRESSION.choicesUpTo(d.className, d.level, { subclass: d.subclass }).forEach(ch => {
-      if (ch.kind === 'subclass' || ch.kind === 'expertise') return;
+      if (ch.kind === 'subclass') return;
+      if (ch.kind === 'expertise') {
+        if (d.expertise.length < ch.count) {
+          p.push('escolha especialização (expertise) (' + d.expertise.length + '/' + ch.count + ')');
+        }
+        return;
+      }
       if (ch.kind === 'asi') {
         const pick = d.asiPicks[+ch.key.slice(3)];
         const ok = pick && (pick.type === 'feat' ? !!pick.feat
@@ -237,6 +270,83 @@
       }
     });
     return p;
+  }
+
+  // Pop-up de escolhas obrigatórias: clicar na espécie/classe abre as
+  // abas de decisão e o resultado volta pro rascunho da guiada.
+  function openSpeciesChoices() {
+    if (!window.CODEX_CHOICES || hbSpecies()) return false;
+    const defs = CODEX_CHOICES.dndSpeciesChoices(d.species, { level: d.level });
+    return CODEX_CHOICES.open({
+      title: 'Escolhas de ' + d.species,
+      subtitle: 'Decida agora o que a espécie pede; entra direto na ficha.',
+      choices: defs,
+      initial: Object.assign({}, d.speciesChoices, {
+        speciesLineage: d.lineage ? [d.lineage] : [],
+        speciesSkill: d.speciesChoices.speciesSkill ||
+          (d.extraSkill ? [d.extraSkill] : []),
+        speciesFeat: d.speciesChoices.speciesFeat ||
+          (d.featChoice ? [d.featChoice] : [])
+      }),
+      onApply(values) {
+        d.speciesChoices = values;
+        if (values.speciesLineage) d.lineage = values.speciesLineage[0] || '';
+        if (values.speciesSkill) d.extraSkill = values.speciesSkill[0] || '';
+        if (values.speciesFeat) d.featChoice = values.speciesFeat[0] || '';
+        render();
+      }
+    });
+  }
+  function openClassChoices() {
+    if (!window.CODEX_CHOICES || hbClass()) return false;
+    const cls = classDef(), bg = R.BACKGROUNDS[d.background];
+    const expertiseOptions = [...new Set([...(bg ? bg.skills : []),
+      ...d.classSkills, ...(d.extraSkill ? [d.extraSkill] : [])])];
+    const defs = CODEX_CHOICES.dndClassChoices(d.className, {
+      level: d.level, subclass: d.subclass, chosen: d.choices,
+      expertiseOptions: expertiseOptions.length ? expertiseOptions : undefined
+    });
+    if (cls && cls.cast) {
+      const spellOpts = level0 => R.SPELLS
+        .filter(s => s.classes.includes(d.className) && (level0 ? s.level === 0 : s.level > 0))
+        .map(s => ({ name: s.name,
+          label: typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name,
+          group: s.level === 0 ? 'Truques' : 'Magias de ' + s.level + 'º nível',
+          desc: typeof spellDetailFor === 'function' ? (spellDetailFor(s.name) || '') : '' }));
+      if (cls.cantrips(d.level) > 0) defs.push({ key:'cantrips',
+        title:'Truques', shortTitle:'Truques', count: cls.cantrips(d.level),
+        min:0, required:false, search:true,
+        subtitle:'Também dá pra ajustar no passo Magias.',
+        options: spellOpts(true) });
+      defs.push({ key:'spells', title:'Magias preparadas/conhecidas',
+        shortTitle:'Magias', count: Math.max(1, cls.prepared(d.level, draftChar())),
+        min:0, required:false, search:true,
+        subtitle:'Pode escolher menos agora e completar no passo Magias ou na ficha.',
+        options: spellOpts(false) });
+    }
+    const initial = Object.assign({}, d.choices, {
+      subclass: d.subclass ? [d.subclass] : [],
+      expertise: d.expertise, cantrips: d.cantrips, spells: d.spells
+    });
+    Object.entries(d.asiPicks || {}).forEach(([lvl, pick]) => {
+      initial['asi' + lvl] = pick;
+    });
+    return CODEX_CHOICES.open({
+      title: 'Escolhas de ' + d.className + ' até o ' + d.level + 'º nível',
+      subtitle: 'Subclasse, estilo, ordem, invocações, metamagia, manobras, maestria, expertise, talento/aumento e magias — tudo que a classe pede.',
+      choices: defs, initial,
+      onApply(values) {
+        Object.entries(values).forEach(([key, value]) => {
+          if (key.startsWith('asi')) d.asiPicks[+key.slice(3)] = value;
+          else if (key === 'subclass') d.subclass = (value || [])[0] || '';
+          else if (key === 'expertise') d.expertise = value || [];
+          else if (key === 'cantrips') d.cantrips = value || [];
+          else if (key === 'spells') d.spells = value || [];
+          else d.choices[key] = value || [];
+        });
+        render();
+      }
+    });
   }
 
   const STEPS = ['Espécie','Antecedente','Classe','Características','Atributos','Perícias','Magias','Equipamento','Identidade','Revisão'];
@@ -270,6 +380,7 @@
                 <ul class="trait-list">${String(data.traits || '').split('\n').map(s=>s.trim()).filter(Boolean).map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`;
             })()
           : `<div class="species-detail"><h3>${esc(d.species)} — o que ela faz</h3>
+             <p><button type="button" class="small" onclick="Wizard.openSpeciesChoices()">🧭 Escolhas da espécie</button></p>
              <p>${esc(det.desc || '')}</p>
              <div class="species-meta"><span>Tamanho: ${esc(det.size || '—')}</span><span>Deslocamento: ${esc(det.speed || '')}</span>
              <span>Visão no escuro: ${esc(det.darkvision || '—')}</span><span>Longevidade: ${esc(det.lifespan || '—')}</span>
@@ -298,7 +409,8 @@
       case 2: {
         const hbCls = hbClass(), hbList = hbOf('class');
         return `<h3>Qual é a sua vocação?</h3>
-        <div class="row"><label>Nível inicial <input type="number" min="1" max="20" value="${d.level}" style="width:80px" onchange="Wizard.pick('level',Math.max(1,Math.min(20,+this.value||1)))"></label></div>`
+        <div class="row"><label>Nível inicial <input type="number" min="1" max="20" value="${d.level}" style="width:80px" onchange="Wizard.pick('level',Math.max(1,Math.min(20,+this.value||1)))"></label>
+        ${hbClass() ? '' : '<button type="button" class="small" onclick="Wizard.openClassChoices()">🧭 Escolhas da classe</button>'}</div>`
         + cardGrid(Object.keys(R.CLASSES), s=>s===d.className && !hbCls, s=>`Wizard.pick('className','${s}')`,
           s=>{const c=R.CLASSES[s];return `<b>${s}</b><span>d${c.die} · resist. ${c.saves.map(k=>R.AB_PT[k]).join('/')} · ${c.features.join(' · ')}</span>`;})
         + (hbList.length ? `<h3>🧪 Classes homebrew</h3><div class="wiz-grid">${hbList.map(it => {
@@ -324,7 +436,7 @@
       case 3: {
         const feats = PROGRESSION.featuresUpTo(d.className, d.level);
         const chs = PROGRESSION.choicesUpTo(d.className, d.level, { subclass: d.subclass })
-          .filter(ch => ch.kind !== 'subclass' && ch.kind !== 'expertise');
+          .filter(ch => ch.kind !== 'subclass');
         const asiHtml = ch => {
           const lvl = +ch.key.slice(3);
           const pick = d.asiPicks[lvl] || { type:'ability', mode:'2', plus2:'', plus1a:'', plus1b:'', feat:'' };
@@ -354,11 +466,20 @@
           <p class="muted">Entram na ficha automaticamente. As escolhas da classe aparecem abaixo, com descrição.</p>
           ${hbCls ? `<p>${esc(hbCls.description || 'Classe homebrew da Oficina — a descrição dela entra nas características da ficha.')}</p>` : ''}
           <ul class="trait-list">${feats.map(f => `<li><b>${f.level}º — ${esc(f.name)}:</b> ${esc(f.desc)}</li>`).join('')}</ul>`
-          + chs.map(ch => ch.kind === 'asi'
-              ? `<h3>${esc(ch.title)}</h3>` + asiHtml(ch)
-              : `<h3>${esc(ch.title)} (${(d.choices[ch.key] || []).length}/${ch.count})</h3>
+          + chs.map(ch => {
+              if (ch.kind === 'asi') return `<h3>${esc(ch.title)}</h3>` + asiHtml(ch);
+              if (ch.kind === 'expertise') {
+                const opts = [...new Set([...(bg ? bg.skills : []), ...d.classSkills,
+                  ...(d.extraSkill ? [d.extraSkill] : [])])];
+                return `<h3>${esc(ch.title)} (${d.expertise.length}/${ch.count})</h3>
+                  <div class="wiz-grid">${opts.map(n =>
+                    `<button type="button" class="wiz-card${d.expertise.includes(n)?' on':''}" onclick="Wizard.toggleExpertise('${esc(n)}')"><b>${esc(n)}</b><span>proficiência dobrada</span></button>`).join('') ||
+                    '<p class="muted">Escolha perícias no passo Perícias primeiro.</p>'}</div>`;
+              }
+              return `<h3>${esc(ch.title)} (${(d.choices[ch.key] || []).length}/${ch.count})</h3>
                  <div class="wiz-grid">${(ch.options || []).map(o =>
-                   `<button type="button" class="wiz-card${(d.choices[ch.key] || []).includes(o.name)?' on':''}" onclick="Wizard.toggleChoice('${ch.key}','${esc(o.name).replace(/'/g,"\\'")}',${ch.count})"><b>${esc(o.label || o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('')}</div>`).join('');
+                   `<button type="button" class="wiz-card${(d.choices[ch.key] || []).includes(o.name)?' on':''}" onclick="Wizard.toggleChoice('${ch.key}','${esc(o.name).replace(/'/g,"\\'")}',${ch.count})"><b>${esc(o.label || o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('')}</div>`;
+            }).join('');
       }
       case 4: {
         const spent = Object.values(d.base).reduce((a,v)=>a+(POINT_COST[v]??99),0);
@@ -529,15 +650,29 @@
     close() { const ov = document.getElementById('wizardOverlay'); if (ov) ov.remove(); },
     go(i) { step = Math.max(0, Math.min(STEPS.length-1, i)); render(); },
     pick(key, value, silent) {
+      const oldLevel = d.level;
       d[key] = value;
-      if (key === 'species') { d.lineage = ''; d.speciesHbId = null; }
+      if (key === 'species') {
+        d.lineage = ''; d.speciesHbId = null; d.speciesChoices = {};
+        d.extraSkill = ''; d.featChoice = '';
+      }
+      if (key === 'lineage') {
+        d.speciesChoices.speciesLineage = value ? [value] : [];
+      }
+      if (key === 'extraSkill') d.speciesChoices.speciesSkill = value ? [value] : [];
+      if (key === 'featChoice') d.speciesChoices.speciesFeat = value ? [value] : [];
       if (key === 'background') { const bg = R.BACKGROUNDS[value]; if (bg) { d.bgPlus2 = bg.abs[0]; d.bgPlus1 = bg.abs[1]; } }
       if (key === 'bgPlus2' && d.bgPlus1 === value) { const bg = R.BACKGROUNDS[d.background]; d.bgPlus1 = bg.abs.find(k=>k!==value); }
       if (key === 'className') { d.classHbId = null; d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = ''; d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
         const cls = R.CLASSES[value]; d.armor = cls.armor.includes('pesada')||cls.armor.includes('todas') ? 'Cota de Malha' : cls.armor.includes('média') ? 'Couro Batido' : cls.armor.includes('leve') ? 'Couro' : 'Nenhuma';
         d.shield = /escudos/.test(cls.armor); }
       if (!silent) render(); else { const p = document.querySelector('.wiz-preview'); if (p) p.outerHTML = previewHtml(); }
+      // Clicar em raça/classe com opções abre o pop-up de escolhas.
+      if (!silent && (key === 'species' || key === 'lineage')) openSpeciesChoices();
+      if (!silent && (key === 'className' || key === 'subclass' ||
+          (key === 'level' && value > oldLevel))) openClassChoices();
     },
+    openSpeciesChoices, openClassChoices,
     pickSpeciesHb(id) {
       const it = hbById(id); if (!it) return;
       d.species = it.name; d.speciesHbId = it.id;
@@ -554,7 +689,8 @@
     },
     pickFeatHb(id) {
       const it = hbById(id); if (!it) return;
-      d.featChoice = it.name; d.hbFeatId = it.id; render();
+      d.featChoice = it.name; d.hbFeatId = it.id;
+      d.speciesChoices.speciesFeat = [it.name]; render();
     },
     asiPickFeatHb(level, id) {
       const it = hbById(id); if (!it) return;
