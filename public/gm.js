@@ -40,7 +40,8 @@
     } catch (e) {}
   }
   // Toda chamada do escudo leva o token de desbloqueio; se a sessão de
-  // 30 min venceu, o servidor responde 423 e voltamos pra tela de senha.
+  // 1 hora sem mexer no site venceu, o servidor responde 423 e
+  // voltamos pra tela de senha. Usando o site, o escudo fica aberto.
   function apiGm(path, body, forCampId) {
     var p;
     if (body) {
@@ -57,7 +58,7 @@
   }
   function renderLocked(info) {
     show(head('🛡️ Escudo do mestre' + (info.campaignName ? ' — ' + info.campaignName : ''),
-      'Este escudo é protegido por senha. Desbloqueie para abrir; vale por 30 minutos.') +
+      'Este escudo é protegido por senha. Desbloqueie para abrir: ele fica aberto enquanto você estiver usando o site e só tranca após 1 hora sem mexer em nada.') +
       '<div class="card gm-card"><label>Senha do escudo</label>' +
       '<input id="gmUnlockPass" type="password" autocomplete="current-password" ' +
       'onkeydown="if(event.key===\'Enter\')GmPanel.unlock()">' +
@@ -313,7 +314,7 @@
   function passwordHtml(d) {
     return '<div class="card gm-card">' +
       '<p style="margin:0 0 6px"><b>🔐 Senha do escudo:</b> ' +
-      (d.passwordSet ? 'definida — abrir o escudo pede a senha (vale 30 min).'
+      (d.passwordSet ? 'definida — abrir o escudo pede a senha (fica aberto enquanto usar o site; tranca após 1 hora sem mexer).'
         : 'ainda sem senha — defina uma pra proteger configurações e notas.') + '</p>' +
       '<div class="row"><input id="gmNewPass" type="password" style="flex:1" ' +
       'placeholder="' + (d.passwordSet ? 'Nova senha do escudo' : 'Senha do escudo (mín. 4)') +
@@ -743,7 +744,7 @@
       apiGm('/api/gm/password', { campaignId: campId, action: 'set', password: pw })
         .then(function (r) {
           if (r.token) setGmToken(r.token);
-          alert('🔐 Senha do escudo definida. Ao abrir, vai pedir a senha (vale 30 min).');
+          alert('🔐 Senha do escudo definida. Ao abrir, vai pedir a senha — depois fica aberto enquanto você usar o site (tranca após 1 hora sem mexer).');
           return reload();
         }).catch(fail);
     },
