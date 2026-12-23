@@ -43,9 +43,10 @@ async function refresh() {
     : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
   const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
   renderCampaigns();
-  if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; renderSheet(); } }
+  if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; if (window.__sheetBody) renderSheet(); } }
+  if (window.SheetWindows) SheetWindows.refreshChips();
 }
-window.delChar = async id => { if (confirm('Apagar este personagem? Isso libera espaço para outro.')) { await api('/api/characters/delete', { id }); if (current && current.id === id) { current = null; $('sheet').innerHTML = ''; showTray(false); } refresh(); } };
+window.delChar = async id => { if (confirm('Apagar este personagem? Isso libera espaço para outro.')) { await api('/api/characters/delete', { id }); if (window.SheetWindows) SheetWindows.close(id); if (current && current.id === id) { current = null; $('sheet').innerHTML = ''; showTray(false); } refresh(); } };
 
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on');
@@ -86,7 +87,10 @@ function charForm(d, title) {
       spellSaveDc: $('f_spellDc').value === '' ? null : +$('f_spellDc').value,
       spellStatsManual: $('f_spellAtk').value !== '' || $('f_spellDc').value !== '',
       feats: $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean),
-      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '' };
+      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
+      acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, acBonus: d.acBonus, hpMode: d.hpMode,
+      lineage: d.lineage, portrait: d.portrait, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
+      concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration };
     try {
       const r = await api('/api/characters', { data, campaignId: activeCampaign });
       $('modal').innerHTML = ''; await refresh(); openSheet(r.id);
@@ -217,12 +221,14 @@ window.toggleTrueStrike = () => {
 window.setTrueStrikeType = v => { trueStrike.type = v; if (current) renderSheet(); };
 window.attackRoll = i => {
   const a = current.attacks[i], n = attackNumbers(current, a);
-  doRoll('Ataque: ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + ')' : ''), n.bonus);
+  doRoll('Ataque: ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + ')' : ''), n.bonus, 'attack');
 };
-window.damageRoll = i => {
+window.damageRoll = (i, crit) => {
   const a = current.attacks[i], n = attackNumbers(current, a);
   const type = tsActive(current) ? ', ' + tsTypeLabel(a) : '';
-  doExpr(n.damage, 'Dano: ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + type + ')' : ''));
+  let expr = n.damage;
+  if (crit) expr = expr.replace(/(\d*)d(\d+)/g, (m, cnt, sides) => ((parseInt(cnt || '1', 10) * 2) + 'd' + sides));
+  doExpr(expr, 'Dano' + (crit ? ' crítico' : '') + ': ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + type + ')' : ''));
   if (tsActive(current)) { trueStrike.armed = false; setTimeout(renderSheet, 50); }
 };
 // ---------- Talentos: descrição + efeito mecânico ativo ----------
@@ -345,9 +351,17 @@ window.concentrationRoll = () => {
 };
 // Descansos: longo reseta PV, espaços, uso gratuito do talento e sorte
 window.rest = async kind => {
-  const r = await api('/api/characters/rest', { id: current.id, kind });
+  let hitDice = 0;
+  if (kind === 'short') {
+    const avail = current.level - (current.hitDiceUsed || 0);
+    const ans = prompt('Descanso curto: gastar quantos dados de vida? (disponíveis: ' + avail + ', PV ' + current.hpCurrent + '/' + current.hpMax + ')', String(Math.min(avail, 1)));
+    if (ans === null) return;
+    hitDice = Math.max(0, Math.min(avail, parseInt(ans, 10) || 0));
+  }
+  const r = await api('/api/characters/rest', { id: current.id, kind, hitDice });
   current = r.character; await refresh();
-  alert(kind === 'long' ? 'Descanso longo: PV cheio, espaços, uso gratuito do talento e pontos de sorte de volta.' : 'Descanso curto feito.');
+  alert(kind === 'long' ? 'Descanso longo: PV cheio, espaços, recursos, uso gratuito do talento e sorte de volta; metade dos dados de vida recuperada.'
+    : 'Descanso curto feito' + (r.diceSpent ? ': ' + r.diceSpent + ' dado(s) de vida, +' + r.healed + ' PV.' : '.'));
 };
 // Ataque poderoso −5/+10 (Atirador de Elite / Mestre em Armas Pesadas)
 function powerOn(c, a) {
@@ -372,21 +386,30 @@ function attackNumbers(c, a) {
 
 function renderSheet() {
   const c = current; if (!c) return;
+  RULES.refreshAutoAttacks(c);
+  const der = RULES.derive(c);
+  c.proficiencyBonus = der.prof;
+  if (c.acMode === 'auto') c.armorClass = der.ac.value;
   const prof = c.proficiencyBonus;
   const sec = sectionState(c.id);
-  $('sheet').innerHTML = `<div class="card">
+  (window.__sheetBody || $('sheet')).innerHTML = `<div class="card">
     <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}</h2>
       <button class="small ghost" onclick="rest('short')">Descanso curto</button>
       <button class="small ghost" onclick="rest('long')">Descanso longo</button>
       <button class="small" onclick="levelUp()">Subir de nível</button>
       <button class="small ghost" onclick="editSheet()">Editar</button></div>
-    <p class="muted">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)} · ${esc(c.background)} · ${esc(c.alignment)}</p>
+    <p class="muted">${c.portrait ? `<img src="${c.portrait}" alt="" style="width:44px;height:44px;object-fit:cover;border:3px solid var(--ink);border-radius:8px;vertical-align:middle;margin-right:8px">` : ''}${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}
+      <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button></p>
+    <p class="muted">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
     <p><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
     <p class="muted" style="margin:4px 0">Campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'} · vantagem/desvantagem e rolador livre na bandeja de dados abaixo.</p>
     <div class="grid g3" style="margin-top:10px">
-      <div class="stat"><span>CA</span><b>${c.armorClass}</b></div>
-      <div class="stat"><span>PV${hasFeat(c,'Tough') ? ' (+' + toughBonusFor(c) + ' Robustez)' : ''}</span><b>${c.hpCurrent}/${c.hpMax}</b>
-        <button class="small ghost" onclick="hpChange(-1)">−</button> <button class="small ghost" onclick="hpChange(1)">+</button></div>
+      <div class="stat" style="cursor:default"><span>CA ${c.acMode==='auto'?'(automática)':'(manual)'}</span><b>${c.armorClass}</b>
+        <span class="muted" style="text-transform:none;letter-spacing:0">${c.acMode==='auto'?esc(der.ac.why):'edite em Combate p/ automatizar'}</span></div>
+      <div class="stat" style="cursor:default"><span>PV${hasFeat(c,'Tough') ? ' (+' + toughBonusFor(c) + ' Robustez)' : ''}${c.hpTemp ? ' · temp ' + c.hpTemp : ''}</span><b>${c.hpCurrent}/${c.hpMax}</b>
+        <div class="row" style="justify-content:center"><input id="hpAmt" type="number" value="1" min="0" style="width:62px;text-align:center">
+        <button class="small" onclick="hpApply(-1)">dano</button><button class="small ghost" onclick="hpApply(1)">cura</button>
+        <button class="small ghost" onclick="hpTemp()">temp</button></div></div>
       <div class="stat" onclick="doRoll('Iniciativa', ${initiativeFor(c).total})"><span>Iniciativa</span><b>${fmt(initiativeFor(c).total)}</b>
         <span class="muted" style="text-transform:none;letter-spacing:0">Des ${fmt(initiativeFor(c).dex)}${initiativeFor(c).alert ? ' + Alerta ' + fmt(initiativeFor(c).alert) : ''}</span>
         ${hasFeat(c,'Alert') ? `<button class="small ghost" onclick="event.stopPropagation();alertSwap()">trocar iniciativa</button>` : ''}</div>
@@ -411,12 +434,39 @@ function renderSheet() {
     ${accSection(sec, 'pericias', 'Perícias', '● proficiente · ●● expertise', `
     <div class="grid g2"><div>${SKILLS.slice(0,9).map(skillRow).join('')}</div><div>${SKILLS.slice(9).map(skillRow).join('')}</div></div>`)}
     ${accSection(sec, 'combate', 'Combate e ataques', (c.attacks||[]).length + ' ataque(s)', `
+    <div class="row" style="margin-bottom:8px">
+      <label style="display:inline;margin:0">Armadura <select onchange="setArmor(this.value)" style="width:auto;padding:5px">
+        ${Object.keys(RULES.ARMORS).map(a=>`<option ${c.equippedArmor===a?'selected':''}>${a}</option>`).join('')}</select></label>
+      <label style="display:inline;margin:0"><input type="checkbox" style="width:auto" ${c.equippedShield?'checked':''} onchange="setShield(this.checked)"> Escudo</label>
+      <button class="small ghost" onclick="toggleAcMode()">${c.acMode==='auto'?'CA manual':'Automatizar CA'}</button>
+      <button class="small ghost" onclick="toggleHpMode()">${c.hpMode==='auto'?'PV manual':'Automatizar PV máx'}</button>
+      <span class="muted">CA ${c.armorClass}${c.acMode==='auto'?' = '+esc(der.ac.why):''} · PV máx pela fórmula: ${der.hpMaxAuto}</span>
+    </div>
+    <div style="margin-bottom:8px"><b>Condições:</b> ${Object.keys(RULES.CONDITIONS).map(n=>`<span class="cond-chip${(c.conditions||[]).includes(n)?' on':''}" title="${esc(RULES.CONDITIONS[n])}" onclick="toggleCondition('${n}')">${n}</span>`).join('')}
+      <span class="cond-chip${c.exhaustion?' on':''}" onclick="exhaustionChange()" title="Clique: +1 nível (volta a 0 depois de 6)">Exaustão ${c.exhaustion||0}</span></div>
+    <div class="row" style="margin-bottom:8px">
+      <label style="display:inline;margin:0">Concentração <input id="concIn" value="${esc(c.concentration||'')}" placeholder="magia concentrada" style="width:170px;padding:5px"></label>
+      <button class="small ghost" onclick="setConcentration()">salvar</button>
+      ${c.concentration?`<button class="small" onclick="concentrationCheck()">teste de concentração</button>`:''}
+      ${der.resources.map(r=>{const used=(c.resourceState||{})[r.key]||0;return `<span class="stat" style="cursor:default;padding:4px 10px"><span>${esc(r.name)}</span><b style="font-size:20px">${r.max-used}/${r.max}</b>
+        <button class="small ghost" onclick="resourceUse('${r.key}',1)">usar</button><button class="small ghost" onclick="resourceUse('${r.key}',-1)">devolver</button></span>`;}).join('')}
+    </div>
+    ${c.hpCurrent<=0?`<div class="card" style="background:#fee2e2;margin:8px 0"><h3>Testes de resistência contra morte</h3>
+      <p>Sucessos: ${'●'.repeat((c.deathSaves||{}).successes||0)}${'○'.repeat(3-((c.deathSaves||{}).successes||0))} · Falhas: ${'●'.repeat((c.deathSaves||{}).failures||0)}${'○'.repeat(3-((c.deathSaves||{}).failures||0))}</p>
+      <div class="row"><button class="small" onclick="deathSaveRoll()">Rolar teste de morte</button>
+      <button class="small ghost" onclick="deathSaveMark('successes',1)">+ sucesso</button>
+      <button class="small ghost" onclick="deathSaveMark('failures',1)">+ falha</button>
+      <button class="small ghost" onclick="deathSaveReset()">zerar</button></div></div>`:''}
     ${trueStrikeBar(c)}${powerBar(c)}
-    <div>${(c.attacks||[]).map((a,i)=>{ const n = attackNumbers(c, a); return `<div class="skill"><span><b>${esc(a.name)}</b> <span class="muted">(${attackKind(a)==='ranged'?'distância':'corpo a corpo'})</span> ${fmt(n.bonus)} · ${esc(n.damage)} ${esc(tsActive(c) ? tsTypeLabel(a) : (a.damageType||''))}${n.tags.length ? ' <b>(' + n.tags.join(', ') + ')</b>' : ''}</span>
+    <div>${(c.attacks||[]).map((a,i)=>{ const n = attackNumbers(c, a); return `<div class="skill"><span><b>${esc(a.name)}</b> <span class="muted">(${attackKind(a)==='ranged'?'distância':'corpo a corpo'})</span> ${fmt(n.bonus)} · ${esc(n.damage)} ${esc(tsActive(c) ? tsTypeLabel(a) : (a.damageType||''))}${n.tags.length ? ' <b>(' + n.tags.join(', ') + ')</b>' : ''}${a.mastery && a.mastery!=='—' ? ' <span class="feat-badge">maestria ' + esc(a.mastery) + '</span>' : ''}${a.props ? ' <span class="muted">' + esc(a.props) + '</span>' : ''}</span>
       <span><button class="small" onclick="attackRoll(${i})">Atacar</button>
       <button class="small ghost" onclick="damageRoll(${i})">Dano</button>
+      <button class="small ghost" onclick="damageRoll(${i},true)" title="Crítico: dobra os dados">Crítico</button>
       <button class="small ghost" onclick="delAttack(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhum ataque.</p>'}</div>
-    <div class="row"><input id="atkName" placeholder="Nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><select id="atkKind" style="flex:1"><option value="melee">corpo a corpo</option><option value="ranged">distância</option></select><button class="small" onclick="addAttack()">Adicionar ataque</button></div>`)}
+    <div class="row"><select id="weaponPick" style="flex:2"><option value="">Arma do catálogo (automática)…</option>${Object.keys(RULES.WEAPONS).map(w=>`<option>${w}</option>`).join('')}</select>
+      <input id="weaponMagic" type="number" value="0" min="0" max="3" style="width:70px" title="Bônus mágico">
+      <button class="small" onclick="addWeapon()">Equipar arma</button></div>
+    <div class="row"><input id="atkName" placeholder="Ataque manual — nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><select id="atkKind" style="flex:1"><option value="melee">corpo a corpo</option><option value="ranged">distância</option></select><button class="small" onclick="addAttack()">Adicionar ataque</button></div>`)}
     ${accSection(sec, 'magias', 'Magias e espaços', (c.spells||[]).length + ' magia(s)', `
     <div class="row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
@@ -438,6 +488,7 @@ function renderSheet() {
     <textarea id="features" rows="3" placeholder="Características da classe...">${esc(c.features||'')}</textarea>`)}
     ${accSection(sec, 'inventario', 'Inventário', (c.inventory||[]).length + ' item(ns)', `
     <div>${(c.inventory||[]).map((it,i)=>`<div class="skill"><span>${esc(it.name)} ×${it.qty||1}</span><button class="small ghost" onclick="delItem(${i})">×</button></div>`).join('') || '<p class="muted">Vazio.</p>'}</div>
+    <div class="row"><span><b>Ouro:</b> ${c.gold||0} PO</span><input id="goldAmt" type="number" value="0" style="width:90px"><button class="small ghost" onclick="goldChange()">somar/subtrair</button></div>
     <div class="row"><input id="itemName" placeholder="Item" style="flex:2"><button class="small" onclick="addItem()">Adicionar item</button></div>`)}
     ${accSection(sec, 'notas', 'Notas', '', `
     <textarea id="notes" rows="4">${esc(c.notes||'')}</textarea>
@@ -452,7 +503,7 @@ function renderSheet() {
 function skillRow([name, ab]) {
   const c = current, lvl = (c.skills || {})[name] || 0;
   const bonus = mod(c.abilities[ab]) + lvl * c.proficiencyBonus;
-  return `<div class="skill" onclick="doRoll('${name}', ${bonus})"><span>${name} <span class="muted">(${ab.toUpperCase()})</span> ${'●'.repeat(lvl)}${(featState(current).skilledSkills || []).includes(name) ? ' <span class="feat-badge on">Habilidoso</span>' : ''}</span>
+  return `<div class="skill" onclick="doRoll('${name}', ${bonus}, 'check')"><span>${name} <span class="muted">(${ab.toUpperCase()})</span> ${'●'.repeat(lvl)}${(featState(current).skilledSkills || []).includes(name) ? ' <span class="feat-badge on">Habilidoso</span>' : ''}</span>
     <span><b>${fmt(bonus)}</b> <button class="small ghost" onclick="event.stopPropagation();cycleSkill('${name}')">prof.</button></span></div>`;
 }
 window.cycleSkill = async name => { current.skills = current.skills || {}; current.skills[name] = ((current.skills[name] || 0) + 1) % 3; await saveCurrent(); renderSheet(); };
@@ -485,10 +536,105 @@ window.autoSpellStats = async () => {
 window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; current.feats = $('featsIn').value.split(',').map(s => s.trim()).filter(Boolean); await saveCurrent(); await refresh(); alert('Salvo.'); };
 window.editSheet = () => { const c = current; charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)'); };
 window.levelUp = async () => {
-  const mode = confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
+  const mode = current.hpMode === 'auto' ? 'avg'
+    : confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
   const r = await api('/api/characters/levelup', { id: current.id, mode });
-  current = r.character; await refresh(); renderSheet();
-  alert(`Nível ${current.level}! PV +${r.hpGain}, proficiência ${fmt(current.proficiencyBonus)}. Escolha subclasse/talento quando o nível abrir.`);
+  current = r.character;
+  const notes = [];
+  if (current.level === 3 && !current.subclass && SUBCLASSES[current.className]) {
+    const pick = prompt('3º nível: escolha a subclasse digitando o nome:\n' + SUBCLASSES[current.className].join(', '));
+    const found = SUBCLASSES[current.className].find(s => s.toLowerCase() === String(pick || '').trim().toLowerCase());
+    if (found) { current.subclass = found; notes.push('subclasse ' + found); }
+  }
+  if ([4, 8, 12, 16, 19].includes(current.level)) {
+    const pick = prompt(current.level + 'º nível: talento ou aumento de atributo. Digite o nome do talento, ou +2 num atributo (ex.: +2 Força), ou deixe vazio para decidir depois.');
+    const m = String(pick || '').match(/^\+2\s+(.+)$/i);
+    if (m) {
+      const ab = ABILITIES.find(([, n]) => n.toLowerCase().startsWith(m[1].trim().toLowerCase()));
+      if (ab) { current.abilities[ab[0]] = Math.min(20, current.abilities[ab[0]] + 2); notes.push('+2 ' + ab[1]); }
+    } else if (pick && pick.trim()) {
+      current.feats = current.feats || []; current.feats.push(pick.trim()); notes.push('talento ' + pick.trim());
+    }
+  }
+  RULES.refreshAutoAttacks(current);
+  await saveCurrent(); await refresh(); renderSheet();
+  alert(`Nível ${current.level}! PV +${r.hpGain}, proficiência ${fmt(current.proficiencyBonus)}, espaços e recursos atualizados.` + (notes.length ? ' ' + notes.join(', ') + '.' : ''));
+};
+window.toggleInspiration = async () => { current.inspiration = !current.inspiration; await saveCurrent(); renderSheet(); };
+window.hpApply = async sign => {
+  const amt = Math.max(0, parseInt(($('hpAmt') || {}).value || '0', 10) || 0);
+  if (sign < 0) {
+    let dmg = amt;
+    if (current.hpTemp) { const absorbed = Math.min(current.hpTemp, dmg); current.hpTemp -= absorbed; dmg -= absorbed; }
+    current.hpCurrent -= dmg;
+    if (current.hpCurrent <= 0) { current.hpCurrent = 0; current.concentration = ''; }
+    await saveCurrent(); await refresh();
+    if (amt > 0 && current.concentration) concentrationCheck(amt);
+  } else {
+    current.hpCurrent = Math.min(current.hpMax, current.hpCurrent + amt);
+    if (current.hpCurrent > 0) current.deathSaves = { successes: 0, failures: 0 };
+    await saveCurrent(); await refresh();
+  }
+};
+window.hpTemp = async () => {
+  const amt = Math.max(0, parseInt(($('hpAmt') || {}).value || '0', 10) || 0);
+  current.hpTemp = Math.max(current.hpTemp || 0, amt);
+  await saveCurrent(); renderSheet();
+};
+window.setArmor = async v => { current.equippedArmor = v; current.acMode = 'auto'; await saveCurrent(); await refresh(); };
+window.setShield = async v => { current.equippedShield = !!v; current.acMode = 'auto'; await saveCurrent(); await refresh(); };
+window.toggleAcMode = async () => { current.acMode = current.acMode === 'auto' ? 'manual' : 'auto'; await saveCurrent(); await refresh(); };
+window.toggleHpMode = async () => { current.hpMode = current.hpMode === 'auto' ? 'manual' : 'auto'; await saveCurrent(); await refresh(); };
+window.toggleCondition = async n => {
+  current.conditions = current.conditions || [];
+  current.conditions = current.conditions.includes(n) ? current.conditions.filter(x => x !== n) : [...current.conditions, n];
+  if (['Incapacitado','Inconsciente','Paralisado','Atordoado','Petrificado'].includes(n) && current.conditions.includes(n)) current.concentration = '';
+  await saveCurrent(); renderSheet();
+};
+window.exhaustionChange = async () => { current.exhaustion = ((current.exhaustion || 0) + 1) % 7; await saveCurrent(); renderSheet(); };
+window.setConcentration = async () => { current.concentration = $('concIn').value.trim(); await saveCurrent(); renderSheet(); };
+window.concentrationCheck = dmg => {
+  const dc = Math.max(10, Math.floor((dmg || 0) / 2));
+  const bonus = mod(current.abilities.con) + (current.saveProficiencies.con ? current.proficiencyBonus : 0);
+  const mode = hasFeat(current, 'War Caster') ? 'adv' : 'normal';
+  postRoll({ label: 'Concentração' + (current.concentration ? ' (' + current.concentration + ')' : '') + ' CD ' + dc, bonus, mode }, null).catch(e => alert(e.message));
+};
+window.resourceUse = async (key, d) => {
+  current.resourceState = current.resourceState || {};
+  const res = RULES.derive(current).resources.find(r => r.key === key);
+  const max = res ? res.max : 99;
+  current.resourceState[key] = Math.max(0, Math.min(max, (current.resourceState[key] || 0) + d));
+  await saveCurrent(); renderSheet();
+};
+window.addWeapon = async () => {
+  const name = $('weaponPick').value; if (!name) return alert('Escolha uma arma do catálogo.');
+  const atk = RULES.weaponAttack(current, name, { magicBonus: parseInt($('weaponMagic').value || '0', 10) || 0 });
+  current.attacks.push(Object.assign({ id: 'a' + Date.now() }, atk));
+  if (!current.inventory.some(i => i.name === name)) current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
+  await saveCurrent(); renderSheet();
+};
+window.goldChange = async () => {
+  current.gold = Math.max(0, (current.gold || 0) + (parseInt($('goldAmt').value || '0', 10) || 0));
+  await saveCurrent(); renderSheet();
+};
+window.deathSaveMark = async (k, d) => {
+  current.deathSaves = current.deathSaves || { successes: 0, failures: 0 };
+  current.deathSaves[k] = Math.max(0, Math.min(3, current.deathSaves[k] + d));
+  await saveCurrent(); renderSheet();
+};
+window.deathSaveReset = async () => { current.deathSaves = { successes: 0, failures: 0 }; await saveCurrent(); renderSheet(); };
+window.deathSaveRoll = async () => {
+  const r = await postRoll({ label: 'Teste de resistência contra morte', bonus: 0, mode: 'normal' }, null).catch(e => alert(e.message));
+  if (!r) return;
+  const die = r.dice && r.dice[0];
+  current.deathSaves = current.deathSaves || { successes: 0, failures: 0 };
+  if (die === 20) { current.hpCurrent = 1; current.deathSaves = { successes: 0, failures: 0 }; alert('20 natural: você volta com 1 PV!'); }
+  else if (die === 1) current.deathSaves.failures = Math.min(3, current.deathSaves.failures + 2);
+  else if (die >= 10) current.deathSaves.successes = Math.min(3, current.deathSaves.successes + 1);
+  else current.deathSaves.failures = Math.min(3, current.deathSaves.failures + 1);
+  if (current.deathSaves.successes >= 3) alert('Estabilizado.');
+  if (current.deathSaves.failures >= 3) alert('Três falhas... o personagem morreu.');
+  await saveCurrent(); await refresh();
 };
 window.rollControl = async kind => {
   await api('/api/rollcontrol', kind === 'clear' ? { clear: true } : { kind, value: +$('rcValue').value });
@@ -503,7 +649,15 @@ async function postRoll(payload, outEl) {
   loadFeed();
   return r;
 }
-window.doRoll = (label, bonus) => postRoll({ label, bonus, mode: rollMode }, null).catch(e => alert(e.message));
+window.doRoll = (label, bonus, kind) => {
+  let mode = rollMode;
+  if (mode === 'normal' && current && kind) {
+    const suggested = RULES.conditionMode(current, kind);
+    if (suggested) mode = suggested;
+  }
+  if (current && current.exhaustion) bonus -= 2 * current.exhaustion;
+  postRoll({ label: label + (current && current.exhaustion ? ' (exaustão ' + current.exhaustion + ')' : ''), bonus, mode }, null).catch(e => alert(e.message));
+};
 window.doExpr = (expr, label) => postRoll({ label, expr }, null).catch(e => alert(e.message));
 [4,6,8,10,12,20,100].forEach(d => {
   const b = document.createElement('button'); b.className = 'ghost'; b.textContent = 'd' + d;
