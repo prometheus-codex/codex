@@ -2,6 +2,7 @@
 // arrastar, redimensionar, minimizar para caixinha arrastável, várias fichas.
 (function () {
   const wins = new Map(); // charId -> {el, chip, minimized, x,y,w,h}
+  const extraChars = new Map(); // fichas de outros (mestre vendo, só leitura)
   let zTop = 300, focusedId = null;
 
   const layer = document.createElement('div');
@@ -15,7 +16,10 @@
   function loadPos(id) {
     try { return JSON.parse(sessionStorage.getItem('codex-win-' + id) || 'null'); } catch (e) { return null; }
   }
-  function charOf(id) { return (typeof characters !== 'undefined' ? characters : []).find(c => c.id === id); }
+  function charOf(id) {
+    return (typeof characters !== 'undefined' ? characters : []).find(c => c.id === id) ||
+      extraChars.get(id) || null;
+  }
 
   function chipLabel(c) {
     const img = window.portraitImg ? portraitImg(c, 'portrait-img portrait-chip') : '';
@@ -68,7 +72,7 @@
     const c = charOf(id); if (!c) return;
     current = c;
     window.__sheetBody = w.el.querySelector('.win-body');
-    showTray(true); restoreTray();
+    showTray(!w.readonly); if (!w.readonly) restoreTray();
     renderSheet();
     refreshChips();
   }
@@ -86,7 +90,8 @@
     });
   }
 
-  function open(id) {
+  function open(id, opts) {
+    opts = opts || {};
     const c = charOf(id); if (!c) return;
     if (wins.has(id)) {
       const w = wins.get(id);
@@ -116,7 +121,14 @@
       </div>
       <div class="win-body"></div>`;
     layer.appendChild(el);
-    const rec = { el, chip: null, minimized: false, x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: wdt, h: hgt, cx: pos.cx, cy: pos.cy, maxed: false };
+    const rec = { el, chip: null, minimized: false, x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: wdt, h: hgt, cx: pos.cx, cy: pos.cy, maxed: false, readonly: !!opts.readonly };
+    if (rec.readonly) {
+      el.classList.add('readonly');
+      const note = document.createElement('div');
+      note.className = 'readonly-note';
+      note.textContent = '👁 Ficha de ' + (c.ownerName || 'outro jogador') + ' — só leitura';
+      el.insertBefore(note, el.querySelector('.win-body'));
+    }
     wins.set(id, rec);
     el.querySelector('[data-act="min"]').onclick = () => minimize(id);
     el.querySelector('[data-act="close"]').onclick = () => close(id);
@@ -177,13 +189,24 @@
     const w = wins.get(id); if (!w) return;
     w.el.remove(); if (w.chip) w.chip.remove();
     wins.delete(id);
+    extraChars.delete(id);
     if (focusedId === id) {
       focusedId = null; window.__sheetBody = null; current = null;
       const next = [...wins.entries()].find(([, x]) => !x.minimized);
       if (next) focus(next[0]); else showTray(false);
     }
   }
-  window.SheetWindows = { open, close, minimize, restore, focus, refreshChips,
+  // Mestre abre a ficha de um personagem que não é dele (dados vindos do
+  // servidor já conferidos): janela em só leitura, fora da lista própria.
+  function openData(data, opts) {
+    if (!data || data.id == null) return;
+    const own = (typeof characters !== 'undefined' ? characters : []).find(c => c.id === data.id);
+    if (own) { open(data.id); return; }
+    extraChars.set(data.id, data);
+    if (wins.has(data.id)) { const w = wins.get(data.id); if (w.minimized) restore(data.id); else { unfocusBodies(data.id); focus(data.id); } return; }
+    open(data.id, Object.assign({ readonly: true }, opts || {}));
+  }
+  window.SheetWindows = { open, openData, close, minimize, restore, focus, refreshChips,
     isOpen: id => wins.has(id), focused: () => focusedId };
   // Abrir ficha = abrir janela (substitui a rolagem até a ficha na página)
   window.openSheet = id => open(id);
