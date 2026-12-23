@@ -108,6 +108,9 @@ alguns minutos antes da sessão resolve.
 | `POLLINATIONS_API_KEY` | Opcional: chave do Pollinations p/ gerar mapa IA maior (1536×1024); sem ela, usa o Classic grátis |
 | `POLLINATIONS_MODEL` | Opcional: modelo da API nova (padrão `flux`) |
 | `MAP_AI_URL` | Opcional: rota própria de geração de imagem (GET `?prompt=&width=&height=` devolve a imagem) |
+| `DISCORD_CLIENT_ID` | Opcional: Application ID do app do Discord (vincular perfil) |
+| `DISCORD_CLIENT_SECRET` | Opcional: Client Secret do mesmo app (segredo, só no ambiente) |
+| `DISCORD_REDIRECT_URI` | Opcional: URI de retorno do OAuth; padrão `<origem do site>/api/discord/callback` |
 
 A conta admin (primeiro cadastro com o login de `ADMIN_USERNAME`, enquanto
 não houver nenhum admin) tem personagens ilimitados e o painel discreto de controle do
@@ -475,3 +478,78 @@ e só os handouts dele), e a importação saneia tudo de novo.
 - A abinha da campanha ganhou largura/respiro garantidos (44px,
   área segura respeitada, aberta sem sair da tela) — não fica mais
   cortada na borda esquerda. Vale nos 4 temas.
+
+## Entrada na mesa com aprovação do mestre
+
+- Entrar pelo código não entra direto: vira **pedido de entrada** e o
+  jogador fica **aguardando aprovação** (pasta marcada na aba
+  Campanhas, sem abrir mapa/sala). O mestre que criou a mesa é
+  **notificado dentro do site** — aviso na tela, selo na aba Campanhas
+  e na gaveta — e decide no cartão **👥 Jogadores da mesa** (na gaveta
+  da campanha): **Permitir** coloca o jogador dentro; **Recusar** não
+  deixa entrar e o jogador vê que foi recusado (pode pedir de novo
+  pelo código). Membros atuais continuam dentro, sem novo pedido.
+- **Banir** fica bem pequenininho e escondido, dentro de opções
+  avançadas recolhidas no cartão de jogadores. Ao clicar, pergunta de
+  novo se quer realmente banir e exige escrever **"aceitar"** pra
+  confirmar (o servidor confere a mesma palavra). Banido perde o
+  acesso na hora, as fichas desvinculam da mesa e o código não deixa
+  ele pedir entrada de novo. **Desbanir** libera pedir de novo pelo
+  código — a entrada continua dependendo da aprovação do mestre.
+- Permissões conferidas no servidor: só o mestre da mesa aprova,
+  recusa, bane e desbane; jogador aguardando/recusado/banido não
+  acessa mapa, sala, chat nem escudo (403). PWA `codex-v14`.
+
+## Perfil e conversas privadas
+
+- Aba **💬 Conversas**: cada conta tem um **perfil** — nome de
+  exibição, foto/avatar (com o ajustador de proporção, hospedada no
+  servidor igual aos retratos) e bio curta. A foto de perfil é
+  pública dentro do site (quem está logado vê); nome/bio aparecem na
+  busca, nas conversas e no cartão de perfil.
+- **Busca de usuários** por nome de exibição ou @login (com luzinha
+  de online) pra ver o perfil e começar uma **conversa privada 1x1**
+  (reabrir com a mesma pessoa volta pra mesma conversa).
+- **Grupos de amizade**: nome + amigos escolhidos; qualquer membro
+  adiciona amigos, quem criou renomeia e remove membros, qualquer um
+  sai (se o dono sai, o próximo vira dono; grupo vazio some).
+- **Não lidas**: selo na aba Conversas e em cada conversa; poll leve
+  de 4s com a aba visível atualiza selo e conversa aberta sem apagar
+  o que está sendo digitado. No celular a lista e a conversa se
+  alternam (botão ← Conversas); no PC ficam lado a lado.
+- **Só participantes leem**: o servidor confere membro em ler,
+  enviar, marcar lida e mexer no grupo — quem está fora leva 403,
+  inclusive a conta ADM (mesma regra da anotação privada e do
+  sussurro). Mensagens ficam no estado (`socialChats`), até 1.000
+  por conversa. Vale nos 4 temas. PWA `codex-v15`.
+
+## Vincular Discord e molduras do avatar
+
+- No perfil (aba 💬 Conversas) tem o botão **🎮 Vincular Discord**:
+  a pessoa autoriza no Discord (escopo `identify`, só identidade) e
+  o site importa a **foto de perfil** (baixada e hospedada no site,
+  igual retrato) e o **nome** do Discord pro perfil. Dá pra
+  **atualizar** (vincular de novo) e **desvincular** (foto/nome
+  importados ficam). Um Discord só vincula a uma conta do CODEX.
+  O token do Discord é usado uma vez e descartado; no perfil fica
+  só id, @usuário e nome (o cartão de perfil mostra o selo 🎮).
+- **Pra ligar o vínculo** (quem cuida do site, uma vez só):
+  1. Em <https://discord.com/developers/applications>, **New
+     Application** (nome ex.: CODEX).
+  2. Na aba **OAuth2** do app, em **Redirects**, cadastre a URI de
+     retorno exatamente: `https://codex-rpg-aatm.onrender.com/api/discord/callback`
+     (troque pelo domínio do seu site se for outro).
+  3. Copie o **Client ID** e o **Client Secret** (aba OAuth2) e
+     defina no Render (Environment) `DISCORD_CLIENT_ID` e
+     `DISCORD_CLIENT_SECRET`. Se o domínio mudar, defina também
+     `DISCORD_REDIRECT_URI` com a URI cadastrada no passo 2.
+  4. Redeploy/restart e pronto: o botão aparece no perfil.
+  Sem as variáveis o site funciona normal e o perfil mostra o que
+  falta (nome das variáveis e a URI pra cadastrar), sem quebrar nada.
+  Segredo nunca vai pro código/repositório — só variável de ambiente.
+- **Molduras/auras do avatar**: no perfil, escolha entre sem
+  moldura, **dourada 👑, neon 🌌, fogo 🔥, gelo ❄️, sombra 🌑,
+  natureza 🌿 e arcana 🔮** — anel animado com brilho ao redor da
+  foto, aparecendo no perfil, na busca, nas conversas, nos grupos
+  (inclusive ao lado do nome nas mensagens) e na aba ADM. Vale nos
+  4 temas e respeita `prefers-reduced-motion`. PWA `codex-v16`.
