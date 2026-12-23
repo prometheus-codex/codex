@@ -119,7 +119,9 @@ nenhuma do controle.
   mostra o detalhe completo (`public/spell-details.js`): conjuração, alcance,
   componentes, duração, resistência/ataque, dano/cura, condição, área e escala
   com espaço maior — na biblioteca, na criação guiada, no avanço de nível e na
-  ficha. Os dados
+  ficha. O nome da magia aparece em português e inglês lado a lado
+  ("Bola de Fogo · Fireball") nesses quatro lugares, e a busca aceita os dois
+  idiomas. Os dados
   grandes ficam em `public/libdata-*.js`, carregados sob demanda ao abrir a
   aba Biblioteca. Texto completo de livros protegidos não é copiado; fora do
   SRD 5.2 (licença CC) entra só nome traduzido + resumo + link.
