@@ -1,13 +1,22 @@
 // Biblioteca CODEX: nomes PT/EN, resumo curto próprio e link ao 5etools.
 // Sem texto protegido copiado. Categorias principais do D&D 2024.
 const LIB = [];
-function add(cat, pt, en, page, summary) {
-  LIB.push({ cat, pt, en, summary: summary || '', url: 'https://5e.tools/' + page + '.html#' + encodeURIComponent(en.toLowerCase()) + '_xphb' });
+function add(cat, pt, en, page, summary, extra) {
+  LIB.push(Object.assign({ cat, pt, en, summary: summary || '', url: 'https://5e.tools/' + page + '.html#' + encodeURIComponent(en.toLowerCase()) + '_xphb' }, extra || {}));
 }
 [['Artífice','Artificer','dado de vida d8, infusões e itens mágicos'],['Bárbaro','Barbarian','fúria e dano corpo a corpo'],['Bardo','Bard','magia e inspiração'],['Bruxo','Warlock','pacto e espaços de pacto'],['Clérigo','Cleric','magia divina e canalizar divindade'],['Druida','Druid','forma selvagem e magia da natureza'],['Feiticeiro','Sorcerer','metamagia'],['Guerreiro','Fighter','ataques extras e manobras'],['Ladino','Rogue','ataque furtivo'],['Mago','Wizard','grimório e maior lista de magias'],['Monge','Monk','artes marciais e foco'],['Paladino','Paladin','destruição divina e auras'],['Patrulheiro','Ranger','caçador e magia primal']]
  .forEach(([pt,en,s])=>add('Classe',pt,en,'classes',s));
-[['Humano','Human'],['Elfo','Elf'],['Anão','Dwarf'],['Halfling','Halfling'],['Gnomo','Gnome'],['Meio-Orc','Orc'],['Tiefling','Tiefling'],['Draconato','Dragonborn'],['Aasimar','Aasimar'],['Golias','Goliath']]
- .forEach(([pt,en])=>add('Espécie',pt,en,'races','Espécie jogável do Livro do Jogador 2024.'));
+[['Humano','Human','versátil: Inspiração Heroica diária, uma perícia e um talento de origem extra'],
+ ['Elfo','Elf','linhagem feérica, transe em vez de sono, sentidos aguçados e magia da linhagem'],
+ ['Anão','Dwarf','resistente a veneno, visão no escuro ampliada e faro para pedra'],
+ ['Halfling','Halfling','pequeno e sortudo: rerrola 1s em testes de d20 e atravessa espaços de criaturas maiores'],
+ ['Gnomo','Gnome','mente astuta com vantagem em resistências mentais e magia de linhagem'],
+ ['Meio-Orc','Orc','fúria de sobrevivência: volta a 1 PV ao cair e corre em disparadas curtas'],
+ ['Tiefling','Tiefling','legado infernal com resistência e magias ligadas ao plano de origem'],
+ ['Draconato','Dragonborn','sopro dracônico, resistência ao tipo do ancestral e voo temporário em níveis altos'],
+ ['Aasimar','Aasimar','toque curativo, resistência celestial e transformação radiante/necrótica'],
+ ['Golias','Goliath','porte poderoso, resistência de gigante e dom do ancestral gigante']]
+ .forEach(([pt,en,s])=>add('Espécie',pt,en,'races','Espécie jogável do Livro do Jogador 2024: ' + s + '.'));
 [['Acólito','Acolyte'],['Artesão','Artisan'],['Artista','Entertainer'],['Camponês','Farmer'],['Charlatão','Charlatan'],['Criminoso','Criminal'],['Eremita','Hermit'],['Escriba','Scribe'],['Guarda','Guard'],['Guia','Guide'],['Marinheiro','Sailor'],['Mercador','Merchant'],['Nobre','Noble'],['Sábio','Sage'],['Soldado','Soldier'],['Viajante','Wayfarer']]
  .forEach(([pt,en])=>add('Antecedente',pt,en,'backgrounds','Antecedente com talento de origem e bônus de atributo.'));
 // Talentos D&D 2024: [nome PT, nome EN, categoria, descrição própria resumida]
@@ -140,8 +149,17 @@ function attackKind(a) {
 }
 [['Bola de Fogo','Fireball','explosão de fogo em área, 3º nível'],['Mísseis Mágicos','Magic Missile','dardos de força que acertam sempre'],['Curar Ferimentos','Cure Wounds','cura por toque'],['Escudo Arcano','Shield','reação +5 CA'],['Golpe Certeiro','True Strike','truque de ataque com arma'],['Proteção contra Lâminas','Blade Ward','truque defensivo'],['Duelo Compelido','Compelled Duel','força duelo, concentração'],['Destruição Cauterizante','Searing Smite','dano de fogo contínuo'],['Favor Divino','Divine Favor','dano radiante extra nos ataques'],['Bênção','Bless','+1d4 em ataques e resistências'],['Sono','Sleep','derruba criaturas fracas'],['Detectar Magia','Detect Magic','sentir magia ao redor'],['Passo Nebuloso','Misty Step','teleporte curto'],['Invisibilidade','Invisibility'],['Relâmpago','Lightning Bolt'],['Contramágica','Counterspell'],['Dissipar Magia','Dispel Magic'],['Voo','Fly'],['Polimorfia','Polymorph'],['Revivificar','Revivify'],['Muralha de Fogo','Wall of Fire'],['Desintegrar','Disintegrate'],['Desejo','Wish'],['Raio Místico','Eldritch Blast','truque assinatura do bruxo'],['Danação','Hex','maldição do bruxo'],['Luz','Light'],['Mão Mágica','Mage Hand'],['Prestidigitação','Prestidigitation'],['Orientação','Guidance'],['Chama Sagrada','Sacred Flame'],['Espada Flamejante','Flame Blade'],['Armadura de Agathys','Armor of Agathys'],['Palavra Curativa','Healing Word'],['Restauração Menor','Lesser Restoration'],['Proteção contra o Mal e o Bem','Protection from Evil and Good'],['Escudo da Fé','Shield of Faith']]
  .forEach(([pt,en,s])=>add('Magia',pt,en,'spells',s||'Magia do D&D 2024.'));
-[['Espada Longa','Longsword'],['Arco Longo','Longbow'],['Armadura de Placas','Plate Armor'],['Escudo','Shield'],['Poção de Cura','Potion of Healing'],['Manto de Proteção','Cloak of Protection'],['Anel de Proteção','Ring of Protection'],['Botas Aladas','Winged Boots'],['Bolsa de Carga','Bag of Holding'],['Espada Flamejante (item)','Flame Tongue']]
- .forEach(([pt,en])=>add('Item',pt,en,'items','Item/equipamento.'));
+[['Espada Longa','Longsword','arma marcial versátil 1d8/1d10 cortante, maestria Rasgar'],
+ ['Arco Longo','Longbow','arma marcial à distância 1d8 perfurante, alcance longo'],
+ ['Armadura de Placas','Plate Armor','armadura pesada CA 18, exige Força 15'],
+ ['Escudo','Shield','+2 na CA enquanto empunhado'],
+ ['Poção de Cura','Potion of Healing','restaura 2d4+2 PV ao beber ou administrar'],
+ ['Manto de Proteção','Cloak of Protection','item mágico: +1 na CA e nas resistências (sintonia)'],
+ ['Anel de Proteção','Ring of Protection','item mágico: +1 na CA e nas resistências (sintonia)'],
+ ['Botas Aladas','Winged Boots','item mágico: voo por até 4 horas por dia (sintonia)'],
+ ['Bolsa de Carga','Bag of Holding','espaço extradimensional que guarda muito peso sem pesar'],
+ ['Espada Flamejante (item)','Flame Tongue','item mágico: lâmina em chamas, +2d6 de fogo (sintonia)']]
+ .forEach(([pt,en,s])=>add('Item',pt,en,'items',s + '.'));
 [['Goblin','Goblin'],['Dragão Vermelho Adulto','Adult Red Dragon'],['Beholder','Beholder'],['Lich','Lich'],['Vampiro','Vampire'],['Tarrasque','Tarrasque'],['Esqueleto','Skeleton'],['Zumbi','Zombie'],['Ogro','Ogre'],['Mímico','Mimic']]
  .forEach(([pt,en])=>add('Monstro',pt,en,'bestiary','Criatura do Manual dos Monstros.'));
 const CLASSES = ['Artífice','Bárbaro','Bardo','Bruxo','Clérigo','Druida','Feiticeiro','Guerreiro','Ladino','Mago','Monge','Paladino','Patrulheiro'];
@@ -150,3 +168,60 @@ const SPECIES = ['Humano','Elfo','Anão','Halfling','Gnomo','Meio-Orc','Tiefling
 const BACKGROUNDS = ['Acólito','Artesão','Artista','Camponês','Charlatão','Criminoso','Eremita','Escriba','Guarda','Guia','Marinheiro','Mercador','Nobre','Sábio','Soldado','Viajante'];
 const SKILLS = [['Acrobacia','dex'],['Arcanismo','int'],['Atletismo','str'],['Atuação','cha'],['Enganação','cha'],['Furtividade','dex'],['História','int'],['Intimidação','cha'],['Intuição','wis'],['Investigação','int'],['Lidar com Animais','wis'],['Medicina','wis'],['Natureza','int'],['Percepção','wis'],['Persuasão','cha'],['Prestidigitação','dex'],['Religião','int'],['Sobrevivência','wis']];
 const ABILITIES = [['str','Força'],['dex','Destreza'],['con','Constituição'],['int','Inteligência'],['wis','Sabedoria'],['cha','Carisma']];
+
+// Subclasses D&D 2024 agrupadas por classe: [classe PT, nome PT, nome EN, resumo próprio]
+const SUBCLASS_INFO = [
+ ['Artífice','Alquimista','Alchemist','elixires experimentais e cura/ácido com suprimentos de alquimista'],
+ ['Artífice','Armeiro','Armorer','armadura arcana que vira arma e defesa, modelo Guardião ou Infiltrador'],
+ ['Artífice','Artilheiro','Artillerist','canhão místico que atira, protege ou empurra inimigos'],
+ ['Artífice','Ferreiro de Batalha','Battle Smith','companheiro de aço que luta ao seu lado e infusões de combate'],
+ ['Bárbaro','Berserker','Path of the Berserker','fúria frenética com ataques extras e presença intimidadora'],
+ ['Bárbaro','Coração Selvagem','Path of the Wild Heart','espíritos animais que mudam os dons da fúria'],
+ ['Bárbaro','Árvore do Mundo','Path of the World Tree','raízes e galhos cósmicos que prendem, protegem e teleportam'],
+ ['Bárbaro','Fanático','Path of the Zealot','fúria divina, dano radiante/necrótico e difícil de manter morto'],
+ ['Bardo','Dança','College of Dance','graça marcial: CA sem armadura, golpes desarmados e passos inspiradores'],
+ ['Bardo','Conhecimento','College of Lore','perícias extras, palavras cortantes e segredos mágicos de outras listas'],
+ ['Bardo','Glamour','College of Glamour','encanto feérico que inspira, protege e comanda a plateia'],
+ ['Bardo','Valor','College of Valor','bardo de guerra com armas, armadura média e inspiração de combate'],
+ ['Bruxo','Arquifada','Archfey Patron','pacto feérico de passo nebuloso, encanto e ilusão'],
+ ['Bruxo','Celestial','Celestial Patron','luz curativa e dano radiante a serviço de um ser celestial'],
+ ['Bruxo','Ínfero','Fiend Patron','fogo infernal, sorte sombria e PV temporários ao derrubar inimigos'],
+ ['Bruxo','Grande Antigo','Great Old One Patron','telepatia, truques psíquicos e horror cósmico'],
+ ['Clérigo','Vida','Life Domain','o curandeiro supremo: curas ampliadas e preservação da vida'],
+ ['Clérigo','Luz','Light Domain','fogo e clarão que cega inimigos e queima mortos-vivos'],
+ ['Clérigo','Enganação','Trickery Domain','ilusões, duplicata e truques de um deus trapaceiro'],
+ ['Clérigo','Guerra','War Domain','fé em batalha: ataques guiados e armas abençoadas'],
+ ['Druida','Lua','Circle of the Moon','forma selvagem de combate, virando feras poderosas'],
+ ['Druida','Terra','Circle of the Land','magia ligada ao terreno e recuperação de espaços'],
+ ['Druida','Estrelas','Circle of the Stars','constelações que guiam cura, dano e concentração'],
+ ['Druida','Mar','Circle of the Sea','maré e tempestade: aura de dano e voo sobre as ondas'],
+ ['Feiticeiro','Dracônico','Draconic Sorcery','sangue de dragão: escamas, afinidade elemental e asas'],
+ ['Feiticeiro','Magia Selvagem','Wild Magic Sorcery','surto de magia caótica e sorte que dobra o destino'],
+ ['Feiticeiro','Aberrante','Aberrant Sorcery','mente alienígena, telepatia e magias psíquicas'],
+ ['Feiticeiro','Relógio','Clockwork Sorcery','ordem mecânica que anula vantagem/desvantagem e protege aliados'],
+ ['Guerreiro','Campeão','Champion','críticos mais frequentes e atletismo heroico'],
+ ['Guerreiro','Mestre de Batalha','Battle Master','manobras e dados de superioridade para controlar o campo'],
+ ['Guerreiro','Cavaleiro Místico','Eldritch Knight','magia de mago misturada a armas vinculadas'],
+ ['Guerreiro','Guerreiro Psíquico','Psi Warrior','poder psiônico que protege, empurra e fortalece golpes'],
+ ['Ladino','Assassino','Assassin','venenos, disfarces e golpe mortal em alvos desprevenidos'],
+ ['Ladino','Ladrão','Thief','mãos rápidas, escalada ágil e uso de itens mágicos'],
+ ['Ladino','Trapaceiro Arcano','Arcane Trickster','magia de ilusão e encantamento com mão mágica furtiva'],
+ ['Ladino','Faca da Alma','Soulknife','lâminas psíquicas e dados de energia mental'],
+ ['Mago','Abjuração','Abjurer','escudo arcano que absorve dano e contramágica superior'],
+ ['Mago','Adivinhação','Diviner','presságios que substituem resultados de dados'],
+ ['Mago','Evocação','Evoker','explosões moldadas para poupar aliados e dano maximizado'],
+ ['Mago','Ilusão','Illusionist','ilusões que enganam sentidos e viram reais'],
+ ['Monge','Mão Aberta','Warrior of the Open Hand','técnicas de empurrar, derrubar e negar reações'],
+ ['Monge','Sombras','Warrior of Shadow','trevas, teleporte entre sombras e furtividade'],
+ ['Monge','Elementos','Warrior of the Elements','golpes elementais à distância e controle do campo'],
+ ['Monge','Misericórdia','Warrior of Mercy','toque que cura aliados ou envenena inimigos'],
+ ['Paladino','Devoção','Oath of Devotion','juramento clássico de honra, arma sagrada e aura de devoção'],
+ ['Paladino','Glória','Oath of Glory','herói lendário de feitos atléticos e presença inspiradora'],
+ ['Paladino','Vingança','Oath of Vengeance','caçador implacável de um alvo marcado pelo voto de inimizade'],
+ ['Paladino','Anciões','Oath of the Ancients','guardião da luz e da natureza contra as trevas'],
+ ['Patrulheiro','Caçador','Hunter','presas e táticas contra hordas ou monstros enormes'],
+ ['Patrulheiro','Mestre das Feras','Beast Master','companheiro primal que luta e age com você'],
+ ['Patrulheiro','Andarilho Feérico','Fey Wanderer','encanto feérico, dano psíquico e passo entre mundos'],
+ ['Patrulheiro','Perseguidor Sombrio','Gloom Stalker','caçador das trevas invisível no escuro'],
+];
+SUBCLASS_INFO.forEach(([cls,pt,en,s])=>add('Subclasse',pt,en,'classes','Subclasse de ' + cls + ': ' + s + '.', { parent: cls }));
