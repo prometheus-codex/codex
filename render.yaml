@@ -10,3 +10,12 @@ services:
         value: Prometheus
       - key: DATABASE_URL
         sync: false
+      # Vincular Discord (opcional): app criado no portal do Discord
+      # (discord.com/developers) com a URI de retorno
+      # https://<seu-site>/api/discord/callback cadastrada em OAuth2.
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_REDIRECT_URI
+        sync: false
