@@ -115,7 +115,11 @@ nenhuma do controle.
 - **Biblioteca**: ~2.016 entradas buscáveis PT/EN (13 classes, 52 subclasses,
   37 espécies/linhagens, 16 antecedentes, 75 talentos, 391 magias separadas
   por nível e escola com filtro dos dois, 767 itens, 503 monstros, 162 regras),
-  com resumo curto próprio, botão "+ ficha" e link direto ao 5etools. Os dados
+  com resumo curto próprio, botão "+ ficha" e link direto ao 5etools. Cada magia
+  mostra o detalhe completo (`public/spell-details.js`): conjuração, alcance,
+  componentes, duração, resistência/ataque, dano/cura, condição, área e escala
+  com espaço maior — na biblioteca, na criação guiada, no avanço de nível e na
+  ficha. Os dados
   grandes ficam em `public/libdata-*.js`, carregados sob demanda ao abrir a
   aba Biblioteca. Texto completo de livros protegidos não é copiado; fora do
   SRD 5.2 (licença CC) entra só nome traduzido + resumo + link.
