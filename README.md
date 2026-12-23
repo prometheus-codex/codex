@@ -631,10 +631,12 @@ e só os handouts dele), e a importação saneia tudo de novo.
   ritmo normal se ele cair. O evento leva só o tipo e a campanha —
   sussurro, conversa privada e segredo do escudo continuam filtrados
   nas rotas de sempre (nem o ADM recebe conteúdo alheio).
-- **🧪 Homebrew** (aba Oficina): criar/editar magia, item, talento e
-  classe simples próprios, compartilhar com uma campanha (membros
-  veem, só o dono edita/apaga) e mandar pra ficha aberta com
-  **＋ ficha**. Classe homebrew entra nas opções de multiclasse.
+- **🧪 Homebrew** (aba Oficina): criar/editar magia, item, talento,
+  classe simples e raça/espécie próprios, compartilhar com uma
+  campanha (membros veem, só o dono edita/apaga) e mandar pra ficha
+  com **＋ ficha**. Classe homebrew entra nas opções de multiclasse;
+  raça/espécie homebrew (tamanho, deslocamento, visão no escuro,
+  linhagem opcional e traços) aplica na ficha escolhida.
 - **Multiclasse**: personagem com várias classes (nível total =
   soma, proficiência pelo total, espaços pela tabela de conjurador
   multiclasse e pacto do Bruxo separado, PV automático somando os

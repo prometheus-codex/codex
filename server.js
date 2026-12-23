@@ -2504,6 +2504,16 @@ function sanitizeChar(d) {
     acBonus: num(d.acBonus, 0, -10, 10),
     hpMode: d.hpMode === 'auto' ? 'auto' : 'manual',
     lineage: String(d.lineage || '').slice(0, 60),
+    speciesHomebrew: (d.speciesHomebrew && typeof d.speciesHomebrew === 'object' && !Array.isArray(d.speciesHomebrew)
+      && String(d.speciesHomebrew.name || '').trim()) ? {
+        name: String(d.speciesHomebrew.name).slice(0, 80),
+        size: String(d.speciesHomebrew.size || '').slice(0, 30),
+        speed: String(d.speciesHomebrew.speed || '').slice(0, 30),
+        darkvision: String(d.speciesHomebrew.darkvision || '').slice(0, 30),
+        lineage: String(d.speciesHomebrew.lineage || '').slice(0, 80),
+        traits: String(d.speciesHomebrew.traits || '').slice(0, 2000),
+        description: String(d.speciesHomebrew.description || '').slice(0, 4000)
+      } : undefined,
     portrait: (typeof d.portrait === 'string' && d.portrait.startsWith('data:image/') && d.portrait.length < 400000) ? d.portrait : '',
     portraitId: (typeof d.portraitId === 'string' && /^img_[a-zA-Z0-9_-]{6,64}$/.test(d.portraitId)) ? d.portraitId : '',
     gold: num(d.gold, 0, 0, 10000000),

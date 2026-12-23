@@ -293,18 +293,18 @@ function createLeva3(ctx) {
   }
 
   // ---------- Homebrew ----------
-  const HB_KINDS = ['spell', 'item', 'feat', 'class'];
+  const HB_KINDS = ['spell', 'item', 'feat', 'class', 'species'];
   function sanitizeHomebrew(state, me, body, existing) {
     const kind = HB_KINDS.includes(body.kind) ? body.kind
       : (existing ? existing.kind : null);
-    if (!kind) return { error: 'Tipo de homebrew inválido (magia/item/talento/classe).', code: 400 };
+    if (!kind) return { error: 'Tipo de homebrew inválido (magia/item/talento/classe/raça).', code: 400 };
     const name = str(body.name, 80).trim();
     if (!name) return { error: 'Nome obrigatório.', code: 400 };
     const data = {};
     const raw = body.data && typeof body.data === 'object' ? body.data : {};
     for (const [k, v] of Object.entries(raw).slice(0, 30)) {
       data[str(k, 40)] = typeof v === 'number' ? num(v, 0, -100000, 100000)
-        : typeof v === 'boolean' ? v : str(v, 500);
+        : typeof v === 'boolean' ? v : str(v, k === 'traits' ? 2000 : 500);
     }
     // Compartilhar só com campanha da qual sou membro/dono (ou ADM).
     const campaignIds = (Array.isArray(body.campaignIds) ? body.campaignIds : [])
