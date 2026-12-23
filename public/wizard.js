@@ -13,7 +13,7 @@
       classSkills:[], extraSkill:'', expertise:[],
       cantrips:[], spells:[], spellSearch:'',
       classEquip:0, bgEquip:'itens', armor:'', shield:false, weapons:[], gold:0,
-      featChoice:'' };
+      featChoice:'', choices:{}, asiPicks:{}, featSearch:'' };
   }
   function finalAbilities() {
     const bg = R.BACKGROUNDS[d.background];
@@ -22,11 +22,20 @@
       if (d.bgMode === '1-1-1') bg.abs.forEach(k => ab[k] += 1);
       else { ab[d.bgPlus2] += 2; ab[d.bgPlus1] += 1; }
     }
+    Object.values(d.asiPicks || {}).forEach(pick => {
+      if (!pick || pick.type !== 'ability') return;
+      const gains = pick.mode === '2' ? [[pick.plus2, 2]] : [[pick.plus1a, 1], [pick.plus1b, 1]];
+      gains.forEach(([k, n]) => { if (k) ab[k] = Math.min(20, ab[k] + n); });
+    });
     return ab;
+  }
+  function baseAbilities() { // sem os Aumentos de Atributo (applyPicks soma)
+    const keep = d.asiPicks; d.asiPicks = {};
+    const ab = finalAbilities(); d.asiPicks = keep; return ab;
   }
   function draftChar() {
     const cls = R.CLASSES[d.className], bg = R.BACKGROUNDS[d.background], sp = R.SPECIES[d.species];
-    const abilities = finalAbilities();
+    const abilities = baseAbilities();
     const skills = {};
     [...(bg ? bg.skills : []), ...d.classSkills, ...(d.extraSkill ? [d.extraSkill] : [])]
       .forEach(n => skills[n] = Math.max(skills[n] || 0, 1));
@@ -43,6 +52,14 @@
       spells: [...d.cantrips.map(n=>({name:n,level:0,prepared:true})),
                ...d.spells.map(n=>{const s=R.SPELLS.find(x=>x.name===n);return{name:n,level:s?s.level:1,prepared:true};})],
       attacks: [], inventory: [], conditions: [], resourceState: {}, featState: {} };
+    // Características automáticas de todos os níveis + escolhas (subclasse,
+    // estilo, invocações, manobras, maestria, talentos/Aumentos de Atributo)
+    for (let l = 1; l <= d.level; l++) {
+      const picks = {};
+      if (d.asiPicks[l]) picks['asi' + l] = d.asiPicks[l];
+      if (l === d.level) Object.assign(picks, d.choices, d.level >= 3 && d.subclass ? { subclass:[d.subclass] } : {});
+      PROGRESSION.applyPicks(c, l, picks);
+    }
     const der = R.derive(c);
     c.armorClass = der.ac.value; c.hpMax = der.hpMaxAuto; c.hpCurrent = der.hpMaxAuto;
     c.attacks = d.weapons.map(w => Object.assign({ id:'a'+Math.random().toString(36).slice(2,8) }, R.weaponAttack(c, w, {}))).filter(Boolean);
@@ -58,8 +75,11 @@
     if (d.armor && d.armor !== 'Nenhuma' && !inv.some(i=>i.name.includes(d.armor))) inv.push({id:'i'+Math.random().toString(36).slice(2,8),name:'Armadura: '+d.armor,qty:1});
     if (d.shield && !inv.some(i=>i.name==='Escudo')) inv.push({id:'i'+Math.random().toString(36).slice(2,8),name:'Escudo',qty:1});
     c.inventory = inv;
-    const traits = [...(sp?sp.traits:[]), ...(cls?cls.features:[])];
-    c.features = traits.join('\n');
+    const det = PROGRESSION.SPECIES_DETAIL[d.species];
+    const speciesLines = det ? det.traits.map(([n, t]) => n + ': ' + t) : (sp ? sp.traits : []);
+    const linDet = det && d.lineage ? det.lineages[d.lineage] : null;
+    if (linDet) linDet.traits.forEach(([n, t]) => speciesLines.push(n + ' (' + d.lineage + '): ' + t));
+    c.features = [...speciesLines, c.features].filter(Boolean).join('\n');
     c.notes = [d.lineage?('Linhagem: '+d.lineage):'', bg?('Ferramenta do antecedente: '+bg.tool):''].filter(Boolean).join('\n');
     return c;
   }
@@ -79,10 +99,21 @@
       const spent = Object.values(d.base).reduce((a,v)=>a+(POINT_COST[v]??99),0);
       if (spent > 27) p.push('compra de pontos passou de 27');
     }
+    PROGRESSION.choicesUpTo(d.className, d.level, { subclass: d.subclass }).forEach(ch => {
+      if (ch.kind === 'subclass' || ch.kind === 'expertise') return;
+      if (ch.kind === 'asi') {
+        const pick = d.asiPicks[+ch.key.slice(3)];
+        const ok = pick && (pick.type === 'feat' ? !!pick.feat
+          : pick.mode === '2' ? !!pick.plus2 : !!pick.plus1a && !!pick.plus1b && pick.plus1a !== pick.plus1b);
+        if (!ok) p.push('escolha talento ou aumento de atributo do ' + ch.key.slice(3) + 'º nível');
+      } else if ((d.choices[ch.key] || []).length < ch.count) {
+        p.push('escolha ' + ch.title.toLowerCase() + ' (' + (d.choices[ch.key] || []).length + '/' + ch.count + ')');
+      }
+    });
     return p;
   }
 
-  const STEPS = ['Espécie','Antecedente','Classe','Atributos','Perícias','Magias','Equipamento','Identidade','Revisão'];
+  const STEPS = ['Espécie','Antecedente','Classe','Características','Atributos','Perícias','Magias','Equipamento','Identidade','Revisão'];
   function cardGrid(items, selected, onclick, render) {
     return `<div class="wiz-grid">${items.map(it => `
       <button type="button" class="wiz-card${selected(it)?' on':''}" onclick="${onclick(it)}">${render(it)}</button>`).join('')}</div>`;
@@ -90,10 +121,26 @@
   function stepHtml() {
     const cls = R.CLASSES[d.className], bg = R.BACKGROUNDS[d.background], sp = R.SPECIES[d.species];
     switch (step) {
-      case 0: return `<h3>Quem você é?</h3>` + cardGrid(Object.keys(R.SPECIES), s=>s===d.species,
-        s=>`Wizard.pick('species','${s}')`, s=>`<b>${s}</b><span>${R.SPECIES[s].speed} · ${R.SPECIES[s].traits.slice(0,3).join(' · ')}</span>`)
-        + (sp && sp.lineages.length ? `<h3>Linhagem</h3>` + cardGrid(sp.lineages, s=>s===d.lineage,
-          s=>`Wizard.pick('lineage','${s}')`, s=>`<b>${s}</b>`) : '');
+      case 0: {
+        const det = PROGRESSION.SPECIES_DETAIL[d.species] || {};
+        const linDet = det.lineages && d.lineage ? det.lineages[d.lineage] : null;
+        return `<h3>Quem você é?</h3>` + cardGrid(Object.keys(R.SPECIES), s=>s===d.species,
+          s=>`Wizard.pick('species','${s}')`,
+          s=>{ const dd = PROGRESSION.SPECIES_DETAIL[s] || {};
+            return `<b>${s}</b><span>${esc(dd.size || '')} · deslocamento ${esc(dd.speed || R.SPECIES[s].speed)}${dd.darkvision && dd.darkvision !== '—' ? ' · visão no escuro ' + esc(dd.darkvision) : ''}</span><span>${esc((dd.desc || '').split('.')[0])}.</span>`; })
+          + `<div class="species-detail"><h3>${esc(d.species)} — o que ela faz</h3>
+             <p>${esc(det.desc || '')}</p>
+             <div class="species-meta"><span>Tamanho: ${esc(det.size || '—')}</span><span>Deslocamento: ${esc(det.speed || '')}</span>
+             <span>Visão no escuro: ${esc(det.darkvision || '—')}</span><span>Longevidade: ${esc(det.lifespan || '—')}</span>
+             <span>Idiomas: ${esc(det.languages || '—')}</span></div>
+             <ul class="trait-list">${(det.traits || []).map(([n, t]) => `<li><b>${esc(n)}:</b> ${esc(t)}</li>`).join('')}</ul></div>`
+          + (sp && sp.lineages.length ? `<h3>Linhagem</h3>` + cardGrid(sp.lineages, s=>s===d.lineage,
+              s=>`Wizard.pick('lineage','${s}')`,
+              s=>`<b>${s}</b><span>${esc(((det.lineages || {})[s] || {}).desc || '')}</span>`)
+            + (linDet ? `<div class="species-detail"><h3>${esc(d.lineage)}</h3><p>${esc(linDet.desc)}</p>
+                <ul class="trait-list">${(linDet.traits || []).map(([n, t]) => `<li><b>${esc(n)}:</b> ${esc(t)}</li>`).join('')}</ul></div>` : '')
+            : '');
+      }
       case 1: return `<h3>De onde você veio?</h3>` + cardGrid(Object.keys(R.BACKGROUNDS), s=>s===d.background,
         s=>`Wizard.pick('background','${s}')`,
         s=>{const b=R.BACKGROUNDS[s];return `<b>${s}</b><span>talento ${b.feat} · ${b.skills.join(', ')} · atributos ${b.abs.map(k=>R.AB_PT[k]).join('/')}</span>`;})
@@ -109,9 +156,47 @@
         <div class="row"><label>Nível inicial <input type="number" min="1" max="20" value="${d.level}" style="width:80px" onchange="Wizard.pick('level',Math.max(1,Math.min(20,+this.value||1)))"></label></div>`
         + cardGrid(Object.keys(R.CLASSES), s=>s===d.className, s=>`Wizard.pick('className','${s}')`,
           s=>{const c=R.CLASSES[s];return `<b>${s}</b><span>d${c.die} · resist. ${c.saves.map(k=>R.AB_PT[k]).join('/')} · ${c.features.join(' · ')}</span>`;})
-        + (d.level >= 3 ? `<h3>Subclasse</h3>` + cardGrid((typeof SUBCLASSES!=='undefined'?SUBCLASSES[d.className]||[]:[]),
-            s=>s===d.subclass, s=>`Wizard.pick('subclass','${s}')`, s=>`<b>${s}</b>`) : '<p class="muted">Subclasse entra no 3º nível.</p>');
+        + (d.level >= 3 ? `<h3>Subclasse (3º nível)</h3>` + cardGrid((typeof SUBCLASSES!=='undefined'?SUBCLASSES[d.className]||[]:[]),
+            s=>s===d.subclass, s=>`Wizard.pick('subclass','${s}')`,
+            s=>{ const info = (typeof SUBCLASS_INFO!=='undefined'?SUBCLASS_INFO:[]).find(([c,pt])=>c===d.className&&pt===s);
+              return `<b>${s}</b><span>${esc(info ? info[3] : '')}</span>`; })
+          : '<p class="muted">Subclasse entra no 3º nível — ao subir de nível, a ficha pede a escolha com descrição de cada uma.</p>');
       case 3: {
+        const feats = PROGRESSION.featuresUpTo(d.className, d.level);
+        const chs = PROGRESSION.choicesUpTo(d.className, d.level, { subclass: d.subclass })
+          .filter(ch => ch.kind !== 'subclass' && ch.kind !== 'expertise');
+        const asiHtml = ch => {
+          const lvl = +ch.key.slice(3);
+          const pick = d.asiPicks[lvl] || { type:'ability', mode:'2', plus2:'', plus1a:'', plus1b:'', feat:'' };
+          const cats = ch.epic ? ['Dádiva Épica','Geral'] : ['Geral'];
+          const q = (d.featSearch || '').toLowerCase();
+          const list = (typeof FEATS!=='undefined'?FEATS:[]).filter(([pt,en,cat]) => cats.includes(cat)
+            && (!q || pt.toLowerCase().includes(q) || en.toLowerCase().includes(q)));
+          const abOpts = sel => R.AB.map(k => `<option value="${k}" ${sel===k?'selected':''}>${R.AB_PT[k]}</option>`).join('');
+          return `<div class="row">
+              <button class="small${pick.type==='ability'?'':' ghost'}" onclick="Wizard.asiPick(${lvl},'type','ability')">Aumento de Atributo</button>
+              <button class="small${pick.type==='feat'?'':' ghost'}" onclick="Wizard.asiPick(${lvl},'type','feat')">Talento${ch.epic?' / Dádiva Épica':''}</button></div>`
+            + (pick.type === 'ability' ? `<div class="row">
+                <button class="small${pick.mode==='2'?'':' ghost'}" onclick="Wizard.asiPick(${lvl},'mode','2')">+2 em um</button>
+                <button class="small${pick.mode==='1-1'?'':' ghost'}" onclick="Wizard.asiPick(${lvl},'mode','1-1')">+1 em dois</button></div>`
+              + (pick.mode === '2'
+                ? `<label>+2 em <select style="width:auto" onchange="Wizard.asiPick(${lvl},'plus2',this.value)"><option value="">escolha…</option>${abOpts(pick.plus2)}</select></label>`
+                : `<div class="row"><label>+1 em <select style="width:auto" onchange="Wizard.asiPick(${lvl},'plus1a',this.value)"><option value="">escolha…</option>${abOpts(pick.plus1a)}</select></label>
+                   <label>+1 em <select style="width:auto" onchange="Wizard.asiPick(${lvl},'plus1b',this.value)"><option value="">escolha…</option>${abOpts(pick.plus1b)}</select></label></div>`)
+              : `<input placeholder="Buscar talento..." value="${esc(d.featSearch || '')}" oninput="Wizard.featSearch(this.value)">
+                 <div class="feat-scroll">${list.map(([pt,en,cat,desc]) =>
+                   `<button type="button" class="wiz-card wide lu-feat${pick.feat===pt?' on':''}" onclick="Wizard.asiPick(${lvl},'feat','${esc(pt).replace(/'/g,"\\'")}')"><b>${esc(pt)}</b><span>${esc(cat)} · ${esc(desc)}</span></button>`).join('') || '<p class="muted">Nenhum talento encontrado.</p>'}</div>`);
+        };
+        return `<h3>Características de ${d.className} até o ${d.level}º nível</h3>
+          <p class="muted">Entram na ficha automaticamente. As escolhas da classe aparecem abaixo, com descrição.</p>
+          <ul class="trait-list">${feats.map(f => `<li><b>${f.level}º — ${esc(f.name)}:</b> ${esc(f.desc)}</li>`).join('')}</ul>`
+          + chs.map(ch => ch.kind === 'asi'
+              ? `<h3>${esc(ch.title)}</h3>` + asiHtml(ch)
+              : `<h3>${esc(ch.title)} (${(d.choices[ch.key] || []).length}/${ch.count})</h3>
+                 <div class="wiz-grid">${(ch.options || []).map(o =>
+                   `<button type="button" class="wiz-card${(d.choices[ch.key] || []).includes(o.name)?' on':''}" onclick="Wizard.toggleChoice('${ch.key}','${esc(o.name).replace(/'/g,"\\'")}',${ch.count})"><b>${esc(o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('')}</div>`).join('');
+      }
+      case 4: {
         const spent = Object.values(d.base).reduce((a,v)=>a+(POINT_COST[v]??99),0);
         let body = `<div class="row">${[['padrao','Padrão 15,14,13,12,10,8'],['compra','Compra de pontos (27)'],['rolar','Rolar 4d6'],['manual','Manual']].map(([m,l])=>`<button class="small${d.method===m?'':' ghost'}" onclick="Wizard.method('${m}')">${l}</button>`).join('')}</div>`;
         if (d.method === 'rolar') body += `<div class="row"><button class="small" onclick="Wizard.rollAbilities()">🎲 Rolar atributos</button><span id="wizRollOut" class="muted">${d.rolled.length?('rolados: '+d.rolled.join(', ')):'4d6 descartando o menor, seis vezes'}</span></div>`;
@@ -123,17 +208,20 @@
           <span class="muted">final ${finalAbilities()[k]} (${R.mod(finalAbilities()[k])>=0?'+':''}${R.mod(finalAbilities()[k])}) com antecedente</span></div>`).join('')}</div>`;
         return `<h3>Atributos</h3>` + body;
       }
-      case 4: {
+      case 5: {
         const fixed = bg ? bg.skills : [];
         const list = cls.skillList || SKILLS.map(s=>s[0]);
-        const expCount = d.className==='Ladino' ? 2 : d.className==='Bardo' ? 0 : 0;
+        const expCount = d.className==='Ladino' ? (d.level>=6?4:2)
+          : d.className==='Bardo' && d.level>=2 ? (d.level>=9?4:2)
+          : d.className==='Patrulheiro' && d.level>=2 ? (d.level>=9?3:1)
+          : d.className==='Mago' && d.level>=2 ? 1 : 0;
         return `<h3>Perícias da classe (${d.classSkills.length}/${cls.skills})</h3>
           <p class="muted">Do antecedente, já vêm: ${fixed.join(', ') || '—'}.</p>
           <div class="wiz-grid">${list.map(n=>`<button type="button" class="wiz-card${d.classSkills.includes(n)?' on':''}" ${fixed.includes(n)?'disabled':''} onclick="Wizard.toggleSkill('${n}')"><b>${n}</b><span>${fixed.includes(n)?'antecedente':''}</span></button>`).join('')}</div>
           ${sp && sp.extraSkill ? `<h3>Perícia extra do Humano</h3><div class="wiz-grid">${SKILLS.map(([n])=>`<button type="button" class="wiz-card${d.extraSkill===n?' on':''}" onclick="Wizard.pick('extraSkill','${n}')"><b>${n}</b></button>`).join('')}</div>`:''}
           ${expCount ? `<h3>Especialização (expertise ×${expCount})</h3><div class="wiz-grid">${[...fixed,...d.classSkills].map(n=>`<button type="button" class="wiz-card${d.expertise.includes(n)?' on':''}" onclick="Wizard.toggleExpertise('${n}')"><b>${n}</b></button>`).join('')}</div>`:''}`;
       }
-      case 5: {
+      case 6: {
         if (!cls.cast) return `<h3>Magias</h3><p class="muted">${d.className} não conjura neste nível — pode avançar. Talentos como Iniciado em Magia adicionam magias depois, na ficha.</p>`;
         const nc = cls.cantrips(d.level), np = cls.prepared(d.level, draftChar());
         const q = d.spellSearch.toLowerCase();
@@ -146,7 +234,7 @@
           <h3>Truques</h3><div class="wiz-grid">${avail.filter(s=>s.level===0).map(row).join('')||'<p class="muted">Nenhum.</p>'}</div>
           <h3>Magias</h3><div class="wiz-grid">${avail.filter(s=>s.level>0).map(row).join('')||'<p class="muted">Nenhuma.</p>'}</div>`;
       }
-      case 6: {
+      case 7: {
         const armorOpts = Object.keys(R.ARMORS);
         return `<h3>Equipamento inicial da classe</h3>
           ${cls.equip.map((opt,i)=>`<button type="button" class="wiz-card wide${d.classEquip===i?' on':''}" onclick="Wizard.pick('classEquip',${i})"><b>Opção ${i===0?'A':'B'}</b><span>${opt.join(' · ')}</span></button>`).join('')}
@@ -159,7 +247,7 @@
           <h3>Armas (viram ataques automáticos)</h3>
           <div class="wiz-grid">${Object.entries(R.WEAPONS).map(([n,w])=>`<button type="button" class="wiz-card${d.weapons.includes(n)?' on':''}" onclick="Wizard.toggleWeapon('${n}')"><b>${n}</b><span>${w.dmg} ${w.type} · maestria ${w.mastery}</span></button>`).join('')}</div>`;
       }
-      case 7: return `<h3>Identidade</h3>
+      case 8: return `<h3>Identidade</h3>
         <div class="grid g2">
           <div><label>Nome</label><div class="row"><input id="wizName" value="${esc(d.name)}" oninput="Wizard.pick('name',this.value,true)" style="flex:1">
             <button class="small ghost" onclick="Wizard.randomName()">🎲 Gerar</button></div></div>
@@ -167,7 +255,7 @@
           <div><label>Retrato (opcional)</label><input type="file" accept="image/*" onchange="Wizard.portrait(this)">
             ${d.portrait?`<img src="${d.portrait}" alt="Retrato" style="width:84px;height:84px;object-fit:cover;border:3px solid var(--ink);border-radius:8px;margin-top:6px">`:`<div class="wiz-initial">${esc((d.name||'?').slice(0,1).toUpperCase())}</div>`}</div>
         </div>`;
-      case 8: {
+      case 9: {
         const c = draftChar(), der = R.derive(c), p = problems();
         return `<h3>Revisão</h3>
           <p><b>${esc(c.name)}</b> — ${esc(c.species)}${c.lineage?' ('+esc(c.lineage)+')':''}, ${esc(c.className)}${c.subclass?' · '+esc(c.subclass):''} nível ${c.level}, ${esc(c.background)}, ${esc(c.alignment)}</p>
@@ -218,7 +306,7 @@
       if (key === 'species') { d.lineage = ''; }
       if (key === 'background') { const bg = R.BACKGROUNDS[value]; if (bg) { d.bgPlus2 = bg.abs[0]; d.bgPlus1 = bg.abs[1]; } }
       if (key === 'bgPlus2' && d.bgPlus1 === value) { const bg = R.BACKGROUNDS[d.background]; d.bgPlus1 = bg.abs.find(k=>k!==value); }
-      if (key === 'className') { d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = ''; d.classEquip = 0;
+      if (key === 'className') { d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = ''; d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
         const cls = R.CLASSES[value]; d.armor = cls.armor.includes('pesada')||cls.armor.includes('todas') ? 'Cota de Malha' : cls.armor.includes('média') ? 'Couro Batido' : cls.armor.includes('leve') ? 'Couro' : 'Nenhuma';
         d.shield = /escudos/.test(cls.armor); }
       if (!silent) render(); else { const p = document.querySelector('.wiz-preview'); if (p) p.outerHTML = previewHtml(); }
@@ -248,7 +336,7 @@
     },
     toggleExpertise(n) {
       if (d.expertise.includes(n)) d.expertise = d.expertise.filter(x=>x!==n);
-      else if (d.expertise.length < 2) d.expertise.push(n);
+      else if (d.expertise.length < 4) d.expertise.push(n);
       render();
     },
     toggleSpell(name, level) {
@@ -264,6 +352,20 @@
     },
     spellSearch(v) { d.spellSearch = v; render();
       const inp = document.querySelector('#wizardOverlay input[placeholder^="Buscar"]');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } },
+    toggleChoice(key, name, count) {
+      const pick = d.choices[key] || [];
+      d.choices[key] = pick.includes(name) ? pick.filter(x => x !== name)
+        : count === 1 ? [name] : pick.length < count ? [...pick, name] : pick;
+      render();
+    },
+    asiPick(level, field, value) {
+      d.asiPicks[level] = Object.assign({ type:'ability', mode:'2', plus2:'', plus1a:'', plus1b:'', feat:'' },
+        d.asiPicks[level], { [field]: value });
+      render();
+    },
+    featSearch(v) { d.featSearch = v; render();
+      const inp = document.querySelector('#wizardOverlay input[placeholder^="Buscar talento"]');
       if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } },
     toggleWeapon(n) {
       d.weapons = d.weapons.includes(n) ? d.weapons.filter(x=>x!==n) : [...d.weapons, n];
