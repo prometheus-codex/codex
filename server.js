@@ -19,6 +19,28 @@ let pgPool = null;
 // Imagens de mapa hospedadas fora do JSON do estado (tabela codex_images
 // no Postgres ou pasta codex-images/ ao lado do data.json).
 const imageStore = createImageStore(() => pgPool, DATA_FILE);
+// Escudo do mestre protegido por senha (definida pelo mestre da campanha):
+// desbloqueio vale 30 min e renova a cada uso. A conta admin acessa livre,
+// sem nenhuma diferença visível na interface.
+const gmUnlocks = new Map(); // token -> { userId, campaignId, expires }
+const gmUnlockAttempts = new Map(); // userId:campaignId -> [timestamps]
+const GM_UNLOCK_MS = 30 * 60 * 1000;
+function gmShieldLocked(camp, user, token) {
+  if (!camp.gmPasswordHash || user.isAdmin) return false;
+  const u = token ? gmUnlocks.get(String(token)) : null;
+  if (!u || u.userId !== user.id || u.campaignId !== camp.id || u.expires < Date.now()) {
+    if (u) gmUnlocks.delete(String(token));
+    return true;
+  }
+  u.expires = Date.now() + GM_UNLOCK_MS;
+  return false;
+}
+function gmNewUnlock(camp, user) {
+  const token = crypto.randomBytes(24).toString('hex');
+  gmUnlocks.set(token, { userId: user.id, campaignId: camp.id,
+    expires: Date.now() + GM_UNLOCK_MS });
+  return token;
+}
 
 async function initDb() {
   if (DATABASE_URL.startsWith('postgres')) {
@@ -153,7 +175,8 @@ function canSeeImage(meta, user) {
   if (!user) return false;
   if (meta.ownerId === user.id || user.isAdmin) return true;
   if (state.campaigns.some(camp => mapServer.canAccess(camp, user) &&
-    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === meta.id))) return true;
+    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === meta.id &&
+      (!ch.hidden || mapServer.isOwner(camp, user))))) return true;
   return state.characters.some(c => c.portraitId === meta.id &&
     (c.campaignIds || []).some(id => {
       const camp = state.campaigns.find(x => x.id === id);
@@ -591,7 +614,7 @@ async function handle(req, res) {
   if (p === '/api/campaign-map/image' && req.method === 'POST') {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
-    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre/admin troca a imagem do mapa.' });
+    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre da mesa troca a imagem do mapa.' });
     let ref = null;
     if (body.imageId) {
       // Usar uma imagem já hospedada (ex.: prévia gerada por IA).
@@ -621,7 +644,7 @@ async function handle(req, res) {
   if (p === '/api/campaign-map/generate' && req.method === 'POST') {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
-    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre/admin gera mapa com IA.' });
+    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre da mesa gera mapa com IA.' });
     try {
       const img = await mapAi.generateMapImage({ description: body.description, style: body.style });
       const ref = await imageStore.put({ buffer: img.buffer, mime: img.mime,
@@ -658,9 +681,15 @@ async function handle(req, res) {
     else if (!ch.campaignIds.includes(camp.id)) ch.campaignIds.push(camp.id);
     saveSoon(); return send(res, 200, { ok: true });
   }
-  // ---------- Área do mestre: segredos por campanha ----------
-  // Filtro no servidor: segredo só sai para dono/admin da campanha.
-  // Jogador comum só recebe o revelado (filtrado) em /api/gm/revealed.
+  // ---------- Escudo do mestre: segredos por campanha ----------
+  // Filtro no servidor: segredo só sai para dono/admin da campanha, e com
+  // a senha do escudo definida, só depois de desbloquear (30 min).
+  // Jogador comum só recebe o revelado (filtrado) e o pedido de
+  // iniciativa dos próprios personagens.
+  if (p === '/api/gm/encounter' && req.method === 'GET') {
+    const mine = state.campaigns.filter(c => mapServer.canAccess(c, me));
+    return send(res, 200, { requests: gmServer.pendingRequests(mine, me) });
+  }
   if (p.startsWith('/api/gm')) {
     const campId = req.method === 'GET'
       ? parseInt(url.searchParams.get('campaignId') || '0', 10) : body.campaignId;
@@ -669,24 +698,121 @@ async function handle(req, res) {
     if (p === '/api/gm/revealed' && req.method === 'GET') {
       return send(res, 200, gmServer.revealedView(camp));
     }
-    if (!gmServer.isGm(camp, me)) return send(res, 403, { error: 'Só o mestre/admin vê os segredos desta campanha.' });
+    if (p === '/api/gm/encounter/roll' && req.method === 'POST') {
+      state.characters.forEach(c => { applySpellStats(c); applyFeatEffects(c); });
+      const r = gmServer.answerEncounter(camp, state.characters, state.users, me,
+        body.characterId, () => 1 + Math.floor(Math.random() * 20));
+      if (r.error) return send(res, r.code || 400, { error: r.error });
+      const reqRoll = r.request;
+      state.rolls.push({ id: state.seq++, ownerId: me.id, campaignId: camp.id,
+        characterName: reqRoll.characterName, label: 'Iniciativa',
+        detail: 'd20 [' + reqRoll.die + ']' +
+          (reqRoll.bonus ? (reqRoll.bonus > 0 ? '+' : '') + reqRoll.bonus : ''),
+        total: reqRoll.total, at: new Date().toISOString() });
+      saveSoon();
+      return send(res, 200, { request: reqRoll });
+    }
+    if (!gmServer.isGm(camp, me)) return send(res, 403, { error: 'Só o mestre/admin abre o escudo desta campanha.' });
+    if (p === '/api/gm/unlock' && req.method === 'POST') {
+      if (!camp.gmPasswordHash || me.isAdmin) {
+        return send(res, 200, { ok: true, token: gmNewUnlock(camp, me), expiresIn: GM_UNLOCK_MS });
+      }
+      const key = me.id + ':' + camp.id;
+      const now = Date.now();
+      const tries = (gmUnlockAttempts.get(key) || []).filter(t => now - t < 5 * 60 * 1000);
+      if (tries.length >= 10) {
+        return send(res, 429, { error: 'Muitas tentativas. Espere alguns minutos.' });
+      }
+      if (!checkPassword(String(body.password || ''), camp.gmPasswordHash)) {
+        tries.push(now); gmUnlockAttempts.set(key, tries);
+        return send(res, 401, { error: 'Senha do escudo incorreta.', locked: true });
+      }
+      gmUnlockAttempts.delete(key);
+      return send(res, 200, { ok: true, token: gmNewUnlock(camp, me), expiresIn: GM_UNLOCK_MS });
+    }
+    const gmToken = req.method === 'GET' ? url.searchParams.get('gmToken') : body.gmToken;
+    if (gmShieldLocked(camp, me, gmToken)) {
+      return send(res, 423, { error: 'Escudo protegido por senha.', locked: true,
+        passwordSet: true, campaignName: camp.name });
+    }
     if (p === '/api/gm' && req.method === 'GET') {
       state.characters.forEach(c => { applySpellStats(c); applyFeatEffects(c); });
       return send(res, 200, gmServer.gmView(camp, state.characters, state.users));
     }
     if (req.method === 'POST') {
       let r = null;
-      if (p === '/api/gm/notes') {
+      if (p === '/api/gm/password') {
+        // Definir/trocar/remover a senha do escudo (já desbloqueado aqui).
+        if (body.action === 'remove') {
+          camp.gmPasswordHash = null;
+          for (const [t, u] of gmUnlocks) if (u.campaignId === camp.id) gmUnlocks.delete(t);
+          saveSoon();
+          return send(res, 200, { ok: true, passwordSet: false });
+        }
+        const pw = String(body.password || '');
+        if (pw.length < 4) return send(res, 400, { error: 'Senha do escudo com pelo menos 4 caracteres.' });
+        camp.gmPasswordHash = hashPassword(pw);
+        saveSoon();
+        return send(res, 200, { ok: true, passwordSet: true,
+          token: gmNewUnlock(camp, me), expiresIn: GM_UNLOCK_MS });
+      } else if (p === '/api/gm/notes') {
         r = body.action ? gmServer.noteAction(camp, body.action, body.id)
           : gmServer.saveNote(camp, body.note || body);
       } else if (p === '/api/gm/npcs') {
         r = body.action ? gmServer.npcAction(camp, body.action, body.id, body.amount)
           : gmServer.saveNpc(camp, body.npc || body);
+      } else if (p === '/api/gm/monster-token') {
+        // Bestiário: só o mestre (escudo desbloqueado) coloca monstro no mapa.
+        const t = body.token || {};
+        const qty = Math.max(1, Math.min(20, parseInt(body.qty, 10) || 1));
+        const channel = mapServer.visibleChannel(camp, me, body.channelId || camp.activeChannelId);
+        const cell = (channel.grid && channel.grid.cell) || 70;
+        const ops = [];
+        for (let i = 0; i < qty; i++) {
+          ops.push({ type: 'token.add', token: {
+            id: 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) + i,
+            name: String(t.name || 'Monstro').slice(0, 40) + (qty > 1 ? ' ' + (i + 1) : ''),
+            x: cell * (2 + (i % 5) * 2), y: cell * (2 + Math.floor(i / 5) * 2),
+            size: [1, 2, 3].includes(Number(t.size)) ? Number(t.size) : 1,
+            color: String(t.color || '#7b2d8b'), icon: String(t.icon || '').slice(0, 8),
+            charId: null, hp: t.hp, hpMax: t.hpMax,
+            hidden: !!t.hidden, locked: false } });
+        }
+        const applied = mapServer.applyOps(camp, me, ops, state.characters, channel.id);
+        r = { ok: true, applied: applied.applied, rejected: applied.rejected,
+          channelId: channel.id, channelName: channel.name };
       } else if (p === '/api/gm/party') {
         r = gmServer.partyAction(camp, state.characters, body);
       } else if (p === '/api/gm/initiative') {
-        r = gmServer.initiativeAction(camp, state.characters, state.users, body,
-          () => 1 + Math.floor(Math.random() * 20));
+        const rollD20 = () => 1 + Math.floor(Math.random() * 20);
+        if (body.action === 'startEncounter') {
+          state.characters.forEach(c => { applySpellStats(c); applyFeatEffects(c); });
+          r = gmServer.startEncounter(camp, state.characters, state.users, body, rollD20);
+        } else if (body.action === 'rollRemaining') {
+          r = gmServer.rollRemaining(camp, rollD20);
+        } else if (body.action === 'cancelEncounter') {
+          r = gmServer.cancelEncounter(camp);
+        } else {
+          r = gmServer.initiativeAction(camp, state.characters, state.users, body, rollD20);
+        }
+        if (r && !r.error) {
+          // Iniciativas roladas pelo servidor entram no feed da campanha.
+          for (const fr of r.feedRolls || []) {
+            state.rolls.push({ id: state.seq++, ownerId: fr.ownerId, campaignId: camp.id,
+              characterName: fr.characterName, label: 'Iniciativa',
+              detail: 'd20 [' + fr.die + ']' +
+                (fr.bonus ? (fr.bonus > 0 ? '+' : '') + fr.bonus : ''),
+              total: fr.total, at: new Date().toISOString() });
+          }
+          delete r.feedRolls;
+          // Postar a iniciativa também cai no feed/histórico dos jogadores.
+          if (body.action === 'post' && r.feedDetail) {
+            state.rolls.push({ id: state.seq++, ownerId: me.id, campaignId: camp.id,
+              characterName: 'Mestre', label: '⚔ Iniciativa postada',
+              detail: r.feedDetail, total: r.feedTotal, at: new Date().toISOString() });
+            delete r.feedDetail; delete r.feedTotal;
+          }
+        }
       } else if (p === '/api/gm/roll') {
         // Rolagem secreta: mesmo motor de /api/roll, mas guardada na
         // campanha — nunca entra em state.rolls (feed/histórico).
@@ -743,6 +869,9 @@ async function handle(req, res) {
     if (body.secret) {
       if (!rollCamp || !gmServer.isGm(rollCamp, me)) {
         return send(res, 403, { error: 'Rolagem secreta é só do mestre/admin da campanha.' });
+      }
+      if (gmShieldLocked(rollCamp, me, body.gmToken)) {
+        return send(res, 423, { error: 'Escudo protegido por senha.', locked: true });
       }
       const secretRoll = gmServer.addSecretRoll(rollCamp, {
         label: body.label || 'Rolagem secreta', characterName: body.characterName || me.username,
@@ -830,6 +959,8 @@ function sanitizeChar(d) {
     deathSaves: { successes: num((d.deathSaves||{}).successes, 0, 0, 3), failures: num((d.deathSaves||{}).failures, 0, 0, 3) },
     hitDiceUsed: num(d.hitDiceUsed, 0, 0, 20),
     resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
+    // Escolhas de progressão: estilo de luta, ordem, invocações, metamagia, manobras, maestria
+    choices: (d.choices && typeof d.choices === 'object' && !Array.isArray(d.choices)) ? Object.fromEntries(Object.entries(d.choices).slice(0, 20).map(([k, v]) => [String(k).slice(0, 40), Array.isArray(v) ? v.map(x => String(x).slice(0, 80)).slice(0, 30) : []])) : {},
     inspiration: !!d.inspiration
   };
   // CA automática a partir de armadura/escudo/Destreza (espelho de rules.js)
