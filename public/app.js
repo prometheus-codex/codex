@@ -158,7 +158,7 @@ document.addEventListener('keydown', e => {
     if (b && !$('app').classList.contains('hidden')) { b.click(); setTimeout(() => $('libSearch').focus(), 60); }
     return;
   }
-  if (e.altKey && !typing && /^[1-5]$/.test(e.key) && !$('app').classList.contains('hidden')) {
+  if (e.altKey && !typing && /^[1-6]$/.test(e.key) && !$('app').classList.contains('hidden')) {
     const btns = [...document.querySelectorAll('.tabs button')].filter(b => !b.classList.contains('hidden'));
     const b = btns[Number(e.key) - 1];
     if (b) { e.preventDefault(); b.click(); }
@@ -360,6 +360,7 @@ async function showApp() {
   if (me.isAdmin) startAdminPresence();
   await refresh();
   startMembershipPoll();
+  if (window.SocialPanel) SocialPanel.start();
   const waiting = pendingTotal(campaigns);
   if (waiting) campToast('🔔 Você tem ' + waiting +
     ' pedido(s) de entrada aguardando na sua mesa. Abra a campanha e veja em Jogadores da mesa.');
@@ -397,8 +398,9 @@ window.delChar = async id => { if (confirm('Apagar este personagem? Isso libera 
 
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on');
-  ['chars','campaigns','library','roller','admin'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  ['chars','campaigns','social','library','roller','admin'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
   if (b.dataset.tab === 'admin') loadAdminUsers().catch(e => alert(e.message));
+  if (b.dataset.tab === 'social' && window.SocialPanel) SocialPanel.open();
 });
 
 // ---------- Criação (tela separada da lista) ----------
