@@ -97,11 +97,17 @@ A conta admin também tem a **aba 👑 ADM** (só ela vê o botão e só ela
 recebe os dados do servidor): todos os usuários do site com as fichas
 de cada um, campanhas de cada conta e acompanhamento de qualquer ficha
 em só leitura (a própria abre editável, como sempre). Cada usuário tem
-**sinal de presença** (só o ADM vê): verde = logado e mexendo no site
-agora, cinza = offline com "visto há X"; a aba atualiza sozinha a cada
-20s. O cliente logado manda heartbeat leve a cada ~25s só com aba
-visível e interação recente, e o servidor guarda o último acesso de
-cada conta (`lastSeenAt`, gravado no máximo 1x/min).
+**sinal de presença** (só o ADM vê): luzinha verde = dentro do site
+agora, cinza = offline com "visto há X". O cliente logado manda
+heartbeat leve a cada ~8s com a aba aberta/visível (fechar/esconder
+avisa e a luz apaga em ~9s; sem aviso, apaga em ~25s) e o servidor
+guarda o último sinal de cada conta (`lastSeenAt`, gravado no máximo
+1x/min). A aba ADM recebe quem entrou/saiu na hora por SSE
+(`/api/admin/presence/stream`, com retrato leve de reserva em
+`/api/admin/presence`): só a luzinha muda no lugar, sem recarregar a
+página, sem redesenhar a lista e sem notificação. Presença acesa não
+segura o Escudo do mestre: ele só renova com interação de verdade e
+tranca após 1h sem mexer.
 
 Dentro de cada campanha, o mestre acompanha as **fichas do grupo**
 (personagens ligados, só leitura, PV/estado atualizados) na sala da
