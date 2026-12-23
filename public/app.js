@@ -514,20 +514,29 @@ $('exprRoll').onclick = () => postRoll({ label: 'Rolador livre', expr: $('expr')
 
 // ---------- Campanhas ----------
 $('campCreate').onclick = async () => {
-  try { const r = await api('/api/campaigns', { name: $('campName').value.trim(), description: $('campDesc').value }); activeCampaign = r.id; await refresh(); loadFeed(); }
+  try { const r = await api('/api/campaigns', { name: $('campName').value.trim(), description: $('campDesc').value }); activeCampaign = r.id; await refresh(); loadFeed();
+    if (r.code) alert('Campanha criada! Código para os jogadores entrarem: ' + r.code); }
+  catch (e) { alert(e.message); }
+};
+$('campJoin').onclick = async () => {
+  try { const r = await api('/api/campaigns/join', { code: $('campJoinCode').value.trim() }); activeCampaign = r.id; $('campJoinCode').value = ''; await refresh(); loadFeed();
+    alert('Você entrou na campanha ' + r.name + '. Ligue seu personagem nela para aparecer no mapa.'); }
   catch (e) { alert(e.message); }
 };
 function renderCampaigns() {
   $('campList').innerHTML = campaigns.length ? campaigns.map(c => `
     <div class="card" style="margin:8px 0"><div class="row"><h3 style="flex:1;margin:0">${esc(c.name)} ${activeCampaign===c.id?'· ativa':''}</h3>
     <button class="small" onclick="setCampaign(${c.id})">Usar esta campanha</button>
-    <button class="small ghost" onclick="delCampaign(${c.id})">Apagar</button></div>
+    <button class="small" onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
+    <button class="small ghost" onclick="delCampaign(${c.id})">${c.code ? 'Apagar' : 'Sair'}</button></div>
     <p class="muted">${esc(c.description||'')}</p>
+    <p class="muted">${c.code ? 'Código dos jogadores: <b>' + esc(c.code) + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro' : 'Mestre: ' + esc(c.ownerName || '')}</p>
     <p>Personagens: ${characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ') || '<span class="muted">nenhum</span>'}</p></div>`).join('')
     : '<p class="muted">Nenhuma campanha ainda.</p>';
 }
 window.setCampaign = id => { activeCampaign = id; renderCampaigns(); loadFeed(); if (current) renderSheet(); };
-window.delCampaign = async id => { if (confirm('Apagar campanha? As fichas continuam.')) { await api('/api/campaigns/delete', { id }); if (activeCampaign === id) activeCampaign = null; refresh(); loadFeed(); } };
+window.delCampaign = async id => { const c = campaigns.find(x => x.id === id); const own = c && c.code;
+  if (confirm(own ? 'Apagar campanha (e o mapa)? As fichas continuam.' : 'Sair desta campanha?')) { await api('/api/campaigns/delete', { id }); if (activeCampaign === id) activeCampaign = null; refresh(); loadFeed(); } };
 window.linkChar = async (charId, campId, link) => { await api('/api/link', { characterId: charId, campaignId: campId, link }); refresh(); };
 async function loadFeed() {
   const r = await api('/api/rolls' + (activeCampaign ? '?campaignId=' + activeCampaign : ''));
