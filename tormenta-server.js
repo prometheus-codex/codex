@@ -80,7 +80,13 @@ function derived(data) {
     defense: 10 + (data.attributes.des || 0) + (data.armorBonus || 0) +
       (data.shieldBonus || 0) + (data.defenseOther || 0),
     spellDc: 10 + Math.floor(data.level / 2) +
-      (keyAttr ? (data.attributes[keyAttr] || 0) : 0)
+      (keyAttr ? (data.attributes[keyAttr] || 0) : 0),
+    // Limite de PM por uso/rodada no padrão T20: até o nível do herói
+    // (ajustável na ficha p/ poderes que alterem isso).
+    pmLimit: Math.max(1, data.level + (data.pmLimitBonus || 0)),
+    load: (data.items || []).reduce((n, i) =>
+      n + (Number(i.weightKg) || 0) * (i.qty || 0), 0),
+    loadCapacity: Math.max(0, 10 + (data.attributes.for || 0) * 5)
   };
 }
 
@@ -126,6 +132,23 @@ function createTormenta(ctx) {
       size: str(d.size, 30) || 'Médio',
       speed: str(d.speed, 20) || '9m',
       keyAttr: ATTRS.includes(d.keyAttr) ? d.keyAttr : '',
+      portraitId: d.portraitId ? int(d.portraitId, 0, 0, 999999999) : null,
+      description: str(d.description, 2000),
+      raceTraits: list(d.raceTraits, 40, x => x && str(x.name, 100).trim() ? {
+        name: str(x.name, 100).trim(), description: str(x.description, 2000)
+      } : null),
+      classFeatures: list(d.classFeatures, 80, x => x && str(x.name, 100).trim() ? {
+        name: str(x.name, 100).trim(), level: int(x.level, 1, 1, 20),
+        description: str(x.description, 2000)
+      } : null),
+      originBenefits: list(d.originBenefits, 20, x => str(x, 200).trim() || null),
+      conditions: list(d.conditions, 30, x => str(x, 60).trim() || null)
+        .filter((x, i, a) => a.indexOf(x) === i),
+      resistances: list(d.resistances, 30, x => str(x, 80).trim() || null),
+      vulnerabilities: list(d.vulnerabilities, 30, x => str(x, 80).trim() || null),
+      immunities: list(d.immunities, 30, x => str(x, 80).trim() || null),
+      pmLimitBonus: int(d.pmLimitBonus, 0, -10, 30),
+      tempHp: int(d.tempHp, 0, 0, 9999),
       attacks: list(d.attacks, 30, a => a && str(a.name, 80).trim() ? {
         name: str(a.name, 80).trim(),
         skill: ['Luta', 'Pontaria'].includes(a.skill) ? a.skill : 'Luta',
@@ -137,17 +160,27 @@ function createTormenta(ctx) {
       } : null),
       powers: list(d.powers, 80, p => p && str(p.name, 100).trim() ? {
         name: str(p.name, 100).trim(), kind: str(p.kind, 40),
-        pm: int(p.pm, 0, 0, 99), description: str(p.description, 2000)
+        pm: int(p.pm, 0, 0, 99), action: str(p.action, 60),
+        prereq: str(p.prereq, 300), description: str(p.description, 2000)
       } : null),
       spells: list(d.spells, 80, s => s && str(s.name, 100).trim() ? {
         name: str(s.name, 100).trim(),
         circle: int(s.circle, 1, 1, 5),
         school: str(s.school, 40), type: str(s.type, 20),
-        pm: int(s.pm, 1, 0, 99), description: str(s.description, 2000)
+        pm: int(s.pm, 1, 0, 99), action: str(s.action, 60),
+        range: str(s.range, 80), duration: str(s.duration, 80),
+        target: str(s.target, 160), resistance: str(s.resistance, 120),
+        enhancements: list(s.enhancements, 20, x => x && str(x.text || x, 500).trim() ? {
+          pm: int(x.pm, 1, 0, 99), text: str(x.text || x, 500).trim()
+        } : null),
+        description: str(s.description, 2000),
+        selectedEnhancements: Array.isArray(s.selectedEnhancements) ? s.selectedEnhancements.slice(0, 20).map(x => int(x, 0, 0, 30)) : []
       } : null),
       items: list(d.items, 120, i => i && str(i.name, 100).trim() ? {
         name: str(i.name, 100).trim(), qty: int(i.qty, 1, 0, 100000),
-        weight: str(i.weight, 30), notes: str(i.notes, 300)
+        kind: str(i.kind, 40), price: str(i.price, 40),
+        weight: str(i.weight, 30), weightKg: num(i.weightKg, 0, 0, 10000),
+        notes: str(i.notes, 500)
       } : null),
       tibares: int(d.tibares, 0, -1000000, 100000000),
       notes: str(d.notes, 8000),
@@ -200,7 +233,7 @@ function createTormenta(ctx) {
       s => s.id === body.sheetId && s.ownerId === me.id);
     if (!sheet) return { error: 'Ficha de Tormenta 20 não encontrada.', code: 404 };
     const d = sheet.data;
-    const kind = ['skill', 'attack', 'damage', 'spell', 'free'].includes(body.kind)
+    const kind = ['skill', 'attack', 'damage', 'spell', 'power', 'adjust', 'free'].includes(body.kind)
       ? body.kind : 'skill';
     const camp = campOf(state, me, sheet, body);
     let label = str(body.label, 80).trim() || 'Teste';
@@ -236,6 +269,63 @@ function createTormenta(ctx) {
         (crit ? ' — CRÍTICO' : fumble ? ' — FALHA NATURAL' : '');
     }
 
+    if (kind === 'adjust') {
+      const amount = int(body.amount, 0, -9999, 9999);
+      const resource = body.resource === 'pm' ? 'pmCur' : 'hpCur';
+      const der0 = derived(d);
+      const max = resource === 'pmCur' ? der0.pmMax : der0.hpMax;
+      if (resource === 'hpCur' && amount < 0 && d.tempHp > 0) {
+        const absorbed = Math.min(d.tempHp, -amount);
+        d.tempHp -= absorbed;
+        d.hpCur = Math.max(-99, d.hpCur + amount + absorbed);
+        detail = 'dano ' + (-amount) + ' (' + absorbed + ' absorvido por PV temporário)';
+      } else {
+        d[resource] = Math.max(resource === 'hpCur' ? -99 : 0,
+          Math.min(max, d[resource] + amount));
+        detail = (amount >= 0 ? '+' : '') + amount + ' ' +
+          (resource === 'pmCur' ? 'PM' : 'PV');
+      }
+      total = d[resource];
+      label = str(body.label, 80).trim() || (resource === 'pmCur' ? 'PM' : 'PV');
+      sheet.updatedAt = new Date().toISOString();
+      const postedAdj = feedRoll(state, me, sheet, camp, label, detail, total);
+      return { dice, total, detail, crit, fumble, sheet: view(sheet), roll: postedAdj };
+    }
+    if (kind === 'power') {
+      const pmCost = Math.max(0, int(body.pmCost, 0, 0, 99));
+      const requestId = str(body.requestId, 80);
+      if (camp && requestId) {
+        const dup = state.rolls.find(r => r.kind === 'chat' &&
+          r.ownerId === me.id && r.campaignId === camp.id &&
+          r.castRequestId === requestId);
+        if (dup) return { duplicate: true, sheet: view(sheet), message: dup };
+      }
+      if (pmCost > derived(d).pmLimit && !body.ignorePmLimit) {
+        return { error: 'Custo acima do limite de PM por uso (' +
+          derived(d).pmLimit + ' no nível ' + d.level + ').', code: 400 };
+      }
+      if (pmCost > d.pmCur) {
+        return { error: 'PM insuficiente (' + d.pmCur + '/' + derived(d).pmMax + ').', code: 400 };
+      }
+      d.pmCur -= pmCost;
+      detail = 'poder usado · −' + pmCost + ' PM';
+      total = pmCost;
+      let message = null;
+      if (camp) {
+        message = { id: state.seq++, kind: 'chat', ownerId: me.id,
+          campaignId: camp.id, characterName: d.name, username: me.username,
+          text: '⚔️ ' + d.name + ' usa ' + label +
+            (pmCost ? ' (' + pmCost + ' PM)' : '') +
+            (body.summary ? ' — ' + str(body.summary, 500) : ''),
+          at: new Date().toISOString(), whisperToId: null,
+          whisperToName: '', asNpc: false, npcName: '',
+          castRequestId: requestId || undefined };
+        state.rolls.push(message);
+        if (ctx.broadcast) ctx.broadcast('chat', { campaignId: camp.id });
+      }
+      sheet.updatedAt = new Date().toISOString();
+      return { dice, total, detail, crit, fumble, sheet: view(sheet), message };
+    }
     // Conjuração: gasta PM da ficha e posta o cartão no chat da
     // campanha (mesmo fluxo do D&D), sem duplicar em clique repetido.
     let message = null;
@@ -247,6 +337,11 @@ function createTormenta(ctx) {
           r.ownerId === me.id && r.campaignId === camp.id &&
           r.castRequestId === requestId);
         if (dup) return { duplicate: true, sheet: view(sheet), message: dup };
+      }
+      if (pmCost > derived(d).pmLimit && !body.ignorePmLimit) {
+        return { error: 'Custo acima do limite de PM por uso (' +
+          derived(d).pmLimit + ' no nível ' + d.level +
+          '). Reduza os aprimoramentos ou confirme ignorar o limite.', code: 400 };
       }
       if (pmCost > d.pmCur) {
         return { error: 'PM insuficiente (' + d.pmCur + '/' +
@@ -266,6 +361,7 @@ function createTormenta(ctx) {
             slotUsed: pmCost > 0, slotLevel: pmCost,
             summary: str(body.summary, 500),
             detail: 'Tormenta 20 · ' + pmCost + ' PM gastos' +
+              (body.enhancements ? ' · aprimoramentos: ' + str(body.enhancements, 500) : '') +
               (body.school ? ' · ' + str(body.school, 40) : ''),
             damage: str(body.damage, 60), dc: der.spellDc,
             save: '', attackBonus: null, concentration: false } };
