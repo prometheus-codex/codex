@@ -109,7 +109,7 @@
       ['restriction', 'Restrição (se houver)', 'text', '']
     ],
     power: [
-      ['type', 'Tipo', 'text', 'geral, combate, magia, destino...'],
+      ['type', 'Categoria do poder', 'powercat', ''],
       ['prerequisite', 'Pré-requisito', 'text', 'Força +2, nível 5...'],
       ['pmCost', 'Custo em PM', 'number', ''],
       ['action', 'Ação', 'text', 'livre, movimento, padrão, reação...']
@@ -281,7 +281,9 @@
       if (d.items) parts.push('itens: ' + d.items);
       if (d.restriction) parts.push('restrição: ' + d.restriction);
     } else if (it.kind === 'power') {
-      if (d.type) parts.push('poder ' + d.type);
+      var pinfo = window.CODEX_CHOICES
+        ? CODEX_CHOICES.powerCategoryInfo(d.type || 'geral') : null;
+      parts.push(pinfo ? pinfo.icon + ' ' + pinfo.label : 'poder ' + (d.type || 'geral'));
       if (num(d.pmCost, 0)) parts.push(d.pmCost + ' PM');
       if (d.prerequisite) parts.push('pré-requisito: ' + d.prerequisite);
       if (d.action) parts.push(d.action);
@@ -465,6 +467,23 @@
       if (type === 'area') {
         return field(label, '<textarea data-t20hb-data="' + key + '" rows="3" placeholder="' +
           E(hint) + '">' + E(v) + '</textarea>', true);
+      }
+      if (type === 'powercat') {
+        var cats = window.CODEX_CHOICES ? CODEX_CHOICES.POWER_CATEGORIES : [
+          { key: 'combate', icon: '⚔️', label: 'Poderes de Combate' },
+          { key: 'destino', icon: '🍀', label: 'Poderes de Destino' },
+          { key: 'tormenta', icon: '🩸', label: 'Poderes da Tormenta' },
+          { key: 'arcanismo', icon: '🔮', label: 'Poderes de Arcanismo' },
+          { key: 'geral', icon: '⭐', label: 'Poderes Gerais' },
+          { key: 'concedido', icon: '🙏', label: 'Poderes Concedidos' }];
+        var current = window.CODEX_CHOICES
+          ? CODEX_CHOICES.powerCategory(v || 'geral') : (v || 'geral');
+        var popts = cats.map(function (cat) {
+          return '<option value="' + cat.key + '"' +
+            (current === cat.key ? ' selected' : '') + '>' +
+            cat.icon + ' ' + E(cat.label) + '</option>';
+        }).join('');
+        return field(label, '<select data-t20hb-data="' + key + '">' + popts + '</select>');
       }
       if (type.indexOf('select:') === 0) {
         var opts = type.slice(7).split('|').map(function (o) {
