@@ -94,9 +94,14 @@ não houver nenhum admin) tem personagens ilimitados e o painel discreto de cont
 próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 
 A conta admin também tem a **aba 👑 ADM** (só ela vê o botão e só ela
-recebe os dados do servidor): todos os usuários do site com as fichas
-de cada um, campanhas de cada conta e acompanhamento de qualquer ficha
-em só leitura (a própria abre editável, como sempre). Cada usuário tem
+recebe os dados do servidor): cada conta criada é uma **pasta fechada**
+(nome, luzinha de presença e contagem de fichas/campanhas); clicar abre
+a pasta e mostra os personagens e as campanhas daquela conta, com
+acompanhamento de qualquer ficha em só leitura (a própria abre
+editável, como sempre) e botões pra entrar nas campanhas dela. Pasta
+aberta continua aberta com presença ao vivo, busca e atualização da
+lista (estado guardado na sessão); buscar por personagem/classe abre a
+pasta correspondente sozinha. Tem também "Abrir todas"/"Fechar todas". Cada usuário tem
 **sinal de presença** (só o ADM vê): luzinha verde = dentro do site
 agora, cinza = offline com "visto há X". O cliente logado manda
 heartbeat leve a cada ~8s com a aba aberta/visível (fechar/esconder
