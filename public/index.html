@@ -2211,13 +2211,46 @@ details.hint p{margin:6px 0 2px;max-width:62ch}
   .spell-actions{justify-content:flex-start}
   .cast-actions button{flex:1}
 }
+
+/* ===== Divisão de sistema + modo Tormenta 20 ===== */
+.system-gate{text-align:center}
+.system-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:16px 0;text-align:left}
+.system-opt{display:block;width:100%;height:100%;padding:22px 18px;text-transform:none;letter-spacing:0}
+.system-opt b{display:block;font-size:30px;line-height:1.05;margin-bottom:8px}
+.system-opt span{display:block;font-size:16px;line-height:1.4;font-weight:700}
+.system-opt small{display:block;margin-top:10px;opacity:.85;font-size:14px;line-height:1.35}
+.system-opt.dnd{background:var(--blue);color:#fff}
+.system-opt.t20{background:var(--red);color:#fff}
+.t20-tabs button:nth-child(1){background:var(--red)}
+.t20-tabs button:nth-child(2){background:var(--green)}
+.t20-tabs button:nth-child(3){background:var(--purple)}
+.t20-tabs button:nth-child(4){background:var(--orange)}
+.t20-tabs button.on{background:var(--yellow);color:var(--ink)}
+.t20-attrs{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.t20-attr{border:3px solid var(--ink);border-radius:6px;padding:10px;text-align:center;background:var(--panel)}
+.t20-attr span{display:block;font-weight:700;text-transform:uppercase;font-size:13px}
+.t20-attr b{display:block;font-size:34px;line-height:1.1}
+.t20-attr .row{justify-content:center}
+.t20-skills{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+.t20-skill-row{display:flex;gap:6px;align-items:stretch}
+.t20-skill{flex:1;text-align:left;text-transform:none;letter-spacing:0;background:var(--panel);color:var(--ink);font-size:16px;padding:8px 10px}
+.t20-skill.on{background:var(--yellow-soft)}
+.t20-meter{border:3px solid var(--ink);border-radius:6px;padding:10px;background:var(--panel)}
+.t20-bar{height:12px;border:2px solid var(--ink);border-radius:99px;overflow:hidden;margin:6px 0;background:#fff}
+.t20-bar i{display:block;height:100%;background:var(--green);transition:width .2s}
+.t20-row-card{border:3px solid var(--ink);border-radius:6px;padding:10px;margin:8px 0;background:var(--panel)}
+.t20-lib-row{border-bottom:2px solid var(--ink);padding:9px 2px}
+.t20-roll{display:flex;gap:14px;align-items:center;border:3px solid var(--ink);border-radius:6px;background:var(--yellow-soft);color:var(--ink);padding:10px 14px;margin:12px 0}
+.t20-roll-total{font-size:44px;font-weight:900;line-height:1}
+@media(max-width:640px){.system-opt b{font-size:25px}.t20-attrs{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body>
 <div id="encounterBanner" class="hidden" role="alert"></div>
 <div id="campToasts" aria-live="polite"></div>
 <div class="wrap">
-<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><details class="gear-menu" id="headerGear"><summary aria-label="Configurações e conta" title="Configurações e conta">⚙️</summary><div class="gear-pop">
+<header><h1>CODEX</h1><span class="sub" id="headerSub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><details class="gear-menu" id="headerGear"><summary aria-label="Configurações e conta" title="Configurações e conta">⚙️</summary><div class="gear-pop">
+<button id="switchSystemBtn" class="small ghost hidden" onclick="CodexSystem.gate()">🔀 Trocar de sistema</button>
 <button id="settingsBtn" class="small ghost" onclick="openSettings()">⚙️ Configurações e tema</button>
 <button id="installBtn" class="small ghost hidden" onclick="installCodex()">📲 Instalar app</button>
 <button id="logoutBtn" class="small ghost hidden">Sair da conta</button>
@@ -2233,6 +2266,29 @@ details.hint p{margin:6px 0 2px;max-width:62ch}
   <div class="row"><button id="loginBtn">Entrar</button><button id="registerBtn" class="ghost">Criar conta</button></div>
   <p class="muted">Pra criar conta, escolha qualquer nome de usuário (letras, números, ponto, hífen ou underline) e uma senha — não pedimos email. Até 5 personagens por conta, com campanhas e rolagens salvas.</p>
 </section>
+
+
+<section id="systemGate" class="card system-gate hidden" aria-label="Escolha do sistema">
+  <h2>Qual sistema vamos jogar?</h2>
+  <p class="muted">A conta, as campanhas, o mapa e o chat são os mesmos. O que muda é a ficha, a criação, as rolagens e a biblioteca.</p>
+  <div class="system-grid">
+    <button type="button" class="system-opt dnd" onclick="CodexSystem.choose('dnd')">
+      <b>🐉 D&amp;D 2024</b>
+      <span>Fichas, criação guiada, biblioteca completa e Escudo do mestre.</span>
+      <small>Seus personagens e campanhas atuais continuam aqui, do mesmo jeito.</small>
+    </button>
+    <button type="button" class="system-opt t20" onclick="CodexSystem.choose('tormenta20')">
+      <b>⚔️ Tormenta 20</b>
+      <span>Ficha de Arton: atributos, PV/PM, perícias, poderes, magias e itens.</span>
+      <small>Criação guiada básica, biblioteca resumida e rolagens no padrão do sistema.</small>
+    </button>
+  </div>
+  <p class="muted">Dá pra trocar depois na engrenagem ⚙️, em “Trocar de sistema”.</p>
+</section>
+
+<main id="tormentaApp" class="hidden" aria-label="Tormenta 20">
+  <div id="t20Root"></div>
+</main>
 
 <main id="app" class="hidden">
   <div class="tabs">
@@ -2469,5 +2525,6 @@ details.hint p{margin:6px 0 2px;max-width:62ch}
 <script src="social.js"></script>
 <script src="call.js"></script>
 <script src="leva3.js"></script>
+<script src="tormenta.js"></script>
 </body>
 </html>
