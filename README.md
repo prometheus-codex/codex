@@ -117,21 +117,48 @@ próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 - **Janela flutuante**: a ficha abre como janela arrastável e redimensionável (tela cheia no celular), minimiza para uma caixinha com nome/PV/CA que também arrasta e reabre ao clicar; várias fichas minimizadas ao mesmo tempo; posição lembrada na sessão.
 - **Retrato do personagem**: enviar/trocar/remover foto a qualquer momento, na lista de personagens ou na própria ficha (botão 📷). A imagem é comprimida no aparelho (quadrado 512px, WebP/JPEG) e hospedada no servidor na mesma tabela/pasta das imagens de mapa (`/api/image/:id`, cache forte); a ficha guarda só o `portraitId`. Retratos antigos em base64 migram sozinhos na inicialização. O retrato aparece na lista, na ficha-janela e na caixinha minimizada (sem foto, mostra a inicial do nome).
 
-## Área do mestre (segredos)
+## Escudo do mestre
 
-Botão **🤫 Segredos do mestre** em cada campanha do dono/admin: notas
+Botão **🛡️ Escudo do mestre** em cada campanha do dono/admin, protegido
+por **senha que o mestre define** nas configurações do escudo (hash
+scrypt no servidor; abrir pede a senha e o desbloqueio vale 30 minutos,
+renovando a cada uso; trocar/remover nas configurações). Dentro: notas
 secretas em tópicos, NPCs/monstros secretos (PV, CA, ataque/dano,
 iniciativa, notas secretas + descrição pública) com rolagem rápida
 secreta, revelação seletiva de nota/NPC pros jogadores, rolagens
-secretas do mestre, iniciativa da cena (grupo + NPCs vivos, turno e
-rodada) e atalhos no grupo ligado (dano/cura em grupo respeitando PV
-temporário e avisando concentração, condição em massa).
+secretas do mestre e atalhos no grupo ligado (dano/cura em grupo
+respeitando PV temporário e avisando concentração, condição em massa).
+
+**Iniciativa e encontro**: espaços livres/NPC/personagem na iniciativa,
+reordenar arrastando ou com ↑↓, total editável; ao avançar o turno a
+lista gira (quem já foi muda de posição com o próximo e vai pro fim,
+mantendo a rodada). **📣 Postar iniciativa** publica a ordem pros
+jogadores no feed e na vista revelada (participante secreto vira
+“criatura oculta”). **⚔ Iniciar encontro** pede teste de iniciativa de
+cada personagem ligado: o jogador recebe aviso na tela e rola com um
+toque, o resultado entra ordenado no escudo e no feed; o mestre pode
+rolar pelos que faltam ou já iniciar rolando por todos. NPCs vivos
+entram rolados pelo servidor.
+
+**Bestiário**: os 503 monstros com ficha resumida (CA, PV, porte,
+atributos, ações com bônus/CD/dano — só números e nomes; ficha completa
+pelo link do 5etools), busca PT/EN e token pronto por tipo de criatura
+(ícone + cor, tamanho pelo porte, PV na barra): **♟ Colocar no mapa**
+cria o token no canal ativo, além de mandar pra iniciativa ou salvar
+como NPC do escudo. Só o mestre coloca monstro no mapa.
+
+**Mapa só do mestre**: imagem do mapa, criar/renomear/apagar canais e
+preparar cenário são só do dono da campanha, garantido no servidor.
+Canal novo nasce **oculto** (🔒): jogador só vê canal liberado e segue o
+canal ativo que o mestre liberar; abrir canal oculto pra preparar não
+arrasta o grupo, e a imagem de canal oculto não vaza pra jogador.
 
 Segurança no servidor (`gm-server.js`): segredo só sai da API para o
-dono/admin da campanha. Jogador comum só recebe `/api/gm/revealed` com
-o que foi publicado — NPC revelado vai filtrado (nome, descrição
-pública e estado geral ileso/ferido/caído, sem PV/CA exatos nem notas
-secretas). Rolagem secreta mora na campanha, fora da lista pública de
-rolagens: não entra no feed nem no histórico sempre visível dos
-jogadores. A vista **Revelado pelo mestre** atualiza sozinha a cada 5s
-enquanto aberta.
+dono/admin da campanha com o escudo desbloqueado. Jogador comum só
+recebe `/api/gm/revealed` com o que foi publicado — NPC revelado vai
+filtrado (nome, descrição pública e estado geral ileso/ferido/caído,
+sem PV/CA exatos nem notas secretas) — e o pedido de iniciativa dos
+próprios personagens. Rolagem secreta mora na campanha, fora da lista
+pública de rolagens: não entra no feed nem no histórico sempre visível
+dos jogadores. A vista **Revelado pelo mestre** atualiza sozinha a cada
+5s enquanto aberta.
