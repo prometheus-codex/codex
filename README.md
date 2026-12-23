@@ -226,3 +226,39 @@ dos jogadores. A vista **Revelado pelo mestre** atualiza sozinha a cada
 5s enquanto aberta.
 
 - Mapa: configurações em pop-up arrastável/fechável fora da faixa do histórico de rolagens; toque no token abre a ficha (própria editável, jogador só a sua e as reveladas, mestre qualquer uma incl. monstro/NPC); segurar o token abre a edição.
+
+## World Building, apresentar imagem e campanhas na aba ADM
+
+Na sala da campanha fica a aba **🌍 World Building**: descrições do
+mundo, de deuses, de lugares e de personagens já conhecidos (categorias
+Mundo, Deuses, Lugares, Personagens conhecidos e categoria livre, com
+busca e filtro). O mestre cria/modifica/apaga tópicos, pode anexar uma
+imagem ao tópico e deixar **oculto/rascunho** até publicar; jogador só
+recebe do servidor o que foi publicado — tópico oculto não vaza, nem o
+título. Segurança em `world-server.js` + rotas `/api/world` e
+`/api/world-image` (só dono/admin edita).
+
+**📣 Apresentar imagem pra mesa**: na sala da campanha o mestre envia uma
+imagem (upload comprimido no aparelho, hospedado no servidor) com
+título/legenda opcionais, ou apresenta uma já hospedada (imagem de
+tópico do World Building, imagem de monstro do bestiário) — aparece um
+**pop-up na tela de todos os jogadores da campanha**, com fechar e
+minimizar locais (não afeta os outros). Só o mestre envia e só ele tira
+do ar (`/api/present`; o cliente confere a cada 4s).
+
+**Aba ADM**: além de usuários e fichas, separa **todas as campanhas
+criadas no site** (`/api/admin/campaigns`, só ADM). A aba Campanhas do
+ADM mostra só as dele; entrando numa campanha alheia pela aba ADM ele
+lê tudo — sala, escudo (sem senha, como já era), anotação em conjunto,
+World Building inclusive oculto e mapas — sem virar membro e sem
+nenhuma marca, selo ou aviso pros outros. A **anotação privada** de
+cada jogador continua só do dono, nem o ADM recebe.
+
+**Chat junto das rolagens**: quem está na campanha escreve mensagens que
+entram no **mesmo fluxo do histórico de rolagens**, intercaladas por
+horário (muitas mensagens empurram as rolagens pra cima; a última
+sempre aparece na faixa do painel). Campo de escrever no rodapé do
+painel de histórico e no feed da sala, nome do personagem + usuário em
+cada mensagem, e botão **Histórico completo** pra ler tudo em ordem.
+Só membro/mestre da campanha lê e escreve (`POST /api/chat`; o fluxo é
+`/api/rolls`, com `?limit=` até 1000 pro histórico completo).
