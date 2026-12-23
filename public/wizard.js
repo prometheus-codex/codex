@@ -196,7 +196,7 @@
               ? `<h3>${esc(ch.title)}</h3>` + asiHtml(ch)
               : `<h3>${esc(ch.title)} (${(d.choices[ch.key] || []).length}/${ch.count})</h3>
                  <div class="wiz-grid">${(ch.options || []).map(o =>
-                   `<button type="button" class="wiz-card${(d.choices[ch.key] || []).includes(o.name)?' on':''}" onclick="Wizard.toggleChoice('${ch.key}','${esc(o.name).replace(/'/g,"\\'")}',${ch.count})"><b>${esc(o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('')}</div>`).join('');
+                   `<button type="button" class="wiz-card${(d.choices[ch.key] || []).includes(o.name)?' on':''}" onclick="Wizard.toggleChoice('${ch.key}','${esc(o.name).replace(/'/g,"\\'")}',${ch.count})"><b>${esc(o.label || o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('')}</div>`).join('');
       }
       case 4: {
         const spent = Object.values(d.base).reduce((a,v)=>a+(POINT_COST[v]??99),0);
@@ -226,14 +226,16 @@
       case 6: {
         if (!cls.cast) return `<h3>Magias</h3><p class="muted">${d.className} não conjura neste nível — pode avançar. Talentos como Iniciado em Magia adicionam magias depois, na ficha.</p>`;
         const nc = cls.cantrips(d.level), np = cls.prepared(d.level, draftChar());
-        const q = d.spellSearch.toLowerCase();
-        const avail = R.SPELLS.filter(s=>s.classes.includes(d.className) && (!q || s.name.toLowerCase().includes(q)));
+        const q = d.spellSearch.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+        const disp = s => typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name;
+        const avail = R.SPELLS.filter(s=>s.classes.includes(d.className) && (!q
+          || disp(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(q)));
         const row = s => { const sel = s.level===0 ? d.cantrips.includes(s.name) : d.spells.includes(s.name);
           const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : '';
-          return `<button type="button" class="wiz-card wide${sel?' on':''}" onclick="Wizard.toggleSpell('${s.name.replace(/'/g,"\\'")}',${s.level})"><b>${s.name}</b><span>${s.level===0?'truque':s.level+'º nível'}${det ? ' · ' + esc(det) : ''}</span></button>`; };
+          return `<button type="button" class="wiz-card wide${sel?' on':''}" onclick="Wizard.toggleSpell('${s.name.replace(/'/g,"\\'")}',${s.level})"><b>${esc(disp(s))}</b><span>${s.level===0?'truque':s.level+'º nível'}${det ? ' · ' + esc(det) : ''}</span></button>`; };
         return `<h3>Magias de ${d.className}</h3>
           <p class="muted">Truques: ${d.cantrips.length}/${nc} · Preparadas: ${d.spells.length}/${np} (pode preparar menos e completar depois)</p>
-          <input placeholder="Buscar magia..." value="${esc(d.spellSearch)}" oninput="Wizard.spellSearch(this.value)">
+          <input placeholder="Buscar magia em português ou inglês..." value="${esc(d.spellSearch)}" oninput="Wizard.spellSearch(this.value)">
           <h3>Truques</h3><div class="wiz-grid">${avail.filter(s=>s.level===0).map(row).join('')||'<p class="muted">Nenhum.</p>'}</div>
           <h3>Magias</h3><div class="wiz-grid">${avail.filter(s=>s.level>0).map(row).join('')||'<p class="muted">Nenhuma.</p>'}</div>`;
       }
@@ -265,7 +267,7 @@
           <p>CA ${der.ac.value} (${esc(der.ac.why)}) · PV ${c.hpMax} · Iniciativa ${der.initiative>=0?'+':''}${der.initiative} · Percepção passiva ${der.passivePerception}${der.spellAtk!=null?` · Magia +${der.spellAtk}/CD ${der.spellDc}`:''} · Ouro ${c.gold} PO</p>
           <p class="muted">Perícias: ${Object.keys(c.skills).join(', ')||'—'}<br>Talentos: ${c.feats.join(', ')||'—'}<br>
           Ataques: ${c.attacks.map(a=>a.name+' '+(a.bonus>=0?'+':'')+a.bonus+' ('+a.damage+')').join(' · ')||'—'}<br>
-          Magias: ${c.spells.map(s=>s.name).join(', ')||'—'}<br>Itens: ${c.inventory.map(i=>i.name+(i.qty>1?' ×'+i.qty:'')).join(', ')||'—'}</p>
+          Magias: ${c.spells.map(s=>typeof spellDisplayName==='function'?spellDisplayName(s.name):s.name).join(', ')||'—'}<br>Itens: ${c.inventory.map(i=>i.name+(i.qty>1?' ×'+i.qty:'')).join(', ')||'—'}</p>
           ${p.length?`<p class="err">Falta: ${p.join('; ')}.</p>`:'<p><b>Tudo escolhido. Pode criar!</b></p>'}`;
       }
     }
