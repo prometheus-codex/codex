@@ -254,13 +254,13 @@ const PROGRESSION = (() => {
   // ---------- Catálogos de escolha ----------
   const FIGHTING_STYLES = [
     ['Arquearia','+2 nas jogadas de ataque com armas à distância.'],
-    ['Combate às Cegas','Visão às Cegas de 3 m.'],
-    ['Defesa','+1 na CA enquanto usa armadura.'],
+    ['Combate Cego','Visão cega com alcance de 3 m: percebe o entorno mesmo sem enxergar, inclusive na escuridão total.'],
+    ['Defesa','+1 na CA enquanto usa qualquer armadura, somando com escudo e demais bônus.'],
     ['Duelo','+2 no dano com arma corpo a corpo em uma mão e nenhuma outra arma.'],
     ['Combate com Armas Grandes','Com arma de duas mãos/versátil, trata 1s e 2s nos dados de dano como 3.'],
-    ['Interceptação','Reação: reduz o dano que um aliado a 1,5 m sofre de um ataque.'],
+    ['Intercepção','Com escudo ou arma simples/marcial, reação para reduzir em 1d10 + proficiência o dano de um acerto contra criatura a até 1,5 m.'],
     ['Protetivo','Com escudo, reação impõe desvantagem num ataque contra aliado a até 1,5 m.'],
-    ['Arma de Arremesso','Saque rápido e +2 no dano com armas de arremesso.'],
+    ['Combate com Armas de Arremesso','Saque rápido de armas de arremesso e +2 no dano ao acertar um ataque à distância com uma delas.'],
     ['Combate com Duas Armas','Soma o modificador ao dano do ataque extra com a segunda arma.'],
     ['Combate Desarmado','Ataques desarmados causam 1d6 + Força (1d8 sem armas/escudo) e dano a agarrados.'],
   ];
