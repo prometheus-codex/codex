@@ -563,7 +563,7 @@ function renderSheet() {
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
     <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)${hasFeat(c,'Magic Initiate') ? ' · ★ magia do Iniciado em Magia, com 1 uso gratuito por descanso longo' : ''}</p>
     ${hasFeat(c,'War Caster') ? `<div class="row"><button class="small" onclick="concentrationRoll()">Concentração (vantagem, Conjurador de Guerra)</button></div>` : ''}
-    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}</span>
+    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : ''; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
       <span>${s.fromFeat && s.level===1 ? `<button class="small" ${s.freeUsed ? 'disabled' : ''} onclick="useFreeSpell(${i})">usar grátis</button>` : ''}
       ${hasFeat(c,'Magic Initiate') ? `<button class="small ghost" onclick="toggleFeatSpell(${i})">${s.fromFeat ? 'tirar do talento' : '★ talento'}</button>` : ''}
       ${s.level>0?`<button class="small ghost" onclick="togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
@@ -1077,7 +1077,8 @@ let libFilter2 = ''; // segundo filtro (escola da magia, tipo do monstro)
 let libLimit = 120; // quantas linhas mostrar (botão "mostrar mais")
 const LIB_TAB_LABEL = { '': 'Tudo', 'Espécie': 'Raças', 'Classe': 'Classes', 'Item': 'Itens', 'Talento': 'Talentos', 'Antecedente': 'Antecedentes', 'Magia': 'Magias', 'Monstro': 'Monstros', 'Regra': 'Regras' };
 const libNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-function libIndex(e) { if (!e._ix) e._ix = libNorm(e.pt) + '|' + libNorm(e.en) + '|' + libNorm(e.parent) + '|' + libNorm(e.tag); return e; }
+function libIndex(e) { if (!e._ix) e._ix = libNorm(e.pt) + '|' + libNorm(e.en) + '|' + libNorm(e.parent) + '|' + libNorm(e.tag)
+  + (e.cat === 'Magia' && typeof spellDetailFor === 'function' ? '|' + libNorm(spellDetailFor(e.en)) : ''); return e; }
 LIB.forEach(libIndex);
 let libDataPromise = null;
 function loadLibData() {
@@ -1090,8 +1091,9 @@ function loadLibData() {
     (window.LIBDATA || []).forEach(([cat, pt, en, summary, tag, path]) => {
       const key = cat + '|' + libNorm(en);
       const old = byKey.get(key);
-      if (old) { // enriquece a entrada curada com tag/nível/escola dos dados
+      if (old) { // enriquece a entrada curada com tag/nível/escola e resumo dos dados
         if (!old.tag && tag) { old.tag = tag; old._ix = null; libIndex(old); }
+        if (cat === 'Magia' && summary && summary.length > (old.summary || '').length) old.summary = summary;
         return;
       }
       const e = libIndex({ cat, pt, en, summary: summary || '', tag: tag || '',
@@ -1105,7 +1107,8 @@ function loadLibData() {
 function libRow(e, showCat) {
   const canAdd = current && ['Magia', 'Item', 'Talento', 'Espécie', 'Classe', 'Subclasse', 'Antecedente'].includes(e.cat);
   const lvl = e.cat === 'Magia' && e.tag ? (e.tag.startsWith('Truque') ? 0 : parseInt(e.tag, 10) || 1) : null;
-  return `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)})</span>${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}${e.tag ? ` <span class="libcat">${esc(e.tag)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span></span>
+  const det = e.cat === 'Magia' && typeof spellDetailFor === 'function' ? spellDetailFor(e.en) || spellDetailFor(e.pt) : '';
+  return `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)})</span>${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}${e.tag ? ` <span class="libcat">${esc(e.tag)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span>${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
     <span class="row"><a href="${e.url}" target="_blank" rel="noopener">5etools</a>
     ${canAdd ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt).replace(/'/g, "\\'")}','${e.cat}'${e.parent ? `,'${esc(e.parent)}'` : ''}${lvl !== null ? `,${lvl}` : ''})">+ ficha</button>` : ''}</span></div>`;
 }
@@ -1150,7 +1153,7 @@ function renderLibrary(q) {
     b.classList.toggle('on', t === libTab);
   });
   $('libHint').textContent = (libTab ? 'Buscando em ' + LIB_TAB_LABEL[libTab] + '. ' : 'Buscando em tudo. ')
-    + 'Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools.';
+    + 'Nomes traduzidos, o que faz e os números (dano, alcance, duração) aqui; texto completo pelo link do 5etools.';
   if (libTab === 'Classe') {
     // 13 classes, subclasses agrupadas e expansíveis dentro de cada classe
     const groups = LIB.filter(e => e.cat === 'Classe').map(cls => {
