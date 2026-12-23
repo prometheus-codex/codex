@@ -26,23 +26,20 @@ async function initDb() {
     if (fs.existsSync(DATA_FILE)) { try { state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch (e) { console.error('data.json inválido, começando vazio'); } }
     console.log('Banco: arquivo JSON local em ' + DATA_FILE + ' (no Render free o disco é efêmero — use DATABASE_URL)');
   }
-  // Conta admin a partir de variável de ambiente (nunca embutida no código).
-  // Se a conta já existir (criada pelo cadastro normal antes de ADMIN_PASSWORD
-  // ser definida), ela é PROMOVIDA a admin sem trocar a senha dela.
-  const adminUser = process.env.ADMIN_USERNAME || 'Prometheus';
-  const adminPass = process.env.ADMIN_PASSWORD || '';
-  if (adminPass) {
-    const existing = state.users.find(u => u.username.toLowerCase() === adminUser.toLowerCase());
-    if (!existing) {
-      state.users.push(makeUser(adminUser, adminPass, true));
-      await save();
-      console.log('Conta admin criada: ' + adminUser);
-    } else if (!existing.isAdmin) {
-      existing.isAdmin = true;
-      if (existing.rollControl === undefined) existing.rollControl = null;
-      await save();
-      console.log('Conta existente promovida a admin (senha mantida): ' + existing.username);
-    }
+  // Admin nasce pelo cadastro normal: se ainda não existe nenhum admin e
+  // alguém se cadastra com o login de ADMIN_USERNAME (padrão Prometheus),
+  // essa conta já nasce admin, com a senha escolhida no cadastro.
+  // ADMIN_PASSWORD NÃO cria mais a conta na inicialização — criar aqui
+  // bloquearia o cadastro do dono (ex.: banco efêmero apagado no redeploy
+  // e conta recriada com uma senha de ambiente que ninguém conhece).
+  // Se a conta com esse nome já existir sem ser admin e ainda não houver
+  // nenhum admin, ela é promovida sem trocar a senha dela.
+  const existing = state.users.find(u => u.username.toLowerCase() === adminUsername().toLowerCase());
+  if (existing && !existing.isAdmin && !hasAdmin()) {
+    existing.isAdmin = true;
+    if (existing.rollControl === undefined) existing.rollControl = null;
+    await save();
+    console.log('Conta existente promovida a admin (senha mantida): ' + existing.username);
   }
 }
 let saveTimer = null;
@@ -69,6 +66,8 @@ function checkPassword(pw, stored) {
 function makeUser(username, password, isAdmin) {
   return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null };
 }
+function adminUsername() { return (process.env.ADMIN_USERNAME || 'Prometheus').trim() || 'Prometheus'; }
+function hasAdmin() { return state.users.some(u => u.isAdmin); }
 function newSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
   state.sessions.push({ token, userId, at: Date.now() });
@@ -191,17 +190,23 @@ async function handle(req, res) {
 
   if (p === '/api/register' && req.method === 'POST') {
     const { username, password } = body;
-    if (!username || !password || password.length < 4) return send(res, 400, { error: 'Login e senha (mín. 4) obrigatórios.' });
-    if (state.users.find(u => u.username.toLowerCase() === username.toLowerCase())) return send(res, 409, { error: 'Esse login já existe.' });
-    const u = makeUser(username.trim(), password, false); state.users.push(u);
+    const name = String(username || '').trim();
+    if (!name || !password || password.length < 4) return send(res, 400, { error: 'Login e senha (mín. 4) obrigatórios.' });
+    if (state.users.find(u => u.username.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: 'Esse login já existe.' });
+    // Sem nenhum admin ainda, o cadastro com o login admin nasce admin
+    // (ilimitado + controle discreto), com a senha escolhida aqui.
+    const bornAdmin = !hasAdmin() && name.toLowerCase() === adminUsername().toLowerCase();
+    const u = makeUser(name, password, bornAdmin); state.users.push(u);
+    if (bornAdmin) console.log('Conta admin criada pelo cadastro: ' + u.username);
     const token = newSession(u.id); saveSoon();
-    return send(res, 200, { username: u.username, isAdmin: false }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    return send(res, 200, { username: u.username, isAdmin: u.isAdmin }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/login' && req.method === 'POST') {
     const u = state.users.find(x => x.username.toLowerCase() === String(body.username || '').toLowerCase());
     if (!u || !checkPassword(String(body.password || ''), u.pass)) return send(res, 401, { error: 'Login ou senha errados.' });
-    // Promoção tardia: ADMIN_PASSWORD definida depois do cadastro normal.
-    if (!u.isAdmin && process.env.ADMIN_PASSWORD && u.username.toLowerCase() === (process.env.ADMIN_USERNAME || 'Prometheus').toLowerCase()) {
+    // Promoção tardia: conta com o nome admin criada antes desta regra,
+    // ainda sem nenhum admin no banco — promove sem trocar a senha.
+    if (!u.isAdmin && !hasAdmin() && u.username.toLowerCase() === adminUsername().toLowerCase()) {
       u.isAdmin = true; if (u.rollControl === undefined) u.rollControl = null;
       console.log('Conta existente promovida a admin no login (senha mantida): ' + u.username);
     }
