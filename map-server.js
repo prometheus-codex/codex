@@ -1,17 +1,20 @@
 // CODEX — mapa da campanha (estilo Owlbear Rodeo, leve para celular).
-// Estado enxuto dentro da campanha: grade, tokens, névoa (retângulos),
-// traços simplificados, textos e pings. A imagem fica separada
-// (campaign.mapImage) para o polling não retransmitir megabytes:
-// o cliente só recebe a imagem quando imageVersion muda.
-// Sincronização por operações (ops) com versão: cada cliente envia só o
-// que mudou (debounce no cliente), o servidor aplica sobre o estado atual
-// e incrementa a versão — ninguém sobrescreve o mapa inteiro do outro.
+// Cada campanha tem vários CANAIS/cenas, cada canal com seu próprio mapa
+// (imagem, grade, tokens, névoa, traços, textos, pings) e um canal ativo
+// que os jogadores seguem. A imagem NÃO mora mais no estado: o canal guarda
+// só a referência {id,w,h,name} e os bytes ficam no armazenamento de
+// imagens do servidor (tabela própria no Postgres / pasta local), servidos
+// por rota com cache — o polling nunca retransmite megabytes.
+// Sincronização por operações (ops) com versão por canal: cada cliente
+// envia só o que mudou (debounce no cliente), o servidor aplica sobre o
+// estado atual e incrementa a versão — ninguém sobrescreve o mapa do outro.
 'use strict';
 
 const LIMITS = {
   tokens: 200, fog: 300, strokes: 300, strokePoints: 600,
   texts: 100, pings: 30, opsPerRequest: 200,
-  imageChars: 2600000, // ~1,9 MB de imagem em base64
+  imageChars: 6000000, // teto do upload em base64 (~4,5 MB; cliente comprime p/ ~1,8 MB)
+  channels: 20,
   coord: 100000
 };
 
@@ -23,26 +26,111 @@ const str = (v, max) => String(v == null ? '' : v).slice(0, max);
 const id = v => str(v, 64).replace(/[^a-zA-Z0-9_-]/g, '');
 const color = v => /^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : '#1d7fd1';
 
-function defaultMap() {
+function defaultChannel(name) {
   return {
+    id: 'ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    name: str(name, 60) || 'Mapa principal',
     version: 1, imageVersion: 0, updatedAt: Date.now(),
     grid: { cell: 70, on: true },
-    tokens: [], fog: [], strokes: [], texts: [], pings: []
+    tokens: [], fog: [], strokes: [], texts: [], pings: [],
+    image: null // {id,w,h,name,bytes,mime,source} — bytes no armazenamento de imagens
   };
 }
-function ensureMap(campaign) {
-  if (!campaign.map || typeof campaign.map !== 'object') campaign.map = defaultMap();
-  const m = campaign.map;
-  m.version = num(m.version, 1, 1, 1e9);
-  m.imageVersion = num(m.imageVersion, 0, 0, 1e9);
-  m.grid = m.grid && typeof m.grid === 'object' ? m.grid : { cell: 70, on: true };
-  m.grid.cell = num(m.grid.cell, 70, 24, 200);
-  m.grid.on = m.grid.on !== false;
+function normalizeChannel(ch) {
+  ch.id = id(ch.id) || defaultChannel().id;
+  ch.name = str(ch.name, 60) || 'Mapa';
+  ch.version = num(ch.version, 1, 1, 1e9);
+  ch.imageVersion = num(ch.imageVersion, 0, 0, 1e9);
+  ch.grid = ch.grid && typeof ch.grid === 'object' ? ch.grid : { cell: 70, on: true };
+  ch.grid.cell = num(ch.grid.cell, 70, 24, 200);
+  ch.grid.on = ch.grid.on !== false;
   for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings']) {
-    if (!Array.isArray(m[k])) m[k] = [];
+    if (!Array.isArray(ch[k])) ch[k] = [];
   }
-  prunePings(m);
-  return m;
+  if (ch.image && typeof ch.image === 'object' && ch.image.id) {
+    ch.image = { id: id(ch.image.id), w: num(ch.image.w, 1400, 50, 8192),
+      h: num(ch.image.h, 1000, 50, 8192), name: str(ch.image.name, 80),
+      bytes: num(ch.image.bytes, 0, 0, 1e8), mime: str(ch.image.mime, 40),
+      source: str(ch.image.source, 20) };
+  } else if (!ch.legacyImageDataUrl) ch.image = null;
+  prunePings(ch);
+  return ch;
+}
+// Garante campaign.mapChannels + activeChannelId, migrando o formato antigo
+// (campaign.map + campaign.mapImage em base64) para o primeiro canal sem
+// perda: a imagem antiga fica em channel.legacyImageDataUrl até o servidor
+// movê-la para o armazenamento de imagens e trocar pela referência.
+function ensureChannels(campaign) {
+  if (!Array.isArray(campaign.mapChannels) || !campaign.mapChannels.length) {
+    const ch = defaultChannel('Mapa principal');
+    const old = campaign.map;
+    if (old && typeof old === 'object') {
+      ch.version = num(old.version, 1, 1, 1e9);
+      ch.imageVersion = num(old.imageVersion, 0, 0, 1e9);
+      ch.grid = old.grid || ch.grid;
+      for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings']) {
+        if (Array.isArray(old[k])) ch[k] = old[k];
+      }
+    }
+    if (campaign.mapImage && campaign.mapImage.dataUrl) {
+      ch.legacyImageDataUrl = campaign.mapImage.dataUrl;
+      ch.legacyImageMeta = { w: campaign.mapImage.w, h: campaign.mapImage.h, name: campaign.mapImage.name || '' };
+      ch.image = null;
+    }
+    campaign.mapChannels = [ch];
+    campaign.activeChannelId = ch.id;
+    delete campaign.map;
+    delete campaign.mapImage;
+  }
+  campaign.mapChannels = campaign.mapChannels.slice(0, LIMITS.channels).map(normalizeChannel);
+  if (!campaign.mapChannels.find(c => c.id === campaign.activeChannelId)) {
+    campaign.activeChannelId = campaign.mapChannels[0].id;
+  }
+  campaign.channelsVersion = num(campaign.channelsVersion, 1, 1, 1e9);
+  return campaign.mapChannels;
+}
+function getChannel(campaign, channelId) {
+  const channels = ensureChannels(campaign);
+  return channels.find(c => c.id === id(channelId)) ||
+    channels.find(c => c.id === campaign.activeChannelId) || channels[0];
+}
+function channelList(campaign) {
+  return ensureChannels(campaign).map(c => ({ id: c.id, name: c.name, hasImage: !!(c.image || c.legacyImageDataUrl) }));
+}
+// CRUD de canais (dono/admin). Retorna {channel?/removedImageId?} ou {error,code}.
+function channelAction(campaign, user, action, channelId, name) {
+  ensureChannels(campaign);
+  if (!isOwner(campaign, user)) return { error: 'Só o mestre/admin mexe nos canais do mapa.', code: 403 };
+  const touch = () => { campaign.channelsVersion++; };
+  if (action === 'create') {
+    if (campaign.mapChannels.length >= LIMITS.channels) return { error: 'Limite de ' + LIMITS.channels + ' canais por campanha.', code: 400 };
+    const ch = defaultChannel(str(name, 60).trim() || ('Canal ' + (campaign.mapChannels.length + 1)));
+    campaign.mapChannels.push(ch);
+    campaign.activeChannelId = ch.id; // canal novo já vira o ativo (grupo segue)
+    touch();
+    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+  }
+  const ch = campaign.mapChannels.find(c => c.id === id(channelId));
+  if (!ch) return { error: 'Canal não encontrado.', code: 404 };
+  if (action === 'rename') {
+    const n = str(name, 60).trim();
+    if (!n) return { error: 'Nome do canal obrigatório.', code: 400 };
+    ch.name = n; touch();
+    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+  }
+  if (action === 'activate') {
+    campaign.activeChannelId = ch.id; touch();
+    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+  }
+  if (action === 'delete') {
+    if (campaign.mapChannels.length <= 1) return { error: 'A campanha precisa de pelo menos um canal.', code: 400 };
+    const removedImageId = ch.image ? ch.image.id : null;
+    campaign.mapChannels = campaign.mapChannels.filter(c => c.id !== ch.id);
+    if (campaign.activeChannelId === ch.id) campaign.activeChannelId = campaign.mapChannels[0].id;
+    touch();
+    return { removedImageId, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+  }
+  return { error: 'Ação de canal desconhecida.', code: 400 };
 }
 function prunePings(m) {
   const now = Date.now();
@@ -113,8 +201,8 @@ function sanitizeStroke(s, user) {
 // Dono/admin: imagem, grade, névoa, apagar tudo, travar/esconder tokens.
 // Jogadores: mover token destravado, desenhar, texto, ping, token do
 // próprio personagem e PV do próprio token.
-function applyOps(campaign, user, ops, characters) {
-  const m = ensureMap(campaign);
+function applyOps(campaign, user, ops, characters, channelId) {
+  const m = getChannel(campaign, channelId);
   const owner = isOwner(campaign, user);
   let applied = 0;
   const rejected = [];
@@ -227,54 +315,48 @@ function applyOps(campaign, user, ops, characters) {
     if (ok) applied++;
   }
   if (applied > 0) { m.version++; m.updatedAt = Date.now(); }
-  return { applied, rejected, version: m.version };
+  return { applied, rejected, version: m.version, channelId: m.id };
 }
 
-function setImage(campaign, user, image) {
-  const m = ensureMap(campaign);
+// Troca a imagem de um canal por uma referência já armazenada (ou null).
+// Retorna também a referência anterior para o servidor limpar o órfão.
+function setImageRef(campaign, user, channelId, imageRef) {
+  const ch = getChannel(campaign, channelId);
   if (!isOwner(campaign, user)) return { error: 'Só o mestre/admin troca a imagem do mapa.', code: 403 };
-  if (image === null) {
-    campaign.mapImage = null;
-  } else {
-    const dataUrl = String((image && image.dataUrl) || '');
-    if (!/^data:image\/(webp|jpeg|png);base64,[a-zA-Z0-9+/=]+$/.test(dataUrl)) {
-      return { error: 'Imagem inválida (use WebP, JPEG ou PNG).', code: 400 };
-    }
-    if (dataUrl.length > LIMITS.imageChars) {
-      return { error: 'Imagem grande demais mesmo comprimida (máx. ~1,9 MB). Tente uma menor.', code: 413 };
-    }
-    campaign.mapImage = {
-      dataUrl,
-      w: num(image.w, 1400, 50, 8192),
-      h: num(image.h, 1000, 50, 8192),
-      name: str(image.name, 80)
-    };
-  }
-  m.imageVersion++;
-  m.version++;
-  m.updatedAt = Date.now();
-  return { version: m.version, imageVersion: m.imageVersion };
+  const previousImageId = ch.image ? ch.image.id : null;
+  ch.image = imageRef ? normalizeChannel({ image: imageRef }).image : null;
+  delete ch.legacyImageDataUrl;
+  delete ch.legacyImageMeta;
+  ch.imageVersion++;
+  ch.version++;
+  ch.updatedAt = Date.now();
+  return { version: ch.version, imageVersion: ch.imageVersion, channelId: ch.id,
+    image: ch.image, previousImageId };
 }
 
-// Visão do mapa para um usuário: jogador não recebe tokens ocultos;
-// imagem só vai quando imageVersion do cliente está defasada.
-function publicMap(campaign, user, since, clientImageVersion) {
-  const m = ensureMap(campaign);
+// Visão de um canal para um usuário: jogador não recebe tokens ocultos;
+// a imagem vai só como referência + URL cacheável, nunca em base64.
+// `since`/`clientChannelsVersion` iguais aos atuais => unchanged (polling
+// leve), mas canal ativo/lista sempre acompanham para o cliente seguir o
+// mestre quando ele troca de canal.
+function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
+  const ch = getChannel(campaign, channelId);
   const owner = isOwner(campaign, user);
-  const base = { version: m.version, imageVersion: m.imageVersion, isOwner: owner };
-  if (since != null && Number(since) === m.version) return Object.assign(base, { unchanged: true });
-  const out = Object.assign(base, {
-    grid: { cell: m.grid.cell, on: m.grid.on },
-    tokens: m.tokens.filter(t => owner || !t.hidden),
-    fog: m.fog, strokes: m.strokes, texts: m.texts, pings: m.pings,
-    image: campaign.mapImage
-      ? { w: campaign.mapImage.w, h: campaign.mapImage.h, name: campaign.mapImage.name || '' }
-      : null
-  });
-  if (campaign.mapImage && Number(clientImageVersion) !== m.imageVersion) {
-    out.imageDataUrl = campaign.mapImage.dataUrl;
+  const base = { version: ch.version, imageVersion: ch.imageVersion, isOwner: owner,
+    channelId: ch.id, channelName: ch.name,
+    activeChannelId: campaign.activeChannelId,
+    channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+  if (since != null && Number(since) === ch.version &&
+      Number(clientChannelsVersion) === campaign.channelsVersion) {
+    return Object.assign(base, { unchanged: true });
   }
-  return out;
+  return Object.assign(base, {
+    grid: { cell: ch.grid.cell, on: ch.grid.on },
+    tokens: ch.tokens.filter(t => owner || !t.hidden),
+    fog: ch.fog, strokes: ch.strokes, texts: ch.texts, pings: ch.pings,
+    image: ch.image ? { id: ch.image.id, w: ch.image.w, h: ch.image.h,
+      name: ch.image.name || '', url: '/api/map-image/' + ch.image.id } : null
+  });
 }
 
-module.exports = { LIMITS, ensureMap, ensureCode, isOwner, canAccess, applyOps, setImage, publicMap };
+module.exports = { LIMITS, ensureChannels, getChannel, channelList, channelAction, ensureCode, isOwner, canAccess, applyOps, setImageRef, publicMap };
