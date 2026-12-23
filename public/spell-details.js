@@ -412,4 +412,25 @@ const _spellDetailMap = (() => {
 })();
 // Detalhe completo da magia pelo nome PT ou EN ('' se não conhecer).
 function spellDetailFor(name) { return _spellDetailMap.get(_spellDetailNorm(name)) || ''; }
-if (typeof module !== 'undefined' && module.exports) module.exports = { SPELL_DETAIL_ROWS, SPELL_DETAIL_ALIASES, spellDetailFor };
+// Nome de exibição PT · EN (só o nome, sem duplicar descrição). Aceita nome
+// PT, EN ou apelido do catálogo (mantém o apelido como PT: "Raio Místico ·
+// Eldritch Blast"). Nome igual nos dois idiomas (Clone, Tsunami) aparece uma
+// vez só; magia desconhecida (caseira) volta como veio.
+const _spellNameMap = (() => {
+  const map = new Map();
+  SPELL_DETAIL_ROWS.forEach(([en, pt]) => {
+    map.set(_spellDetailNorm(en), { pt, en });
+    map.set(_spellDetailNorm(pt), { pt, en });
+  });
+  Object.entries(SPELL_DETAIL_ALIASES).forEach(([alias, en]) => {
+    if (!map.has(_spellDetailNorm(alias))) map.set(_spellDetailNorm(alias), { pt: alias, en });
+  });
+  return map;
+})();
+function spellNamesFor(name) { return _spellNameMap.get(_spellDetailNorm(name)) || null; }
+function spellDisplayName(name) {
+  const n = spellNamesFor(name);
+  if (!n) return String(name || '');
+  return _spellDetailNorm(n.pt) === _spellDetailNorm(n.en) ? n.pt : n.pt + ' · ' + n.en;
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { SPELL_DETAIL_ROWS, SPELL_DETAIL_ALIASES, spellDetailFor, spellNamesFor, spellDisplayName };
