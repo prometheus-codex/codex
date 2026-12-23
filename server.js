@@ -13,6 +13,8 @@ const socialServer = require('./social-server');
 const discordServer = require('./discord-server');
 const { createLeva3 } = require('./leva3-server');
 const { createTormenta } = require('./tormenta-server');
+const { createTormentaGm } = require('./tormenta-gm-server');
+const { createTormentaHomebrew } = require('./tormenta-homebrew-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 const spellDetails = require('./public/spell-details');
@@ -21,7 +23,7 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
-let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], homebrew: [], ordemSheets: [], tormentaSheets: [], seq: 1 };
+let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], homebrew: [], ordemSheets: [], tormentaSheets: [], tormentaHomebrew: [], seq: 1 };
 // Leva 3: tempo real SSE, chamada WebRTC (sinalização), ataque mirado,
 // homebrew e Ordem Paranormal. Funções passadas são declarações
 // (hoisted); o estado vai por getter porque initDb pode trocá-lo.
@@ -31,6 +33,14 @@ const leva3 = createLeva3({ state: () => state, send, saveSoon,
 // e chat compartilhados (rolagem/conjuração caem no feed da campanha).
 const tormenta = createTormenta({ state: () => state, send, saveSoon,
   mapServer, rollExpr, broadcast: (t, d) => leva3.broadcast(t, d) });
+// Escudo + Oficina/comunidade do Tormenta 20: mesma senha/token do
+// Escudo D&D (gmShieldLocked) e permissões de campanha existentes.
+const tormentaGm = createTormentaGm({ state: () => state, send, saveSoon,
+  mapServer, rollExpr, gmShieldLocked,
+  derived: d => tormenta.derived(d),
+  broadcast: (t, d) => leva3.broadcast(t, d) });
+const tormentaHomebrew = createTormentaHomebrew({ state: () => state, send,
+  saveSoon, mapServer, broadcast: (t, d) => leva3.broadcast(t, d) });
 let pgPool = null;
 // Imagens de mapa hospedadas fora do JSON do estado (tabela codex_images
 // no Postgres ou pasta codex-images/ ao lado do data.json).
@@ -101,7 +111,7 @@ function touchActivity(user) {
 function isAutoPoll(p, method) {
   if (method !== 'GET') return false;
   return p === '/api/rolls' || p === '/api/present' || p === '/api/leva2/live' ||
-    p === '/api/campaign-map' || p === '/api/gm/revealed' ||
+    p === '/api/campaign-map' || p === '/api/gm/revealed' || p === '/api/tormenta-gm/revealed' ||
     p === '/api/gm/encounter' || p === '/api/campaign-notes' ||
     p === '/api/admin/users' || p === '/api/admin/campaigns' ||
     p === '/api/admin/presence' || p === '/api/admin/presence/stream' ||
@@ -165,6 +175,7 @@ async function initDb() {
       state.homebrew = (state.homebrew || []).filter(x => x.ownerId !== target.id);
       state.ordemSheets = (state.ordemSheets || []).filter(x => x.ownerId !== target.id);
       state.tormentaSheets = (state.tormentaSheets || []).filter(x => x.ownerId !== target.id);
+      state.tormentaHomebrew = (state.tormentaHomebrew || []).filter(x => x.ownerId !== target.id);
       await save();
       console.log('ADMIN_RESET: conta ' + target.username + ' apagada (' + chars + ' personagens, ' + camps + ' campanhas). Cadastre-se de novo para nascer admin e remova ADMIN_RESET.');
     } else {
@@ -174,6 +185,7 @@ async function initDb() {
   socialServer.ensureState(state);
   leva3.ensureState(state);
   tormenta.ensureState(state);
+  tormentaHomebrew.ensureState(state);
   state.users.forEach(u => socialServer.ensureProfile(u));
   await imageStore.init();
   // Migração: mapas antigos guardavam a imagem em base64 dentro do estado.
@@ -949,6 +961,9 @@ async function handle(req, res) {
 
   // ---------- Leva 3: tempo real, chamada, combate, homebrew, Ordem ----------
   if (leva3.handle(req, res, p, url, body, me)) return;
+  // Antes de tormenta.handle: ele captura todo /api/tormenta*.
+  if (tormentaGm.handle(req, res, p, url, body, me)) return;
+  if (tormentaHomebrew.handle(req, res, p, url, body, me)) return;
   if (tormenta.handle(req, res, p, url, body, me)) return;
 
   // ---------- Perfil e conversas privadas ----------
