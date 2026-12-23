@@ -584,7 +584,7 @@ function renderSheet() {
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
     <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)${hasFeat(c,'Magic Initiate') ? ' · ★ magia do Iniciado em Magia, com 1 uso gratuito por descanso longo' : ''}</p>
     ${hasFeat(c,'War Caster') ? `<div class="row"><button class="small" onclick="concentrationRoll()">Concentração (vantagem, Conjurador de Guerra)</button></div>` : ''}
-    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : ''; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
+    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : ''; const disp = typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(disp)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
       <span>${s.fromFeat && s.level===1 ? `<button class="small" ${s.freeUsed ? 'disabled' : ''} onclick="useFreeSpell(${i})">usar grátis</button>` : ''}
       ${hasFeat(c,'Magic Initiate') ? `<button class="small ghost" onclick="toggleFeatSpell(${i})">${s.fromFeat ? 'tirar do talento' : '★ talento'}</button>` : ''}
       ${s.level>0?`<button class="small ghost" onclick="togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
@@ -680,7 +680,7 @@ function luOptionsHtml(st) {
     return '<div class="wiz-grid">' + opts.map(n => `<button type="button" class="wiz-card${pick.includes(n)?' on':''}" onclick="luToggle('${st.key}','${esc(n)}',${st.count})"><b>${esc(n)}</b><span>proficiência dobrada</span></button>`).join('') + '</div>';
   }
   return '<div class="wiz-grid">' + (st.options || []).map(o =>
-    `<button type="button" class="wiz-card${pick.includes(o.name)?' on':''}" onclick="luToggle('${st.key}','${esc(o.name).replace(/'/g,"\\'")}',${st.count})"><b>${esc(o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('') + '</div>';
+    `<button type="button" class="wiz-card${pick.includes(o.name)?' on':''}" onclick="luToggle('${st.key}','${esc(o.name).replace(/'/g,"\\'")}',${st.count})"><b>${esc(o.label || o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('') + '</div>';
 }
 function luAsiHtml(st) {
   const pick = LU.picks[st.key] || { type:'ability', mode:'2', plus2:'', plus1a:'', plus1b:'', feat:'' };
@@ -723,7 +723,9 @@ function luRender() {
       const txt = x.kind === 'asi'
         ? (pick && pick.type === 'feat' ? 'talento ' + pick.feat
           : pick ? (pick.mode === '2' ? '+2 ' + RULES.AB_PT[pick.plus2] : '+1 ' + RULES.AB_PT[pick.plus1a] + ', +1 ' + RULES.AB_PT[pick.plus1b]) : '—')
-        : (Array.isArray(pick) && pick.length ? pick.join(', ') : 'decidir depois');
+        : (Array.isArray(pick) && pick.length
+          ? pick.map(n => x.kind === 'spells' && typeof spellDisplayName === 'function' ? spellDisplayName(n) : n).join(', ')
+          : 'decidir depois');
       return `<li><b>${esc(x.title)}:</b> ${esc(txt)}</li>`;
     }).join('');
     body = `<h3>Confirmar subida para o ${LU.level}º nível?</h3><ul class="trait-list">${lines || '<li>Só números e características automáticas.</li>'}</ul>`;
@@ -1143,7 +1145,7 @@ function libRow(e, showCat) {
   const canAdd = current && ['Magia', 'Item', 'Talento', 'Espécie', 'Classe', 'Subclasse', 'Antecedente'].includes(e.cat);
   const lvl = e.cat === 'Magia' && e.tag ? (e.tag.startsWith('Truque') ? 0 : parseInt(e.tag, 10) || 1) : null;
   const det = e.cat === 'Magia' && typeof spellDetailFor === 'function' ? spellDetailFor(e.en) || spellDetailFor(e.pt) : '';
-  return `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)})</span>${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}${e.tag ? ` <span class="libcat">${esc(e.tag)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span>${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
+  return `<div class="skill"><span><b>${esc(e.cat === 'Magia' ? (libNorm(e.pt) === libNorm(e.en) ? e.pt : e.pt + ' · ' + e.en) : e.pt)}</b>${e.cat === 'Magia' ? '' : ` <span class="muted">(${esc(e.en)})</span>`}${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}${e.tag ? ` <span class="libcat">${esc(e.tag)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span>${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
     <span class="row"><a href="${e.url}" target="_blank" rel="noopener">5etools</a>
     ${canAdd ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt).replace(/'/g, "\\'")}','${e.cat}'${e.parent ? `,'${esc(e.parent)}'` : ''}${lvl !== null ? `,${lvl}` : ''})">+ ficha</button>` : ''}</span></div>`;
 }
