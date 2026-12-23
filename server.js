@@ -2599,7 +2599,22 @@ function sanitizeChar(d) {
     hitDiceUsed: num(d.hitDiceUsed, 0, 0, 20),
     resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
     // Escolhas de progressão: estilo de luta, ordem, invocações, metamagia, manobras, maestria
-    choices: (d.choices && typeof d.choices === 'object' && !Array.isArray(d.choices)) ? Object.fromEntries(Object.entries(d.choices).slice(0, 20).map(([k, v]) => [String(k).slice(0, 40), Array.isArray(v) ? v.map(x => String(x).slice(0, 80)).slice(0, 30) : []])) : {},
+    // Escolhas obrigatórias de espécie/classe/nível (pop-up de escolhas):
+    // muitas chaves ao longo de 20 níveis; valor é lista de textos, ou
+    // objeto no caso de ASI/talento ({type:'asi'|'feat', ...}).
+    choices: (d.choices && typeof d.choices === 'object' && !Array.isArray(d.choices))
+      ? Object.fromEntries(Object.entries(d.choices).slice(0, 80).map(([k, v]) => [
+          String(k).slice(0, 60),
+          Array.isArray(v)
+            ? v.slice(0, 40).map(x => (x && typeof x === 'object' && !Array.isArray(x))
+                ? Object.fromEntries(Object.entries(x).slice(0, 8)
+                    .map(([kk, vv]) => [String(kk).slice(0, 30),
+                      Array.isArray(vv)
+                        ? vv.slice(0, 6).map(y => String(y).slice(0, 60))
+                        : String(vv == null ? '' : vv).slice(0, 120)]))
+                : String(x).slice(0, 160))
+            : []]))
+      : {},
     inspiration: !!d.inspiration,
     // Macros de rolagem favorita do personagem (nome + expressão).
     macros: sanitizeMacros(d.macros),
