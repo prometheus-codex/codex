@@ -136,6 +136,28 @@
     return (conditions || []).filter(c => CONDITION_ICONS[c]).map(c => CONDITION_ICONS[c]);
   }
 
+  // Paleta do canvas por tema (Configurações): só fundo/tabuleiro/
+  // grade/rótulos mudam — cor de token, desenho e área é do jogador.
+  const MAP_THEMES = {
+    comic: { outside: '#2b2b3a', board: '#fff6d8', border: '#141414',
+      gridImg: 'rgba(20,20,20,.35)', grid: 'rgba(20,20,20,.22)',
+      labelBg: 'rgba(255,246,216,.94)', labelInk: '#141414', accent: '#ffd60a' },
+    paper: { outside: '#dfe7ee', board: '#ffffff', border: '#263238',
+      gridImg: 'rgba(38,50,56,.32)', grid: 'rgba(36,90,143,.2)',
+      labelBg: 'rgba(255,255,255,.95)', labelInk: '#263238', accent: '#245a8f' },
+    parchment: { outside: '#4a3018', board: '#ecd3a0', border: '#3b2414',
+      gridImg: 'rgba(59,36,20,.34)', grid: 'rgba(96,58,24,.3)',
+      labelBg: 'rgba(243,226,187,.95)', labelInk: '#3b2414', accent: '#c99a3c' },
+    neon: { outside: '#02040d', board: '#07122e', border: '#00f5ff',
+      gridImg: 'rgba(0,245,255,.34)', grid: 'rgba(0,245,255,.24)',
+      labelBg: 'rgba(7,18,46,.94)', labelInk: '#e9fbff', accent: '#00f5ff' }
+  };
+  function mapTheme(opts) {
+    const name = (opts && opts.theme) ||
+      (typeof document !== 'undefined' && document.documentElement.dataset.theme) || 'comic';
+    return MAP_THEMES[name] || MAP_THEMES.comic;
+  }
+
   // ---------- render (um canvas, culling por viewport) ----------
   // view: {x,y} = mundo no canto superior esquerdo; scale = px de tela / px de mundo.
   function renderScene(ctx, scene, view, opts) {
@@ -147,7 +169,8 @@
     const viewX2 = view.x + W / s, viewY2 = view.y + H / s;
     const inView = (x, y, pad) => x > view.x - pad && x < viewX2 + pad && y > view.y - pad && y < viewY2 + pad;
 
-    ctx.fillStyle = '#2b2b3a';
+    const theme = mapTheme(opts);
+    ctx.fillStyle = theme.outside;
     ctx.fillRect(0, 0, W, H);
 
     // Mapa (imagem em cache) ou tabuleiro quadriculado padrão 30×20
@@ -157,15 +180,15 @@
     if (img && img.el) {
       ctx.drawImage(img.el, sx(0), sy(0), img.w * s, img.h * s);
     } else {
-      ctx.fillStyle = '#fff6d8';
+      ctx.fillStyle = theme.board;
       ctx.fillRect(sx(0), sy(0), boardW * s, boardH * s);
     }
-    ctx.strokeStyle = '#141414'; ctx.lineWidth = 3;
+    ctx.strokeStyle = theme.border; ctx.lineWidth = 3;
     ctx.strokeRect(sx(0), sy(0), boardW * s, boardH * s);
 
     // Grade (só linhas visíveis)
     if (scene.grid.on && cell * s >= 8) {
-      ctx.strokeStyle = img ? 'rgba(20,20,20,.35)' : 'rgba(20,20,20,.22)';
+      ctx.strokeStyle = img ? theme.gridImg : theme.grid;
       ctx.lineWidth = 1;
       ctx.beginPath();
       const gx0 = Math.max(0, Math.floor(view.x / cell) * cell);
@@ -229,7 +252,7 @@
       ctx.globalAlpha = 1;
       ctx.strokeStyle = t.color || '#d62828'; ctx.lineWidth = selected ? 4 : 3;
       ctx.stroke();
-      if (selected) { ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (selected) { ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.5; ctx.stroke(); }
       if (t.kind === 'cylinder') { // círculo interno sugere o topo/altura
         ctx.beginPath(); ctx.arc(cx, cy, L * s * 0.72, 0, Math.PI * 2);
         ctx.setLineDash([6, 5]); ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
@@ -243,11 +266,11 @@
       const fs = clamp(14 * s, 11, 18);
       ctx.font = '700 ' + fs + 'px "Comic Neue", sans-serif';
       const lw = ctx.measureText(label).width + 14;
-      ctx.fillStyle = 'rgba(255,246,216,.94)';
+      ctx.fillStyle = theme.labelBg;
       ctx.fillRect(lx - lw / 2, ly - fs * 0.8, lw, fs * 1.6);
-      ctx.strokeStyle = '#141414'; ctx.lineWidth = 2;
+      ctx.strokeStyle = theme.border; ctx.lineWidth = 2;
       ctx.strokeRect(lx - lw / 2, ly - fs * 0.8, lw, fs * 1.6);
-      ctx.fillStyle = '#141414';
+      ctx.fillStyle = theme.labelInk;
       ctx.fillText(label, lx, ly);
       // alça de girar do selecionado
       if (selected) {
@@ -256,7 +279,7 @@
           ctx.strokeStyle = '#141414'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
           ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sx(hp.x), sy(hp.y)); ctx.stroke();
           ctx.setLineDash([]);
-          ctx.fillStyle = '#ffd60a';
+          ctx.fillStyle = theme.accent;
           ctx.beginPath(); ctx.arc(sx(hp.x), sy(hp.y), 13, 0, Math.PI * 2); ctx.fill();
           ctx.strokeStyle = '#141414'; ctx.lineWidth = 2.5; ctx.stroke();
           ctx.fillStyle = '#141414'; ctx.font = '700 15px sans-serif';
@@ -271,11 +294,11 @@
       const fs = clamp(18 * s, 11, 30);
       ctx.font = '700 ' + fs + 'px "Comic Neue", sans-serif';
       const w = ctx.measureText(t.label).width + 14;
-      ctx.fillStyle = 'rgba(255,246,216,.92)';
+      ctx.fillStyle = theme.labelBg;
       ctx.fillRect(sx(t.x) - w / 2, sy(t.y) - fs * 0.75, w, fs * 1.5);
-      ctx.strokeStyle = '#141414'; ctx.lineWidth = 2;
+      ctx.strokeStyle = theme.border; ctx.lineWidth = 2;
       ctx.strokeRect(sx(t.x) - w / 2, sy(t.y) - fs * 0.75, w, fs * 1.5);
-      ctx.fillStyle = t.color || '#141414';
+      ctx.fillStyle = t.color || theme.labelInk;
       ctx.fillText(t.label, sx(t.x), sy(t.y));
     }
 
@@ -285,7 +308,7 @@
       if (!inView(t.x, t.y, r + cell)) continue;
       const cx = sx(t.x), cy = sy(t.y), rr = Math.max(8, r * 0.92 * s);
       if (opts.selectedId === t.id) {
-        ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 4;
+        ctx.strokeStyle = theme.accent; ctx.lineWidth = 4;
         ctx.beginPath(); ctx.arc(cx, cy, rr + 5, 0, Math.PI * 2); ctx.stroke();
       }
       ctx.globalAlpha = t.hidden ? 0.55 : 1;
@@ -338,7 +361,7 @@
       if (t.locked || t.hidden) {
         ctx.fillStyle = '#141414';
         ctx.beginPath(); ctx.arc(cx + rr * 0.78, cy - rr * 0.78, 9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#ffd60a'; ctx.font = '700 11px sans-serif';
+        ctx.fillStyle = theme.accent; ctx.font = '700 11px sans-serif';
         ctx.fillText(t.locked ? '🔒' : '👁', cx + rr * 0.78, cy - rr * 0.78);
       }
     }
@@ -358,7 +381,7 @@
       const r = opts.fogPreview;
       ctx.fillStyle = opts.fogMode === 'reveal' ? 'rgba(42,157,63,.35)' : 'rgba(30,27,75,.55)';
       ctx.fillRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
-      ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2;
+      ctx.strokeStyle = theme.accent; ctx.lineWidth = 2;
       ctx.strokeRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
     }
 
@@ -417,10 +440,10 @@
           const last = pts[pts.length - 1];
           const mx = clamp(sx(last.x), w / 2 + 4, Math.max(w / 2 + 4, W - w / 2 - 4));
           const my = clamp(sy(last.y) - 24, 18, H - 18);
-          ctx.fillStyle = info.costMeters > speed ? '#ffd6d6' : '#fff6d8';
+          ctx.fillStyle = info.costMeters > speed ? '#ffd6d6' : theme.labelBg;
           ctx.fillRect(mx - w / 2, my - 13, w, 26);
-          ctx.strokeStyle = '#141414'; ctx.lineWidth = 2; ctx.strokeRect(mx - w / 2, my - 13, w, 26);
-          ctx.fillStyle = '#141414'; ctx.fillText(label, mx, my);
+          ctx.strokeStyle = theme.border; ctx.lineWidth = 2; ctx.strokeRect(mx - w / 2, my - 13, w, 26);
+          ctx.fillStyle = info.costMeters > speed ? '#7f1d1d' : theme.labelInk; ctx.fillText(label, mx, my);
         }
       }
     }
@@ -768,6 +791,9 @@
     M.pollTimer = setInterval(() => poll(false), 2500);
   }
   function closeMap() {
+    if (!overlay) return;
+    const campaignId = M.campaignId;
+    const wasOpen = M.open;
     flushOps();
     M.open = false;
     clearInterval(M.pollTimer);
@@ -775,9 +801,17 @@
     overlay.classList.add('hidden');
     document.body.classList.remove('map-open');
     document.body.style.overflow = '';
+    // O mapa é a tela principal da campanha: voltar dele sai dela
+    // (app.js recolhe a gaveta e volta pras pastas). Quem fecha por
+    // dentro da saída da campanha é ignorado lá pela trava de saída.
+    if (wasOpen && campaignId && window.__campaignMapClosed) {
+      window.__campaignMapClosed(campaignId);
+    }
   }
   window.openCampaignMap = openMap;
   window.closeCampaignMap = closeMap;
+  // Trocar o tema nas configurações redesenha o canvas na hora.
+  document.addEventListener('codex-theme-change', () => { if (M.open) requestDraw(); });
 
   // ---------- canais/cenas ----------
   async function switchChannel(channelId, follow, opts) {
