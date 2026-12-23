@@ -75,7 +75,9 @@
   }
   function start() {
     if (timer) return;
-    timer = setInterval(poll, 4000);
+    // Aba escondida não gasta rede/bateria; ao voltar, confere na hora.
+    timer = setInterval(function () { if (!document.hidden) poll(); }, 4000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
     poll();
   }
   // Ajustador de proporção no aparelho (padrão: original da cena/local)
