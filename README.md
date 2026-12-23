@@ -16,7 +16,7 @@ condições/resistências, carga, perícias, ataques, poderes, magias com
 aprimoramentos selecionáveis gastando PM e itens), **criação guiada**
 (raça/classe/origem de todos os livros, com busca sem acento e
 filtro por livro, traços e poderes de classe aplicados, compra
-de pontos, perícias, poderes/magias, revisão), **biblioteca explicada**
+de pontos, perícias, poderes/magias, revisão; bônus racial fixo aplicado ao criar e qualquer impedimento aparece em aviso na tela, nunca trava em silêncio), **biblioteca explicada**
 (`public/t20-data.js`: catálogo completo dos livros da mesa — 62 raças
 (17 do Livro Básico, 40 de Ameaças de Arton com os 12 Moreau e as
 duas Nagah, 5 de Heróis de Arton), 17 classes (14 básicas + Frade de
