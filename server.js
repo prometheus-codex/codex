@@ -26,13 +26,23 @@ async function initDb() {
     if (fs.existsSync(DATA_FILE)) { try { state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch (e) { console.error('data.json inválido, começando vazio'); } }
     console.log('Banco: arquivo JSON local em ' + DATA_FILE + ' (no Render free o disco é efêmero — use DATABASE_URL)');
   }
-  // Conta admin a partir de variável de ambiente (nunca embutida no código)
+  // Conta admin a partir de variável de ambiente (nunca embutida no código).
+  // Se a conta já existir (criada pelo cadastro normal antes de ADMIN_PASSWORD
+  // ser definida), ela é PROMOVIDA a admin sem trocar a senha dela.
   const adminUser = process.env.ADMIN_USERNAME || 'Prometheus';
   const adminPass = process.env.ADMIN_PASSWORD || '';
-  if (adminPass && !state.users.find(u => u.username.toLowerCase() === adminUser.toLowerCase())) {
-    state.users.push(makeUser(adminUser, adminPass, true));
-    await save();
-    console.log('Conta admin criada: ' + adminUser);
+  if (adminPass) {
+    const existing = state.users.find(u => u.username.toLowerCase() === adminUser.toLowerCase());
+    if (!existing) {
+      state.users.push(makeUser(adminUser, adminPass, true));
+      await save();
+      console.log('Conta admin criada: ' + adminUser);
+    } else if (!existing.isAdmin) {
+      existing.isAdmin = true;
+      if (existing.rollControl === undefined) existing.rollControl = null;
+      await save();
+      console.log('Conta existente promovida a admin (senha mantida): ' + existing.username);
+    }
   }
 }
 let saveTimer = null;
@@ -43,7 +53,8 @@ async function save() {
     fs.writeFileSync(DATA_FILE, JSON.stringify(state));
   }
 }
-function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(() => save().catch(e => console.error(e)), 150); }
+// Salva na hora: com atraso, um reinício/deploy logo após uma escrita perdia os dados.
+function saveSoon() { save().catch(e => console.error(e)); }
 
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -89,6 +100,24 @@ const SLOT_TABLE = { full: [[2],[3],[4,2],[4,3],[4,3,2],[4,3,3],[4,3,3,1],[4,3,3
   half: [[],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2]],
   pact: [[1],[2],[2],[2],[2],[2],[2],[2],[2],[2],[3],[3],[3],[3],[3],[3],[4],[4],[4],[4]] };
 const CASTER = { Bardo:'full', Clérigo:'full', Druida:'full', Feiticeiro:'full', Mago:'full', Paladino:'half', Patrulheiro:'half', Bruxo:'pact' };
+// Atributo de conjuração por classe (D&D 2024)
+const CAST_ABILITY = { Bardo:'cha', Bruxo:'cha', Clérigo:'wis', Druida:'wis', Feiticeiro:'cha', Mago:'int', Paladino:'cha', Patrulheiro:'wis', Artífice:'int' };
+// Ataque de magia = proficiência + modificador do atributo de conjuração; CD = 8 + ataque.
+// Só calcula quando a ficha não tem valor manual (spellStatsManual).
+function applySpellStats(c) {
+  const ab = CAST_ABILITY[c.className];
+  if (c.spellStatsManual) { // completa o par manual se só um foi digitado
+    if (c.spellAttackBonus == null && c.spellSaveDc != null) c.spellAttackBonus = c.spellSaveDc - 8;
+    if (c.spellSaveDc == null && c.spellAttackBonus != null) c.spellSaveDc = 8 + c.spellAttackBonus;
+    return c;
+  }
+  if (!ab) return c;
+  const prof = c.proficiencyBonus != null ? c.proficiencyBonus : profForLevel(c.level || 1);
+  const atk = prof + mod((c.abilities || {})[ab] || 10);
+  c.spellAttackBonus = atk;
+  c.spellSaveDc = 8 + atk;
+  return c;
+}
 const HIT_DIE = { Bárbaro:12, Guerreiro:10, Paladino:10, Patrulheiro:10, Bardo:8, Clérigo:8, Druida:8, Monge:8, Ladino:8, Bruxo:8, Feiticeiro:6, Mago:6, Artífice:8 };
 function slotsFor(className, level) {
   const kind = CASTER[className]; if (!kind) return [];
@@ -171,6 +200,11 @@ async function handle(req, res) {
   if (p === '/api/login' && req.method === 'POST') {
     const u = state.users.find(x => x.username.toLowerCase() === String(body.username || '').toLowerCase());
     if (!u || !checkPassword(String(body.password || ''), u.pass)) return send(res, 401, { error: 'Login ou senha errados.' });
+    // Promoção tardia: ADMIN_PASSWORD definida depois do cadastro normal.
+    if (!u.isAdmin && process.env.ADMIN_PASSWORD && u.username.toLowerCase() === (process.env.ADMIN_USERNAME || 'Prometheus').toLowerCase()) {
+      u.isAdmin = true; if (u.rollControl === undefined) u.rollControl = null;
+      console.log('Conta existente promovida a admin no login (senha mantida): ' + u.username);
+    }
     const token = newSession(u.id); saveSoon();
     return send(res, 200, { username: u.username, isAdmin: u.isAdmin }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
@@ -180,7 +214,10 @@ async function handle(req, res) {
   if (needAuth()) return;
 
   if (p === '/api/characters' && req.method === 'GET') {
-    return send(res, 200, { characters: state.characters.filter(c => c.ownerId === me.id), limit: me.isAdmin ? null : 5 });
+    // Normaliza fichas antigas (sem ataque de magia/CD ou sem marca de preparada)
+    const mine = state.characters.filter(c => c.ownerId === me.id);
+    mine.forEach(c => { applySpellStats(c); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
+    return send(res, 200, { characters: mine, limit: me.isAdmin ? null : 5 });
   }
   if (p === '/api/characters' && req.method === 'POST') {
     const mine = state.characters.filter(c => c.ownerId === me.id);
@@ -209,6 +246,7 @@ async function handle(req, res) {
     const gain = (body.mode === 'roll' ? 1 + Math.floor(Math.random() * die) : Math.floor(die / 2) + 1) + mod(c.abilities.con);
     c.level += 1; c.hpMax += Math.max(1, gain); c.hpCurrent += Math.max(1, gain);
     c.proficiencyBonus = profForLevel(c.level);
+    applySpellStats(c); // ataque de magia/CD acompanham a proficiência (se automático)
     const oldUsed = {}; (c.spellSlots || []).forEach(s => oldUsed[s.level] = s.used);
     c.spellSlots = slotsFor(c.className, c.level).map(s => ({ ...s, used: Math.min(oldUsed[s.level] || 0, s.max) }));
     c.levelHistory = (c.levelHistory || []).concat([{ level: c.level, hpGain: Math.max(1, gain), at: new Date().toISOString() }]);
@@ -284,7 +322,7 @@ async function handle(req, res) {
 function sanitizeChar(d) {
   const num = (v, def, min, max) => { const n = parseInt(v, 10); return isNaN(n) ? def : Math.max(min, Math.min(max, n)); };
   const ab = d.abilities || {};
-  return {
+  const c = {
     name: String(d.name || '').slice(0, 80), className: String(d.className || '').slice(0, 60), subclass: String(d.subclass || '').slice(0, 60),
     level: num(d.level, 1, 1, 20), species: String(d.species || '').slice(0, 60), background: String(d.background || '').slice(0, 60),
     alignment: String(d.alignment || '').slice(0, 40), armorClass: num(d.armorClass, 10, 0, 40),
@@ -294,15 +332,26 @@ function sanitizeChar(d) {
     abilities: { str: num(ab.str, 10, 1, 30), dex: num(ab.dex, 10, 1, 30), con: num(ab.con, 10, 1, 30), int: num(ab.int, 10, 1, 30), wis: num(ab.wis, 10, 1, 30), cha: num(ab.cha, 10, 1, 30) },
     saveProficiencies: d.saveProficiencies || {}, skills: d.skills || {},
     attacks: Array.isArray(d.attacks) ? d.attacks.slice(0, 30) : [],
-    spells: Array.isArray(d.spells) ? d.spells.slice(0, 120) : [],
+    // Magias conhecidas com marca de preparada; registros antigos sem a marca
+    // contam como preparadas (comportamento anterior), truques sempre preparados.
+    spells: Array.isArray(d.spells) ? d.spells.slice(0, 120).map((s, i) => ({
+      id: String(s.id || 's' + i).slice(0, 40), name: String(s.name || 'Magia').slice(0, 80),
+      level: num(s.level, 0, 0, 9),
+      prepared: num(s.level, 0, 0, 9) === 0 ? true : s.prepared !== false,
+      notes: String(s.notes || '').slice(0, 200)
+    })) : [],
     spellSlots: Array.isArray(d.spellSlots) ? d.spellSlots.slice(0, 9) : slotsFor(d.className, num(d.level, 1, 1, 20)),
-    spellAttackBonus: d.spellAttackBonus == null ? null : num(d.spellAttackBonus, 0, -10, 30),
-    spellSaveDc: d.spellSaveDc == null ? null : num(d.spellSaveDc, 10, 0, 40),
-    feats: Array.isArray(d.feats) ? d.feats.slice(0, 40) : [],
+    spellAttackBonus: d.spellAttackBonus == null || d.spellAttackBonus === '' ? null : num(d.spellAttackBonus, 0, -10, 30),
+    spellSaveDc: d.spellSaveDc == null || d.spellSaveDc === '' ? null : num(d.spellSaveDc, 10, 0, 40),
+    // true = valores digitados à mão (não recalcular); false/ausente = automático
+    spellStatsManual: !!d.spellStatsManual && ((d.spellAttackBonus != null && d.spellAttackBonus !== '') || (d.spellSaveDc != null && d.spellSaveDc !== '')),
+    feats: Array.isArray(d.feats) ? d.feats.map(f => String(f).slice(0, 100)).filter(Boolean).slice(0, 40)
+      : String(d.feats || '').split(',').map(f => f.trim()).filter(Boolean).slice(0, 40),
     inventory: Array.isArray(d.inventory) ? d.inventory.slice(0, 200) : [],
     features: String(d.features || '').slice(0, 12000), notes: String(d.notes || '').slice(0, 8000),
     levelHistory: Array.isArray(d.levelHistory) ? d.levelHistory.slice(0, 40) : []
   };
+  return applySpellStats(c);
 }
 
 initDb().then(() => {
