@@ -1,4 +1,4 @@
-# CODEX — site próprio de fichas de D&D 2024
+# CODEX — site próprio de fichas de D&D 2024 e Tormenta 20
 
 Aplicativo web independente (fora do Muse): conta com **login livre escolhido
 pela pessoa + senha, sem pedir email** (letras, números, ponto, hífen ou
@@ -6,6 +6,24 @@ underline), até 5 personagens por conta, campanhas com feed de rolagens,
 fichas roláveis, criação guiada com as 13 classes, espécies e antecedentes,
 subir de nível, biblioteca buscável PT/EN com
 link ao 5etools e importação de PDF com prévia editável.
+
+**Divisão de sistema ao entrar:** logo após o login, a primeira tela
+pergunta o sistema — **🐉 D&D 2024** (o site de sempre) ou
+**⚔️ Tormenta 20**. No modo Tormenta 20: fichas próprias separadas das
+de D&D (atributos que já são o modificador, PV/PM pela classe, Defesa,
+perícias com metade do nível + atributo + treino, ataques, poderes,
+magias gastando PM e itens), **criação guiada básica** (raça, classe,
+origem, compra de pontos de atributo, perícias fixas/da classe/Int,
+poderes e magias iniciais, revisão), **biblioteca resumida** (raças,
+classes, origens, poderes, magias, itens e regras — resumos próprios,
+sem texto de livro; Tormenta/Tormenta20 são marcas da Jambô Editora,
+ferramenta de fã sem vínculo oficial) e rolagens no padrão do sistema.
+Conta, **campanhas, mapa e chat são compartilhados** entre os sistemas:
+abrir uma campanha no Tormenta 20 entra no mapa/gaveta de sempre, a
+rolagem/conjuração cai no feed da campanha escolhida na ficha, e sair
+da campanha volta pro Tormenta 20. Trocar de sistema: engrenagem ⚙️ do
+topo → “Trocar de sistema” (volta pra divisão). Limite de 5 fichas de
+Tormenta 20 por conta (ADM sem limite), igual ao D&D.
 
 **Temas prontos** (botão **⚙️ Configurações** no topo, ou **⚙️ Tema** na
 gaveta da campanha): **📄 papel/documento**, **📜 pergaminho antigo**,
