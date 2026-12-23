@@ -1,0 +1,112 @@
+// CODEX — service worker leve (PWA instalável).
+// Regras: cache SÓ de estáticos, versionado; HTML e API sempre
+// network-first (API nunca entra em cache — ficha/rolagem/chat são
+// dados vivos). Ao publicar versão nova, troque CACHE_VERSION: o SW
+// novo assume na hora (skipWaiting + clients.claim), apaga o cache
+// velho e avisa as abas pra recarregar suave (sem prender versão velha).
+'use strict';
+
+const CACHE_VERSION = 'codex-v1';
+const STATIC_CACHE = CACHE_VERSION + '-static';
+const PRECACHE = [
+  '/manifest.webmanifest',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-512.png',
+  '/apple-touch-icon.png',
+  '/library.js',
+  '/spell-details.js',
+  '/rules.js',
+  '/progression.js',
+  '/class-details.js',
+  '/app.js',
+  '/macros-backup.js',
+  '/windows.js',
+  '/wizard.js',
+  '/map.js',
+  '/history.js',
+  '/gm.js',
+  '/world.js',
+  '/present.js',
+  '/libdata-spells.js',
+  '/libdata-monsters.js',
+  '/libdata-monster-stats.js',
+  '/libdata-items.js',
+  '/libdata-extra.js'
+];
+
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(STATIC_CACHE);
+    // cache:'reload' fura o cache HTTP: a versão nova baixa os
+    // estáticos fresquinhos do servidor, nunca os velhos do aparelho.
+    await Promise.all(PRECACHE.map(async url => {
+      try {
+        const res = await fetch(url, { cache: 'reload' });
+        if (res.ok) await cache.put(url, res);
+      } catch (e) { /* offline na instalação: entra no próximo uso */ }
+    }));
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys
+      .filter(k => k !== STATIC_CACHE)
+      .map(k => caches.delete(k)));
+    await self.clients.claim();
+    // Avisa as abas abertas: tem versão nova assumindo. A página
+    // recarrega suave (uma vez) pra não ficar com JS velho na tela.
+    const clients = await self.clients.matchAll({ type: 'window' });
+    clients.forEach(c => c.postMessage({ type: 'codex-sw-updated', version: CACHE_VERSION }));
+  })());
+});
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return; // escrita: direto pra rede, sem SW no meio
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return; // fontes etc.: rede normal
+  if (url.pathname.startsWith('/api/')) return; // API: NUNCA cachear
+  const isHtml = req.mode === 'navigate' || url.pathname === '/' ||
+    url.pathname.endsWith('.html');
+  if (isHtml) {
+    // Network-first: HTML novo sempre que houver rede; cache só de
+    // emergência offline (última cópia boa).
+    event.respondWith((async () => {
+      try {
+        const res = await fetch(url.pathname, { cache: 'no-cache', credentials: 'same-origin' });
+        if (res.ok) {
+          const cache = await caches.open(STATIC_CACHE);
+          cache.put('/', res.clone());
+        }
+        return res;
+      } catch (e) {
+        const cache = await caches.open(STATIC_CACHE);
+        const cached = await cache.match('/');
+        if (cached) return cached;
+        throw e;
+      }
+    })());
+    return;
+  }
+  // Estáticos (JS/ícones/manifest): cache-first versionado, com
+  // atualização em segundo plano pra próxima abertura.
+  event.respondWith((async () => {
+    const cache = await caches.open(STATIC_CACHE);
+    const cached = await cache.match(req, { ignoreSearch: true });
+    const network = fetch(req).then(res => {
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    }).catch(() => null);
+    if (cached) {
+      event.waitUntil(network);
+      return cached;
+    }
+    const res = await network;
+    if (res) return res;
+    return new Response('Offline', { status: 503, statusText: 'Offline' });
+  })());
+});

@@ -8,6 +8,8 @@
   var campId = null;      // campanha aberta no painel
   var mode = null;        // 'gm' | 'revealed'
   var data = null;        // última resposta de /api/gm
+  var encDraft = null;    // montador de encontro (rascunho local)
+  var encQuery = '';      // busca de monstro dentro do montador
   var revealedTimer = null;
 
   function panel() { return document.getElementById('gmPanel'); }
@@ -494,6 +496,7 @@
         '<input type="checkbox" id="gmBeastHidden" style="width:auto"> token oculto</label>' +
         '<button class="small" onclick="GmPanel.monsterToMap(\'' + en + '\')">♟ Colocar no mapa</button>' +
         '<button class="small ghost" onclick="GmPanel.monsterToInitiative(\'' + en + '\')">⚔ Iniciativa</button>' +
+        '<button class="small ghost" onclick="GmPanel.encAddMonster(\'' + en + '\',true)">＋ Encontro (XP)</button>' +
         '<button class="small ghost" onclick="GmPanel.monsterToNpc(\'' + en + '\')">Salvar como NPC simplificado</button>' +
         '<a class="small" target="_blank" rel="noopener" href="https://5e.tools/' +
         esc(m.path) + '">Ficha completa ↗</a></div>';
@@ -501,6 +504,173 @@
     }).join('') + (hits.length > shown.length
       ? '<p class="muted">Mostrando ' + shown.length + ' de ' + hits.length + '.</p>' +
         '<button class="small ghost" onclick="GmPanel.bestiaryMore()">Mostrar mais</button>' : '');
+  }
+  // ---------- Montador de encontro: orçamento de XP (D&D 2024) ----------
+  // Níveis vêm dos personagens ligados (editáveis aqui, sem mexer nas
+  // fichas); dificuldade Baixa/Moderada/Alta soma o orçamento de cada
+  // personagem; monstro entra pelo ND do bestiário (XP da tabela que o
+  // servidor manda em encounterTables — ele recalcula ao salvar).
+  var ENC_DIFFS = [['low', 'Baixa'], ['moderate', 'Moderada'], ['high', 'Alta']];
+  function fmtXp(n) { return Number(n || 0).toLocaleString('pt-BR'); }
+  function encTables() {
+    return (data && data.encounterTables) || { xpBudget: {}, crXp: {} };
+  }
+  function monsterCrKey(m) {
+    return monsterCrLabel(m).replace(/^ND\s*/i, '').trim();
+  }
+  function monsterXp(m) {
+    var xp = encTables().crXp[monsterCrKey(m)];
+    return xp == null ? null : xp;
+  }
+  function encEnsureDraft(d) {
+    if (encDraft && encDraft.campaignId === campId) return encDraft;
+    encDraft = { campaignId: campId, id: null, name: '', difficulty: 'moderate',
+      party: (d.party || []).map(function (p) {
+        return { name: p.name, level: p.level || 1 };
+      }),
+      monsters: [] };
+    if (!encDraft.party.length) encDraft.party = [{ name: '', level: 1 }];
+    return encDraft;
+  }
+  function encCalc() {
+    var t = encTables(), budgets = { low: 0, moderate: 0, high: 0 };
+    encDraft.party.forEach(function (p) {
+      var row = t.xpBudget[Math.max(1, Math.min(20, p.level || 1))] || [0, 0, 0];
+      budgets.low += row[0]; budgets.moderate += row[1]; budgets.high += row[2];
+    });
+    var totalXp = 0, count = 0;
+    encDraft.monsters.forEach(function (m) {
+      var xp = t.crXp[m.cr] || 0;
+      totalXp += xp * m.qty; count += m.qty;
+    });
+    var resulting = !totalXp ? 'Sem monstros ainda'
+      : totalXp <= budgets.low ? 'Baixa'
+      : totalXp <= budgets.moderate ? 'Moderada'
+      : totalXp <= budgets.high ? 'Alta' : 'Acima de Alta — risco mortal';
+    return { budgets: budgets, totalXp: totalXp, count: count,
+      budget: budgets[encDraft.difficulty],
+      remaining: budgets[encDraft.difficulty] - totalXp,
+      resulting: resulting };
+  }
+  function encSummaryHtml() {
+    var c = encCalc();
+    var pct = c.budget > 0 ? Math.min(100, Math.round(100 * c.totalXp / c.budget)) : 0;
+    var over = c.remaining < 0;
+    return '<p style="margin:6px 0"><b>Orçamentos do grupo:</b> ' +
+      ENC_DIFFS.map(function (pair) {
+        return (encDraft.difficulty === pair[0] ? '<b>' : '') + pair[1] + ' ' +
+          fmtXp(c.budgets[pair[0]]) + ' XP' +
+          (encDraft.difficulty === pair[0] ? '</b>' : '');
+      }).join(' · ') + '</p>' +
+      '<div class="gm-hpbar"><span style="width:' + pct + '%' +
+        (over ? ';background:#c0392b' : '') + '"></span></div>' +
+      '<p style="margin:6px 0"><b>Total dos monstros: ' + fmtXp(c.totalXp) +
+      ' XP</b> (' + c.count + ' criatura' + (c.count === 1 ? '' : 's') + ') de ' +
+      fmtXp(c.budget) + ' XP do orçamento ' +
+      ENC_DIFFS.find(function (p) { return p[0] === encDraft.difficulty; })[1].toLowerCase() +
+      ' — ' + (over
+        ? '<b style="color:#c0392b">' + fmtXp(-c.remaining) + ' XP acima do orçamento</b>'
+        : 'restam <b>' + fmtXp(c.remaining) + ' XP</b>') +
+      '<br>Dificuldade resultante: <b>' + esc(c.resulting) + '</b></p>';
+  }
+  function encounterHtml(d) {
+    encEnsureDraft(d);
+    var partyRows = encDraft.party.map(function (p, i) {
+      return '<div class="row"><input value="' + esc(p.name) + '" placeholder="Personagem" ' +
+        'style="flex:1" onchange="GmPanel.encPartyName(' + i + ',this.value)" aria-label="Nome">' +
+        '<label style="margin:0">nível <input type="number" min="1" max="20" value="' + p.level +
+        '" style="width:64px" onchange="GmPanel.encPartyLevel(' + i + ',this.value)"></label>' +
+        '<button class="small ghost" title="Tirar do cálculo" onclick="GmPanel.encPartyRemove(' +
+        i + ')">×</button></div>';
+    }).join('');
+    var monsterRows = encDraft.monsters.length ? encDraft.monsters.map(function (m, i) {
+      var xp = encTables().crXp[m.cr] || 0;
+      return '<div class="skill"><span><b>' + esc(m.name) + '</b> <span class="muted">ND ' +
+        esc(m.cr) + ' · ' + fmtXp(xp) + ' XP cada · subtotal <b>' +
+        fmtXp(xp * m.qty) + ' XP</b></span></span><span>' +
+        '<button class="small ghost" onclick="GmPanel.encQty(' + i + ',-1)">−</button> ' +
+        '<input type="number" min="1" max="50" value="' + m.qty + '" style="width:56px" ' +
+        'aria-label="Quantidade" onchange="GmPanel.encQtySet(' + i + ',this.value)"> ' +
+        '<button class="small ghost" onclick="GmPanel.encQty(' + i + ',1)">+</button> ' +
+        '<button class="small ghost" title="Tirar do encontro" onclick="GmPanel.encRemove(' +
+        i + ')">×</button></span></div>';
+    }).join('') : '<p class="muted">Nenhum monstro ainda — busque abaixo ou use “＋ Encontro” na ficha do bestiário.</p>';
+    var saved = (d.encounters || []).length ? (d.encounters || []).map(function (e) {
+      return '<div class="skill"><span><b>' + esc(e.name) + '</b> <span class="muted">' +
+        esc(e.difficultyLabel || '') + ' · ' + fmtXp(e.totalXp) + '/' + fmtXp(e.budget) +
+        ' XP · resultante ' + esc(e.resultingLabel || '') + '<br>' +
+        esc((e.monsters || []).map(function (m) {
+          return m.qty + '× ' + m.name + ' (ND ' + m.cr + ')';
+        }).join(', ')) + '</span></span><span>' +
+        '<button class="small ghost" onclick="GmPanel.encLoad(\'' + esc(e.id) + '\')">Carregar</button> ' +
+        '<button class="small" onclick="GmPanel.encDeploySaved(\'' + esc(e.id) +
+        '\')">♟⚔ Colocar em cena</button> ' +
+        '<button class="small ghost" onclick="GmPanel.encDelete(\'' + esc(e.id) +
+        '\')">Apagar</button></span></div>';
+    }).join('') : '<p class="muted">Nenhum encontro salvo nesta campanha ainda.</p>';
+    return '<div class="card gm-card">' +
+      '<div class="row"><input id="gmEncName" placeholder="Nome do encontro (ex.: Emboscada na ponte)" ' +
+      'value="' + esc(encDraft.name) + '" style="flex:2" oninput="GmPanel.encName(this.value)">' +
+      '<select style="flex:1" aria-label="Dificuldade alvo" onchange="GmPanel.encDifficulty(this.value)">' +
+      ENC_DIFFS.map(function (pair) {
+        return '<option value="' + pair[0] + '"' +
+          (encDraft.difficulty === pair[0] ? ' selected' : '') +
+          '>Dificuldade ' + pair[1] + '</option>';
+      }).join('') + '</select></div>' +
+      '<h4 style="margin:10px 0 4px">Grupo (níveis editáveis só pro cálculo)</h4>' + partyRows +
+      '<div class="row"><button class="small ghost" onclick="GmPanel.encPartyAdd()">+ Personagem no cálculo</button>' +
+      '<button class="small ghost" onclick="GmPanel.encPartyReset()">↺ Usar personagens ligados</button></div>' +
+      '<div id="gmEncSummary">' + encSummaryHtml() + '</div>' +
+      '<h4 style="margin:10px 0 4px">Monstros do encontro</h4>' + monsterRows +
+      '<div class="row"><input id="gmEncSearch" placeholder="Buscar monstro do bestiário pra adicionar…" ' +
+      'value="' + esc(encQuery) + '" style="flex:1" oninput="GmPanel.encSearch(this.value)"></div>' +
+      '<div id="gmEncResults"><p class="muted">Carregando bestiário…</p></div>' +
+      '<div class="row"><button class="small" onclick="GmPanel.encSave()">💾 Salvar encontro na campanha</button>' +
+      '<button class="small ghost" onclick="GmPanel.encNew()">Novo encontro</button></div>' +
+      '<div class="row"><label style="display:inline;font-weight:normal;margin:0">' +
+      '<input type="checkbox" id="gmEncHidden" checked style="width:auto"> ' +
+      'entrar oculto/secreto (revelar depois)</label></div>' +
+      '<div class="row"><button class="small" onclick="GmPanel.encDeployDraft(true,true)">♟⚔ Tokens + iniciativa</button>' +
+      '<button class="small ghost" onclick="GmPanel.encDeployDraft(true,false)">♟ Só tokens no mapa</button>' +
+      '<button class="small ghost" onclick="GmPanel.encDeployDraft(false,true)">⚔ Só iniciativa</button></div>' +
+      '<p class="muted">Orçamento 2024 sem multiplicador: soma o XP de cada monstro e compara ' +
+      'com o orçamento do grupo. Colocar em cena usa os tokens do mapa e a iniciativa do escudo ' +
+      '(rolada no servidor); os personagens entram pelo “Iniciar encontro” acima.</p>' +
+      '<h4 style="margin:10px 0 4px">Encontros salvos</h4>' + saved + '</div>';
+  }
+  function renderEncResults() {
+    var box = document.getElementById('gmEncResults');
+    if (!box) return;
+    if (!bestiaryList) { box.innerHTML = '<p class="muted">Carregando bestiário…</p>'; return; }
+    var q = normTxt(encQuery);
+    var hits = bestiaryList.filter(function (m) {
+      return monsterXp(m) != null &&
+        (!q || normTxt(m.pt).indexOf(q) >= 0 || normTxt(m.en).indexOf(q) >= 0);
+    }).sort(function (a, b) {
+      return monsterCr(a) - monsterCr(b) || a.pt.localeCompare(b.pt, 'pt-BR');
+    }).slice(0, 12);
+    box.innerHTML = hits.length ? hits.map(function (m) {
+      return '<div class="skill"><span><b>' + esc(m.pt) + '</b> <span class="muted">' +
+        esc(m.tag) + ' · ' + fmtXp(monsterXp(m)) + ' XP</span></span>' +
+        '<button class="small ghost" onclick="GmPanel.encAddMonster(\'' +
+        esc(m.en).replace(/'/g, "\\'") + '\')">＋ Adicionar</button></div>';
+    }).join('') : '<p class="muted">Nenhum monstro com essa busca.</p>';
+  }
+  function refreshEncounter() {
+    var box = document.getElementById('gmEncounterBuilder');
+    if (!box || !data) return;
+    box.innerHTML = encounterHtml(data);
+    renderEncResults();
+  }
+  function encMonsterEntry(m, qty) {
+    var d = GmPanel.monsterData(m.en);
+    var type = monsterType(m);
+    var iconColor = TYPE_ICON[type] || ['👾', '#7b2d8b'];
+    return { name: m.pt, en: m.en, cr: monsterCrKey(m), qty: qty || 1,
+      hp: d ? d.st[1] : 10, armorClass: d ? d.st[0] : 10,
+      initiativeBonus: d ? d.st[3] : 0, size: d ? d.size : 1,
+      color: d ? d.color : iconColor[1], icon: d ? d.icon : iconColor[0],
+      type: type };
   }
   function secretRollsHtml(d) {
     var list = (d.secretRolls || []).length ? d.secretRolls.map(function (r) {
@@ -531,11 +701,13 @@
       '<h3>Grupo ligado — fichas e atalhos do mestre</h3>' +
       '<p class="muted">👁 Ver ficha abre a ficha do jogador em só leitura, pra acompanhar PV e estado. Quem edita é o dono.</p>' + partyHtml(d) +
       '<h3>Iniciativa e encontro</h3>' + initiativeHtml(d) +
+      '<h3>⚔ Montador de encontro — orçamento de XP (2024)</h3>' +
+      '<div id="gmEncounterBuilder">' + encounterHtml(d) + '</div>' +
       '<h3>Bestiário — monstros pro mapa</h3>' + bestiaryHtml() +
       '<h3>Rolagens secretas</h3>' + secretRollsHtml(d) +
       '<h3>Configurações do escudo</h3>' + passwordHtml(d));
-    if (bestiaryList) renderBestiary();
-    else loadBestiary().then(renderBestiary);
+    if (bestiaryList) { renderBestiary(); renderEncResults(); }
+    else loadBestiary().then(function () { renderBestiary(); renderEncResults(); });
   }
 
   // ---------- Ações ----------
@@ -923,6 +1095,151 @@
         damageExpr: atk[3] || '1d6',
         notes: d.m.summary + ' (' + d.m.tag + ')',
         publicNotes: '' } }).then(reload).catch(fail);
+    },
+    // ---------- Montador de encontro ----------
+    encName: function (v) { if (encDraft) encDraft.name = v; },
+    encDifficulty: function (v) { encDraft.difficulty = v; refreshEncounter(); },
+    encPartyName: function (i, v) { if (encDraft.party[i]) encDraft.party[i].name = v; },
+    encPartyLevel: function (i, v) {
+      if (encDraft.party[i]) {
+        encDraft.party[i].level = Math.max(1, Math.min(20, parseInt(v, 10) || 1));
+      }
+      refreshEncounter();
+    },
+    encPartyAdd: function () {
+      var last = encDraft.party[encDraft.party.length - 1];
+      encDraft.party.push({ name: '', level: last ? last.level : 1 });
+      refreshEncounter();
+    },
+    encPartyRemove: function (i) {
+      encDraft.party.splice(i, 1);
+      if (!encDraft.party.length) encDraft.party = [{ name: '', level: 1 }];
+      refreshEncounter();
+    },
+    encPartyReset: function () {
+      encDraft.party = (data.party || []).map(function (p) {
+        return { name: p.name, level: p.level || 1 };
+      });
+      if (!encDraft.party.length) encDraft.party = [{ name: '', level: 1 }];
+      refreshEncounter();
+    },
+    encSearch: function (q) {
+      encQuery = q;
+      loadBestiary().then(renderEncResults);
+    },
+    encAddMonster: function (en, useQtyField) {
+      encEnsureDraft(data);
+      var add = function () {
+        var m = (bestiaryList || []).find(function (x) { return x.en === en; });
+        if (!m) return;
+        var qty = 1;
+        if (useQtyField) {
+          var qEl = document.getElementById('gmBeastQty');
+          qty = Math.max(1, Math.min(50, parseInt(qEl && qEl.value, 10) || 1));
+        }
+        var existing = encDraft.monsters.find(function (x) { return x.en === en; });
+        if (existing) existing.qty = Math.min(50, existing.qty + qty);
+        else encDraft.monsters.push(encMonsterEntry(m, qty));
+        refreshEncounter();
+        var box = document.getElementById('gmEncounterBuilder');
+        if (box && useQtyField) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+      if (bestiaryList) add();
+      else loadBestiary().then(add);
+    },
+    encQty: function (i, delta) {
+      var m = encDraft.monsters[i];
+      if (!m) return;
+      m.qty = Math.max(1, Math.min(50, m.qty + delta));
+      refreshEncounter();
+    },
+    encQtySet: function (i, v) {
+      var m = encDraft.monsters[i];
+      if (!m) return;
+      m.qty = Math.max(1, Math.min(50, parseInt(v, 10) || 1));
+      refreshEncounter();
+    },
+    encRemove: function (i) { encDraft.monsters.splice(i, 1); refreshEncounter(); },
+    encNew: function () {
+      encDraft = null; encQuery = '';
+      encEnsureDraft(data);
+      refreshEncounter();
+    },
+    encPayload: function () {
+      return { id: encDraft.id, name: encDraft.name,
+        difficulty: encDraft.difficulty, party: encDraft.party,
+        monsters: encDraft.monsters };
+    },
+    encSave: function () {
+      if (!encDraft.monsters.length) {
+        alert('Adicione pelo menos um monstro antes de salvar o encontro.');
+        return;
+      }
+      apiGm('/api/gm/encounters',
+        { campaignId: campId, encounter: GmPanel.encPayload() })
+        .then(function (r) {
+          encDraft.id = r.encounter.id;
+          encDraft.name = r.encounter.name;
+          if (data) data.encounters = r.encounters;
+          refreshEncounter();
+          alert('💾 Encontro salvo: ' + r.encounter.name + ' — ' +
+            fmtXp(r.encounter.totalXp) + '/' + fmtXp(r.encounter.budget) +
+            ' XP (resultante ' + r.encounter.resultingLabel + ').');
+        }).catch(fail);
+    },
+    encLoad: function (id) {
+      var e = ((data && data.encounters) || []).find(function (x) { return x.id === id; });
+      if (!e) return;
+      encDraft = { campaignId: campId, id: e.id, name: e.name,
+        difficulty: e.difficulty,
+        party: JSON.parse(JSON.stringify(e.party || [])),
+        monsters: JSON.parse(JSON.stringify(e.monsters || [])) };
+      if (!encDraft.party.length) encDraft.party = [{ name: '', level: 1 }];
+      refreshEncounter();
+      var box = document.getElementById('gmEncounterBuilder');
+      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    encDelete: function (id) {
+      var e = ((data && data.encounters) || []).find(function (x) { return x.id === id; });
+      if (!confirm('Apagar o encontro salvo "' + (e ? e.name : '') + '"?')) return;
+      apiGm('/api/gm/encounters', { campaignId: campId, action: 'delete', id: id })
+        .then(function (r) {
+          if (data) data.encounters = r.encounters;
+          if (encDraft && encDraft.id === id) encDraft.id = null;
+          refreshEncounter();
+        }).catch(fail);
+    },
+    encDeployResult: function (r) {
+      if (data && r.initiative) data.initiative = r.initiative;
+      var parts = [];
+      if (r.tokens) parts.push(r.tokens.applied + ' token(s) no mapa (canal ' +
+        r.tokens.channelName + ')' +
+        (r.tokens.rejected && r.tokens.rejected.length
+          ? ' — recusados: ' + r.tokens.rejected.join(', ') : ''));
+      if (r.initiativeAdded) parts.push(r.initiativeAdded +
+        ' entrada(s) na iniciativa do escudo');
+      alert('⚔ Encontro em cena' + (r.hidden ? ' (oculto/secreto)' : '') + ': ' +
+        parts.join(' · ') + '.');
+      return reload();
+    },
+    encHidden: function () {
+      var el = document.getElementById('gmEncHidden');
+      return !el || el.checked;
+    },
+    encDeployDraft: function (tokens, initiative) {
+      if (!encDraft.monsters.length) {
+        alert('Adicione pelo menos um monstro antes de colocar em cena.');
+        return;
+      }
+      apiGm('/api/gm/encounters', { campaignId: campId, action: 'deploy',
+        encounter: GmPanel.encPayload(), tokens: tokens,
+        initiative: initiative, hidden: GmPanel.encHidden() })
+        .then(GmPanel.encDeployResult).catch(fail);
+    },
+    encDeploySaved: function (id) {
+      apiGm('/api/gm/encounters', { campaignId: campId, action: 'deploy',
+        id: id, tokens: true, initiative: true, hidden: GmPanel.encHidden() })
+        .then(GmPanel.encDeployResult).catch(fail);
     },
     secretRoll: function () {
       apiGm('/api/gm/roll', { campaignId: campId,

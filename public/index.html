@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffd60a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="CODEX">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <title>CODEX — Fichas de D&amp;D</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -726,12 +734,52 @@ body.map-open .win-body{padding-bottom:calc(var(--reserve-bottom) + var(--map-do
   max-height:calc(100dvh - var(--reserve-bottom) - 24px);overflow-y:auto}
 body.map-open .present-chip,body.map-open #encounterBanner{
   bottom:calc(var(--reserve-bottom) + var(--map-dock-h) + 12px)}
+
+/* Macros de rolagem favorita (chips na bandeja/rolador) */
+#trayMacros,#rollerMacros{display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%}
+#trayMacros{order:5;border-top:3px dashed rgba(20,20,20,.35);padding-top:8px;
+  flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+#trayMacros>*{flex:none}
+.macro-title{font-family:Bangers,"Arial Black",sans-serif;font-size:18px;letter-spacing:.04em}
+.macro-chip{background:#fff;color:var(--ink);font-size:16px;padding:5px 12px 3px;white-space:nowrap}
+.macro-chip.account{background:#dbeafe}
+.macro-chip .macro-expr{font-family:"Comic Neue",sans-serif;font-size:13px;font-weight:700;opacity:.75}
+.mb-card{max-width:720px;width:calc(100vw - 28px);max-height:calc(100dvh - 28px);overflow-y:auto;text-align:left}
+#swUpdateBar{position:fixed;left:50%;transform:translateX(-50%);
+  bottom:calc(var(--reserve-bottom,0px) + 12px);z-index:500;display:flex;gap:10px;
+  align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 24px);
+  background:var(--panel);border:3px solid var(--ink);border-radius:6px;
+  box-shadow:var(--shadow-sm);padding:8px 12px;font-weight:700}
+
+/* Imprimir / salvar PDF: vista limpa da ficha (#printSheet) */
+#printSheet{display:none}
+@media print{
+  @page{margin:14mm}
+  body{background:#fff!important;padding:0!important}
+  body>*:not(#printSheet){display:none!important}
+  #printSheet{display:block!important;color:#111;font-family:Georgia,"Times New Roman",serif;
+    font-size:12.5pt;line-height:1.4}
+  #printSheet h1{font-size:24pt;margin:0 0 2mm}
+  #printSheet h2{font-size:14pt;margin:6mm 0 2mm;background:none;border:none;box-shadow:none;
+    transform:none;padding:0;font-family:Georgia,serif;border-bottom:1.5pt solid #111;display:block}
+  #printSheet p{margin:1.5mm 0}
+  .ps-head{display:flex;gap:6mm;align-items:flex-start;border-bottom:2.5pt solid #111;padding-bottom:4mm}
+  .ps-portrait{width:32mm;height:32mm;object-fit:cover;border:1.5pt solid #111;border-radius:2mm}
+  .ps-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}
+  .ps-stat{border:1.2pt solid #111;border-radius:2mm;padding:2.5mm;text-align:center}
+  .ps-stat span{display:block;font-size:9.5pt;text-transform:uppercase;letter-spacing:.05em}
+  .ps-stat b{display:block;font-size:16pt}
+  .ps-cols{display:grid;grid-template-columns:1fr 1fr;gap:8mm}
+  .ps-row{display:flex;justify-content:space-between;gap:4mm;padding:1mm 0;border-bottom:.6pt dotted #999}
+  .ps-text{white-space:pre-wrap}
+  .ps-foot{margin-top:8mm;font-size:9.5pt;color:#555;text-align:center}
+}
 </style>
 </head>
 <body>
 <div id="encounterBanner" class="hidden" role="alert"></div>
 <div class="wrap">
-<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="logoutBtn" class="ghost hidden">Sair</button></header>
+<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="installBtn" class="ghost hidden" onclick="installCodex()">📲 Instalar app</button><button id="logoutBtn" class="ghost hidden">Sair</button></header>
 
 <section id="authCard" class="card">
   <h2>Entrar</h2>
@@ -756,6 +804,7 @@ body.map-open .present-chip,body.map-open #encounterBanner{
   <section id="tab-chars">
     <div id="charsHome">
       <div class="card"><div class="row"><h2 style="flex:1">Meus personagens <span class="muted" id="charCount"></span></h2>
+        <label class="btnlike small" style="cursor:pointer;margin:0" title="Importar backup JSON de ficha (cria personagem novo)">⬆ Importar ficha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCharacterJson(this)"></label>
         <button id="newCharBtn">＋ Novo personagem</button>
       </div><div id="charList" class="grid g2"></div></div>
     </div>
@@ -779,6 +828,7 @@ body.map-open .present-chip,body.map-open #encounterBanner{
   <section id="tab-campaigns" class="hidden">
     <div id="campHome">
       <div class="card"><div class="row"><h2 style="flex:1">Campanhas</h2>
+        <label class="btnlike small" style="cursor:pointer;margin:0" title="Importar backup JSON de campanha (cria campanha nova, você vira o mestre)">⬆ Importar campanha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCampaignJson(this)"></label>
         <button id="newCampBtn">＋ Nova campanha</button></div>
         <p class="muted">Cada campanha é uma pasta fechada. Toque numa pasta pra entrar nela: personagens, mapa, feed e os arquivos do mestre ficam lá dentro.</p>
         <div id="campList" class="camp-folders"></div>
@@ -865,6 +915,7 @@ body.map-open .present-chip,body.map-open #encounterBanner{
       <div class="row" id="diceBtns"></div>
       <label>Expressão (ex.: 2d6+3, 1d20+5)</label>
       <div class="row"><input id="expr" style="flex:1" placeholder="2d6+3"><button id="exprRoll">Rolar</button></div>
+      <div id="rollerMacros" style="margin-top:10px"></div>
       <div id="rollOut"></div>
     </div>
   </section>
@@ -882,6 +933,7 @@ body.map-open .present-chip,body.map-open #encounterBanner{
       <button data-mode="dis" onclick="setRollMode('dis')">Desvantagem</button>
     </div>
     <div class="free"><input id="trayExpr" placeholder="2d6+3" aria-label="Expressão de dados"><button id="trayRoll">Rolar</button></div>
+    <div id="trayMacros" aria-label="Macros de rolagem favorita"></div>
   </div>
 </div>
 <script src="library.js"></script>
@@ -890,6 +942,7 @@ body.map-open .present-chip,body.map-open #encounterBanner{
 <script src="progression.js"></script>
 <script src="class-details.js"></script>
 <script src="app.js"></script>
+<script src="macros-backup.js"></script>
 <script src="windows.js"></script>
 <script src="wizard.js"></script>
 <script src="map.js"></script>

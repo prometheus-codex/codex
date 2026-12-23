@@ -159,6 +159,7 @@ async function refresh() {
     <div class="row"><button class="small" onclick="openSheet(${ch.id})">Abrir ficha</button>
     <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(ch) ? 'Trocar foto' : 'Foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${ch.id}, this)"></label>
     ${portraitSrc(ch) ? `<button class="small ghost" onclick="portraitRemove(${ch.id})">Remover foto</button>` : ''}
+    <button class="small ghost" onclick="exportCharacterJson(${ch.id})" title="Baixar backup JSON desta ficha">⬇ JSON</button>
     <button class="small ghost" onclick="delChar(${ch.id})">Apagar</button></div></div></div>`).join('')
     : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
   const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
@@ -166,6 +167,7 @@ async function refresh() {
   if (openCampaignId) renderCampRoom();
   if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; if (window.__sheetBody) renderSheet(); } else if (current.npcSheet && window.__sheetBody) renderSheet(); }
   if (window.SheetWindows) SheetWindows.refreshChips();
+  if (window.renderTrayMacros) renderTrayMacros();
   if (me.isAdmin && $('tab-admin') && !$('tab-admin').classList.contains('hidden')) {
     loadAdminUsers().catch(() => {});
   }
@@ -231,7 +233,7 @@ function charForm(d, title, target, opts) {
       skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
       acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, acBonus: d.acBonus, hpMode: d.hpMode,
       lineage: d.lineage, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
-      concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration };
+      concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
     try {
       if (opts.npcCampaignId && window.GmPanel) {
         const r = opts.npcSheetId
@@ -261,7 +263,7 @@ $('pdfInput').onchange = async e => {
 };
 
 // ---------- Ficha ----------
-window.openSheet = id => { current = characters.find(c => c.id === id); showTray(!!current); restoreTray(); renderSheet(); $('sheet').scrollIntoView({ behavior: 'smooth' }); };
+window.openSheet = id => { current = characters.find(c => c.id === id); showTray(!!current); restoreTray(); if (window.renderTrayMacros) renderTrayMacros(); renderSheet(); $('sheet').scrollIntoView({ behavior: 'smooth' }); };
 async function saveCurrent() {
   if (!current || current.readonly) return;
   // Ficha completa de NPC salva na pasta da campanha (Escudo), não na conta.
@@ -553,6 +555,9 @@ function renderSheet() {
       <button class="small ghost" onclick="rest('short')">Descanso curto</button>
       <button class="small ghost" onclick="rest('long')">Descanso longo</button>
       <button class="small" onclick="levelUp()">Subir de nível</button>
+      <button class="small ghost" onclick="openMacroManager()">★ Macros</button>
+      <button class="small ghost" onclick="printSheet()" title="Vista limpa pra imprimir ou salvar em PDF pelo navegador">🖨 Imprimir / PDF</button>
+      ${!c.npcSheet && !c.readonly ? `<button class="small ghost" onclick="exportCharacterJson(${c.id})" title="Baixar backup JSON desta ficha">⬇ JSON</button>` : ''}
       <button class="small ghost" onclick="editSheet()">Editar</button></div>
     <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
       <div><p class="muted" style="margin:0">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}</p>
@@ -1047,6 +1052,7 @@ function renderCampRoom() {
       <div class="row">
         <button onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
         <button class="ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
+        <button class="ghost" onclick="exportCampaignJson(${c.id})" title="Baixar backup JSON da campanha (sem senhas; jogador baixa só o que vê)">⬇ Backup JSON</button>
         ${c.isOwner && c.mine === false ? '' : `<button class="ghost" onclick="delCampaign(${c.id})">${c.mine ? 'Apagar campanha' : 'Sair da campanha'}</button>`}
       </div>
       <h3>Meus personagens nesta campanha</h3>
@@ -1097,12 +1103,14 @@ function renderCampRoom() {
         <button type="submit">Enviar</button>
         <button type="button" class="ghost" onclick="if(window.RollHistory)RollHistory.openFull()">Histórico completo</button>
       </form>
+      <p class="muted" id="feedChatHint" style="margin:6px 0 0"></p>
       <div id="feed" class="feed" style="margin-top:10px"></div></div>`;
   if (keepPanel) $('gmPanel').replaceWith(keepPanel);
   if (c.isOwner) loadCampSheets(c.id).catch(() => {});
   if (oldPass && $('masterPass')) $('masterPass').value = oldPass;
   renderCampNote();
   if (window.WorldPanel) WorldPanel.mount(c.id, c.isOwner);
+  if (window.syncFeedChatHint) syncFeedChatHint();
   loadCampNotes().catch(() => {});
   loadFeed().catch(() => {});
 }

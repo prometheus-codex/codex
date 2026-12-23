@@ -60,6 +60,64 @@
     return { x, y, x2, y2 };
   }
 
+  // ---------- modelos de área + condições (helpers puros) ----------
+  // Medidas em quadrados (1 quadrado = 1,5 m). Cone/linha: origem na
+  // ponta/início, size = comprimento na direção de angle (graus); o cone
+  // abre como no D&D (largura na ponta = comprimento). Esfera/cilindro:
+  // origem no centro, size = raio (cilindro tem height = altura). Cubo:
+  // origem no centro, size = lado, girável por angle.
+  const TEMPLATE_DEFS = {
+    cone: { label: 'Cone', icon: '🔺', sizeName: 'comprimento', defSize: 6 },
+    sphere: { label: 'Esfera', icon: '⭕', sizeName: 'raio', defSize: 4 },
+    cube: { label: 'Cubo', icon: '⬛', sizeName: 'lado', defSize: 3 },
+    line: { label: 'Linha', icon: '➖', sizeName: 'comprimento', defSize: 12 },
+    cylinder: { label: 'Cilindro', icon: '🛢', sizeName: 'raio', defSize: 2 }
+  };
+  const CONDITION_ICONS = {
+    'Agarrado': '🪢', 'Amedrontado': '😱', 'Atordoado': '💫', 'Caído': '🛌',
+    'Cego': '🙈', 'Contido': '⛓️', 'Enfeitiçado': '💘', 'Envenenado': '🤢',
+    'Exausto': '😩', 'Incapacitado': '🚫', 'Inconsciente': '😴',
+    'Invisível': '👻', 'Paralisado': '🧊', 'Petrificado': '🗿', 'Surdo': '🙉'
+  };
+  const fmtNum = n => (Math.round(n * 10) / 10).toString().replace('.', ',');
+  function templateLabel(t) {
+    const def = TEMPLATE_DEFS[t.kind] || TEMPLATE_DEFS.sphere;
+    const m = q => fmtNum(q * 1.5) + ' m';
+    let core;
+    if (t.kind === 'line') core = def.label + ' ' + m(t.size) + '×' + m(t.width || 1) +
+      ' (' + fmtNum(t.size) + '×' + fmtNum(t.width || 1) + ' quad.)';
+    else if (t.kind === 'cylinder') core = def.label + ' raio ' + m(t.size) +
+      ' · alt. ' + m(t.height || 8) + ' (' + fmtNum(t.size) + ' · ' + fmtNum(t.height || 8) + ' quad.)';
+    else if (t.kind === 'sphere') core = def.label + ' raio ' + m(t.size) + ' (' + fmtNum(t.size) + ' quad.)';
+    else core = def.label + ' ' + m(t.size) + ' (' + fmtNum(t.size) + ' quad.)';
+    return (t.label ? t.label + ' · ' : '') + core;
+  }
+  // Ponto do mundo dentro do modelo? pad em px de mundo (folga do toque).
+  function pointInTemplate(t, w, cell, pad) {
+    pad = pad || 0;
+    const dx = w.x - t.x, dy = w.y - t.y;
+    const a = -(t.angle || 0) * Math.PI / 180;
+    const lx = dx * Math.cos(a) - dy * Math.sin(a);
+    const ly = dx * Math.sin(a) + dy * Math.cos(a);
+    const L = t.size * cell;
+    if (t.kind === 'sphere' || t.kind === 'cylinder') return Math.hypot(dx, dy) <= L + pad;
+    if (t.kind === 'cube') return Math.abs(lx) <= L / 2 + pad && Math.abs(ly) <= L / 2 + pad;
+    if (t.kind === 'line') return lx >= -pad && lx <= L + pad && Math.abs(ly) <= (t.width || 1) * cell / 2 + pad;
+    // cone: largura cresce com a distância (na ponta, largura = comprimento)
+    return lx >= -pad && lx <= L + pad && Math.abs(ly) <= Math.max(lx, 0) / 2 + pad;
+  }
+  // Alça de girar (cone/linha/cubo): um pouco além da ponta/borda, na
+  // direção de angle. Esfera/cilindro não giram (são redondos de cima).
+  function templateHandlePos(t, cell) {
+    if (t.kind === 'sphere' || t.kind === 'cylinder') return null;
+    const dist = (t.kind === 'cube' ? t.size / 2 : t.size) * cell + cell * 0.65;
+    const a = (t.angle || 0) * Math.PI / 180;
+    return { x: t.x + Math.cos(a) * dist, y: t.y + Math.sin(a) * dist };
+  }
+  function conditionIcons(conditions) {
+    return (conditions || []).filter(c => CONDITION_ICONS[c]).map(c => CONDITION_ICONS[c]);
+  }
+
   // ---------- render (um canvas, culling por viewport) ----------
   // view: {x,y} = mundo no canto superior esquerdo; scale = px de tela / px de mundo.
   function renderScene(ctx, scene, view, opts) {
@@ -117,8 +175,79 @@
       ctx.stroke();
     }
 
-    // Textos/notas
+    // Modelos de área (cone/esfera/cubo/linha/cilindro), sob os tokens
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const t of scene.templates || []) {
+      const L = t.size * cell;
+      if (!inView(t.x, t.y, L + cell * 2)) continue;
+      const cx = sx(t.x), cy = sy(t.y);
+      const a = (t.angle || 0) * Math.PI / 180;
+      const dirx = Math.cos(a), diry = Math.sin(a);
+      const selected = opts.selectedTemplateId === t.id;
+      ctx.beginPath();
+      if (t.kind === 'sphere' || t.kind === 'cylinder') {
+        ctx.arc(cx, cy, L * s, 0, Math.PI * 2);
+      } else if (t.kind === 'cube') {
+        const h = L / 2 * s, px = -diry, py = dirx;
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([u, v], i) => {
+          const X = cx + (dirx * u + px * v) * h, Y = cy + (diry * u + py * v) * h;
+          i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
+        });
+        ctx.closePath();
+      } else if (t.kind === 'line') {
+        const len = L * s, hw = (t.width || 1) * cell / 2 * s, px = -diry, py = dirx;
+        [[0, -1], [1, -1], [1, 1], [0, 1]].forEach(([u, v], i) => {
+          const X = cx + dirx * len * u + px * hw * v, Y = cy + diry * len * u + py * hw * v;
+          i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
+        });
+        ctx.closePath();
+      } else { // cone: meia-abertura atan(1/2) — largura na ponta = comprimento
+        const half = Math.atan(0.5), R = Math.hypot(L, L / 2) * s;
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, R, a - half, a + half);
+        ctx.closePath();
+      }
+      ctx.globalAlpha = 0.3; ctx.fillStyle = t.color || '#d62828'; ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = t.color || '#d62828'; ctx.lineWidth = selected ? 4 : 3;
+      ctx.stroke();
+      if (selected) { ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (t.kind === 'cylinder') { // círculo interno sugere o topo/altura
+        ctx.beginPath(); ctx.arc(cx, cy, L * s * 0.72, 0, Math.PI * 2);
+        ctx.setLineDash([6, 5]); ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+      }
+      ctx.fillStyle = t.color || '#d62828';
+      ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+      // rótulo de medida (m + quadrados) no miolo do modelo
+      const along = t.kind === 'cone' ? L * 0.58 : t.kind === 'line' ? L * 0.5 : 0;
+      const lx = cx + dirx * along * s, ly = cy + diry * along * s;
+      const label = templateLabel(t);
+      const fs = clamp(14 * s, 11, 18);
+      ctx.font = '700 ' + fs + 'px "Comic Neue", sans-serif';
+      const lw = ctx.measureText(label).width + 14;
+      ctx.fillStyle = 'rgba(255,246,216,.94)';
+      ctx.fillRect(lx - lw / 2, ly - fs * 0.8, lw, fs * 1.6);
+      ctx.strokeStyle = '#141414'; ctx.lineWidth = 2;
+      ctx.strokeRect(lx - lw / 2, ly - fs * 0.8, lw, fs * 1.6);
+      ctx.fillStyle = '#141414';
+      ctx.fillText(label, lx, ly);
+      // alça de girar do selecionado
+      if (selected) {
+        const hp = templateHandlePos(t, cell);
+        if (hp) {
+          ctx.strokeStyle = '#141414'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sx(hp.x), sy(hp.y)); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#ffd60a';
+          ctx.beginPath(); ctx.arc(sx(hp.x), sy(hp.y), 13, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#141414'; ctx.lineWidth = 2.5; ctx.stroke();
+          ctx.fillStyle = '#141414'; ctx.font = '700 15px sans-serif';
+          ctx.fillText('↻', sx(hp.x), sy(hp.y) + 1);
+        }
+      }
+    }
+
+    // Textos/notas
     for (const t of scene.texts) {
       if (!inView(t.x, t.y, 200)) continue;
       const fs = clamp(18 * s, 11, 30);
@@ -166,6 +295,21 @@
       ctx.fillRect(cx - nw / 2, cy + rr + 3, nw, nfs + 6);
       ctx.fillStyle = '#fff';
       ctx.fillText(t.name, cx, cy + rr + 3 + (nfs + 6) / 2);
+      // condições: fileira(s) de ícones sob o nome, sem cobrir o token
+      const condIcons = conditionIcons(t.conditions);
+      if (condIcons.length) {
+        const isz = clamp(17 * s, 13, 22), perRow = 6;
+        ctx.font = Math.round(isz * 0.92) + 'px sans-serif';
+        condIcons.forEach((icon, i) => {
+          const row = Math.floor(i / perRow);
+          const inRow = Math.min(perRow, condIcons.length - row * perRow);
+          const ix = cx + (i % perRow - (inRow - 1) / 2) * (isz + 3);
+          const iy = cy + rr + 3 + (nfs + 6) + 4 + isz / 2 + row * (isz + 3);
+          ctx.fillStyle = 'rgba(20,20,20,.78)';
+          ctx.beginPath(); ctx.arc(ix, iy, isz * 0.62, 0, Math.PI * 2); ctx.fill();
+          ctx.fillText(icon, ix, iy + 1);
+        });
+      }
       // barrinha de PV
       if (t.hpMax > 0 && t.hp != null) {
         const bw = rr * 2, frac = clamp(t.hp / t.hpMax, 0, 1);
@@ -236,7 +380,8 @@
     }
   }
 
-  const api_ = { clamp, planCompression, simplifyPoints, subtractRect, measureInfo, strokeBBox, renderScene };
+  const api_ = { clamp, planCompression, simplifyPoints, subtractRect, measureInfo, strokeBBox, renderScene,
+    TEMPLATE_DEFS, CONDITION_ICONS, templateLabel, pointInTemplate, templateHandlePos, conditionIcons };
   if (typeof module !== 'undefined' && module.exports) module.exports = api_;
   if (typeof document === 'undefined') return;
   window.CodexMap = api_;
@@ -249,11 +394,12 @@
     channelId: null, channelName: '', channels: [], activeChannelId: null,
     channelsVersion: 0, following: true, queueChannelId: null,
     ai: { style: 'masmorra', description: '', busy: false, preview: null, error: '' },
-    grid: { cell: 70, on: true }, tokens: [], fog: [], strokes: [], texts: [], pings: [],
+    grid: { cell: 70, on: true }, tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [],
     image: null, imageEl: null, characters: [],
     view: { x: 0, y: 0, scale: 1, w: 300, h: 300 },
     tool: 'token', color: COLORS[1], fogMode: 'cover', snap: true,
-    selectedId: null, queue: [], flushing: false, flushTimer: null,
+    tplKind: 'sphere', tplSize: 4, tplWidth: 1, tplHeight: 8, tplLabel: '', tplAngle: 0,
+    selectedId: null, selectedTemplateId: null, queue: [], flushing: false, flushTimer: null,
     pollTimer: null, dirty: true, raf: 0, pointers: new Map(),
     gesture: null, measure: null, fogPreview: null, draftStroke: null,
     pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null
@@ -306,6 +452,7 @@
         <button data-tool="fog"><span>🌫</span>Névoa</button>
         <button data-tool="draw"><span>✏️</span>Desenhar</button>
         <button data-tool="measure"><span>📏</span>Medir</button>
+        <button data-tool="area"><span>📐</span>Área</button>
         <button data-tool="ping"><span>📍</span>Ponteiro</button>
         <button data-tool="text"><span>💬</span>Texto</button>
       </div>`;
@@ -349,7 +496,7 @@
   function scene() {
     return {
       grid: M.grid, tokens: M.tokens, fog: M.fog, strokes: M.strokes,
-      texts: M.texts, pings: M.pings,
+      texts: M.texts, pings: M.pings, templates: M.templates,
       image: M.image ? { w: M.image.w, h: M.image.h, el: M.imageEl } : null
     };
   }
@@ -367,7 +514,8 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ensureTokenImages();
       renderScene(ctx, scene(), M.view, {
-        isOwner: M.isOwner, selectedId: M.selectedId, measure: M.measure,
+        isOwner: M.isOwner, selectedId: M.selectedId, selectedTemplateId: M.selectedTemplateId,
+        measure: M.measure,
         tokenImages: tokenImageCache,
         fogPreview: M.fogPreview, fogMode: M.fogMode, draftStroke: M.draftStroke, now
       });
@@ -498,7 +646,7 @@
     M.channelId = d.channelId; M.channelName = d.channelName || ''; M.channelHidden = !!d.channelHidden;
     updateChannels(d);
     M.grid = d.grid; M.tokens = d.tokens; M.fog = d.fog;
-    M.strokes = d.strokes; M.texts = d.texts;
+    M.strokes = d.strokes; M.texts = d.texts; M.templates = d.templates || [];
     const known = new Set(M.pings.map(p => p.id));
     for (const p of d.pings || []) if (!known.has(p.id)) { p.at = Date.now(); M.pings.push(p); } // anima a partir da chegada (polling atrasa)
     if (d.characters) M.characters = d.characters;
@@ -514,6 +662,7 @@
       }
     } else if (d.image) M.image = d.image;
     if (M.selectedId && !M.tokens.find(t => t.id === M.selectedId)) M.selectedId = null;
+    if (M.selectedTemplateId && !M.templates.find(t => t.id === M.selectedTemplateId)) M.selectedTemplateId = null;
     setStatus('sincronizado');
     renderPanel();
     requestDraw();
@@ -525,10 +674,10 @@
     const camp = (typeof campaigns !== 'undefined' ? campaigns : []).find(c => c.id === campaignId);
     M.campaignId = campaignId;
     M.campaignName = camp ? camp.name : 'Campanha';
-    M.version = 0; M.imageVersion = -1; M.queue = []; M.selectedId = null;
+    M.version = 0; M.imageVersion = -1; M.queue = []; M.selectedId = null; M.selectedTemplateId = null;
     M.channelId = null; M.channelName = ''; M.channels = []; M.activeChannelId = null;
     M.channelsVersion = 0; M.following = true; M.ai.preview = null; M.ai.error = ''; M.ai.busy = false;
-    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.image = null; M.imageEl = null;
+    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.image = null; M.imageEl = null;
     titleEl.textContent = 'Mapa · ' + M.campaignName;
     overlay.classList.remove('hidden');
     document.body.classList.add('map-open');
@@ -573,8 +722,8 @@
       } catch (e) { setStatus(e.message); }
     }
     M.channelId = channelId;
-    M.version = 0; M.imageVersion = -1; M.selectedId = null; M.panel = '';
-    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = [];
+    M.version = 0; M.imageVersion = -1; M.selectedId = null; M.selectedTemplateId = null; M.panel = '';
+    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = [];
     M.image = null; M.imageEl = null; M.ai.preview = null; M.ai.error = '';
     setStatus('carregando canal…');
     try {
@@ -721,7 +870,32 @@
     el.style.right = 'auto'; el.style.bottom = 'auto';
   }
   function panelKey(sel) {
-    return M.panel || (sel && (M.tool === 'token' || M.tool === 'hand') ? 'token:' + sel.id : M.tool);
+    if (M.panel) return M.panel;
+    if (M.tool === 'area') return 'area:' + (M.selectedTemplateId || 'novo');
+    return sel && (M.tool === 'token' || M.tool === 'hand') ? 'token:' + sel.id : M.tool;
+  }
+  function myId() { return (typeof me !== 'undefined' && me) ? me.id : null; }
+  function canEditTemplate(t) { return M.isOwner || (t && t.ownerId != null && t.ownerId === myId()); }
+  function canEditConditions(t) {
+    if (M.isOwner || (t.ownerId != null && t.ownerId === myId())) return true;
+    const ch = t.charId && M.characters.find(c => c.id === t.charId);
+    return !!(ch && ch.mine);
+  }
+  function conditionChipsHtml(t) {
+    const active = t.conditions || [];
+    const editable = canEditConditions(t);
+    const desc = (typeof RULES !== 'undefined' && RULES.CONDITIONS) || {};
+    const chips = Object.keys(CONDITION_ICONS).map(name =>
+      `<button class="small${active.includes(name) ? '' : ' ghost'}" ${editable ? '' : 'disabled'}
+        title="${esc(desc[name] || name)}" onclick="mapToggleCondition('${name}')">${CONDITION_ICONS[name]} ${name}</button>`).join('');
+    return `<div style="margin-top:8px"><span class="muted">Condições${editable ? '' : ' (só o mestre ou o dono do token marca)'}</span>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${chips}</div></div>`;
+  }
+  function templateAt(w) {
+    for (let i = M.templates.length - 1; i >= 0; i--) {
+      if (pointInTemplate(M.templates[i], w, M.grid.cell, 12 / M.view.scale)) return M.templates[i];
+    }
+    return null;
   }
   window.mapClosePanel = () => {
     if (M.panel) { M.panel = ''; renderPanel(); return; } // botão reabre
@@ -788,6 +962,43 @@
           ${M.image ? '<button class="small ghost" onclick="mapRemoveImage()">Remover imagem</button>' : ''}
           <span class="muted">a imagem é comprimida no celular (máx. 2048px) antes de enviar</span></div>`
         : '<p class="muted">Grade e imagem são do mestre; o encaixe é preferência sua.</p>'}`;
+    } else if (M.tool === 'area') {
+      const tpl = M.templates.find(t => t.id === M.selectedTemplateId) || null;
+      const cur = tpl || { kind: M.tplKind, size: M.tplSize, width: M.tplWidth,
+        height: M.tplHeight, label: M.tplLabel, color: M.color, angle: M.tplAngle };
+      const def = TEMPLATE_DEFS[cur.kind];
+      const editable = !tpl || canEditTemplate(tpl);
+      const kinds = Object.keys(TEMPLATE_DEFS).map(k =>
+        `<button class="small${cur.kind === k ? '' : ' ghost'}" onclick="mapTplKind('${k}')">${TEMPLATE_DEFS[k].icon} ${TEMPLATE_DEFS[k].label}</button>`).join(' ');
+      const numField = (field, label, val, max) =>
+        `<label style="margin:0">${label} <input type="number" min="0.5" max="${max}" step="0.5" value="${val}"
+          style="width:64px" ${editable ? '' : 'disabled'}
+          oninput="document.getElementById('mtpl-${field}-m').textContent='= '+(this.value*1.5).toString().replace('.',',')+' m'"
+          onchange="mapTplField('${field}',this.value)"> quad.
+          <span class="muted" id="mtpl-${field}-m">= ${fmtNum(val * 1.5)} m</span></label>`;
+      html = `<div class="row" style="flex-wrap:wrap">${kinds}</div>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap">
+          ${numField('size', def.sizeName, cur.size, 40)}
+          ${cur.kind === 'line' ? numField('width', 'largura', cur.width || 1, 10) : ''}
+          ${cur.kind === 'cylinder' ? numField('height', 'altura', cur.height || 8, 40) : ''}
+          <input placeholder="Nome (ex.: Bola de Fogo)" value="${esc(cur.label || '')}" maxlength="40"
+            style="flex:1;min-width:130px" ${editable ? '' : 'disabled'} onchange="mapTplField('label',this.value)">
+        </div>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap">${colorSwatches(cur.color, 'mapTplColor')}
+          ${cur.kind !== 'sphere' && cur.kind !== 'cylinder' && editable
+            ? `<button class="small ghost" onclick="mapTplRotate(-15)">⟲ 15°</button>
+               <button class="small ghost" onclick="mapTplRotate(15)">⟳ 15°</button>` : ''}
+          ${tpl
+            ? (editable ? '<button class="small ghost" onclick="mapTplDelete()">Apagar modelo</button>' : '')
+            : '<button class="small" onclick="mapTplPlaceCenter()">Colocar no centro</button>'}
+          <button class="small ghost" onclick="mapTplClear(false)">Apagar meus modelos</button>
+          ${M.isOwner ? '<button class="small ghost" onclick="mapTplClear(true)">Apagar todos</button>' : ''}
+        </div>
+        <p class="muted" style="margin:6px 0 0">${tpl
+          ? (editable ? 'Arraste o modelo pra mover' + (cur.kind === 'sphere' || cur.kind === 'cylinder' ? '.' : '; arraste a alça ↻ pra girar.')
+            : 'Modelo de outro jogador — só ele ou o mestre mexe/apaga. Toque numa área vazia pra colocar o seu.')
+          : 'Toque no mapa pra colocar o modelo (1 quadrado = 1,5 m); depois arraste pra mover' +
+            (cur.kind === 'sphere' || cur.kind === 'cylinder' ? '.' : ' e use a alça ↻ pra girar.')}</p>`;
     } else if (sel && (M.tool === 'token' || M.tool === 'hand')) {
       html = `<div class="map-panel-title">${esc(sel.name)}${sel.locked ? ' · travado' : ''}${sel.hidden ? ' · oculto' : ''}</div>
         <div class="row">
@@ -803,6 +1014,7 @@
           ${M.isOwner ? `<button class="small ghost" onclick="mapToggleTokenFlag('locked')">${sel.locked ? 'Destravar' : 'Travar'}</button>
           <button class="small ghost" onclick="mapToggleTokenFlag('hidden')">${sel.hidden ? 'Mostrar' : 'Esconder'}</button>` : ''}
           <button class="small ghost" onclick="mapDeleteToken()">Apagar</button></div>
+        ${conditionChipsHtml(sel)}
         ${M.isOwner && sel.monsterEn ? `<div class="row" style="margin-top:8px">
           <label class="btnlike small" style="cursor:pointer;margin:0">🖼 ${sel.imageId ? 'Trocar imagem do monstro' : 'Enviar imagem do monstro'}<input type="file" accept="image/*" class="hidden" onchange="mapMonsterImage('${sel.id}', this)"></label>
           ${sel.imageId ? `<button class="small ghost" onclick="mapMonsterImageRemove('${sel.id}')">Remover imagem</button>` : ''}
@@ -828,8 +1040,11 @@
     if (html && M.panelDismissed === panelKey(sel)) html = '';
     if (html) {
       const titles = { ai: '✨ Mapa IA', add: '♟ Novo token', settings: '⚙️ Grade e mapa',
-        fog: '🌫 Névoa', draw: '✏️ Desenhar', measure: '📏 Medir', ping: '📍 Ponteiro', text: '💬 Texto' };
+        fog: '🌫 Névoa', draw: '✏️ Desenhar', measure: '📏 Medir', area: '📐 Modelo de área',
+        ping: '📍 Ponteiro', text: '💬 Texto' };
+      const selTpl = M.tool === 'area' && M.templates.find(t => t.id === M.selectedTemplateId);
       const title = M.panel ? (titles[M.panel] || 'Mapa')
+        : selTpl ? '📐 ' + templateLabel(selTpl)
         : (sel && (M.tool === 'token' || M.tool === 'hand') ? '♟ ' + sel.name : (titles[M.tool] || 'Mapa'));
       html = `<div class="map-panel-head"><span aria-hidden="true">⠿</span>
         <span class="map-panel-title">${esc(title)}</span>
@@ -919,6 +1134,93 @@
     M.fog = [];
     queueOp({ type: 'fog.clear' });
     requestDraw();
+  };
+  window.mapToggleCondition = name => {
+    const t = M.tokens.find(x => x.id === M.selectedId);
+    if (!t || !CONDITION_ICONS[name] || !canEditConditions(t)) return;
+    const conds = (t.conditions || []).slice();
+    const i = conds.indexOf(name);
+    if (i >= 0) conds.splice(i, 1); else conds.push(name);
+    t.conditions = conds;
+    queueOp({ type: 'token.update', id: t.id, patch: { conditions: conds } });
+    renderPanel(); requestDraw();
+  };
+  // ---------- modelos de área: criar/editar ----------
+  function placeTemplate(w) {
+    const p = snapPos(w, 1);
+    const tpl = {
+      id: uid('a'), kind: M.tplKind, x: p.x, y: p.y, angle: M.tplAngle,
+      size: M.tplSize, width: M.tplWidth, height: M.tplHeight,
+      color: M.color, label: M.tplLabel, ownerId: myId()
+    };
+    M.templates.push(tpl);
+    M.selectedTemplateId = tpl.id; M.panelDismissed = '';
+    queueOp({ type: 'template.add', template: tpl });
+    renderPanel(); requestDraw();
+    return tpl;
+  }
+  window.mapTplPlaceCenter = () => placeTemplate(centerWorld());
+  window.mapTplKind = kind => {
+    if (!TEMPLATE_DEFS[kind]) return;
+    const tpl = M.templates.find(t => t.id === M.selectedTemplateId);
+    if (tpl && canEditTemplate(tpl)) {
+      tpl.kind = kind;
+      queueOp({ type: 'template.update', id: tpl.id, patch: { kind } });
+    } else {
+      M.selectedTemplateId = null;
+      M.tplKind = kind; M.tplSize = TEMPLATE_DEFS[kind].defSize;
+    }
+    renderPanel(); requestDraw();
+  };
+  window.mapTplColor = c => {
+    const tpl = M.templates.find(t => t.id === M.selectedTemplateId);
+    if (tpl && canEditTemplate(tpl)) {
+      tpl.color = c;
+      queueOp({ type: 'template.update', id: tpl.id, patch: { color: c } });
+    } else M.color = c;
+    renderPanel(); requestDraw();
+  };
+  window.mapTplField = (field, value) => {
+    const tpl = M.templates.find(t => t.id === M.selectedTemplateId);
+    const patch = {};
+    if (field === 'label') patch.label = String(value || '').slice(0, 40);
+    else {
+      const max = field === 'width' ? 10 : 40;
+      patch[field] = clamp(parseFloat(String(value).replace(',', '.')) || 0.5, 0.5, max);
+    }
+    if (tpl && canEditTemplate(tpl)) {
+      Object.assign(tpl, patch);
+      queueOp({ type: 'template.update', id: tpl.id, patch });
+    } else if (!tpl) {
+      if (field === 'size') M.tplSize = patch.size;
+      else if (field === 'width') M.tplWidth = patch.width;
+      else if (field === 'height') M.tplHeight = patch.height;
+      else if (field === 'label') M.tplLabel = patch.label;
+    }
+    renderPanel(); requestDraw();
+  };
+  window.mapTplRotate = deg => {
+    const tpl = M.templates.find(t => t.id === M.selectedTemplateId);
+    if (tpl && canEditTemplate(tpl)) {
+      tpl.angle = ((tpl.angle + deg) % 360 + 360) % 360;
+      queueOp({ type: 'template.move', id: tpl.id, x: tpl.x, y: tpl.y, angle: tpl.angle });
+    } else if (!tpl) M.tplAngle = ((M.tplAngle + deg) % 360 + 360) % 360;
+    renderPanel(); requestDraw();
+  };
+  window.mapTplDelete = () => {
+    const tpl = M.templates.find(t => t.id === M.selectedTemplateId);
+    if (!tpl || !canEditTemplate(tpl)) return;
+    M.templates = M.templates.filter(t => t.id !== tpl.id);
+    M.selectedTemplateId = null;
+    queueOp({ type: 'template.remove', id: tpl.id });
+    renderPanel(); requestDraw();
+  };
+  window.mapTplClear = all => {
+    if (!confirm(all ? 'Apagar TODOS os modelos de área do mapa?' : 'Apagar os seus modelos de área?')) return;
+    M.templates = all && M.isOwner ? [] : M.templates.filter(t => t.ownerId !== myId());
+    if (!M.templates.find(t => t.id === M.selectedTemplateId)) M.selectedTemplateId = null;
+    queueOp({ type: 'templates.clear', all: !!all });
+    renderPanel(); requestDraw();
   };
   window.mapClearStrokes = all => {
     M.strokes = all ? [] : M.strokes; // servidor decide o que é "meu"; realinha no poll
@@ -1023,8 +1325,11 @@
   }
   function tokenSheetFooter(t) {
     const mine = typeof me !== 'undefined' && me && t.ownerId === me.id;
-    if (!M.isOwner && !mine) return '';
-    return `<div class="row" style="margin-top:10px">
+    const conds = (t.conditions || []).filter(c => CONDITION_ICONS[c]);
+    const condHtml = conds.length
+      ? `<p style="margin:8px 0 0"><b>Condições:</b> ${conds.map(c => CONDITION_ICONS[c] + ' ' + esc(c)).join(' · ')}</p>` : '';
+    if (!M.isOwner && !mine) return condHtml;
+    return condHtml + `<div class="row" style="margin-top:10px">
       <button class="small ghost" onclick="mapEditToken('${t.id}')">✏️ Editar token</button>
       ${M.isOwner && (t.monsterEn || t.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${t.id}')">${t.revealed ? '🙈 Esconder ficha dos jogadores' : '👁 Revelar ficha pros jogadores'}</button>` : ''}
       ${M.isOwner && t.monsterEn ? `<label class="btnlike small" style="cursor:pointer;margin:0">🖼 ${t.imageId ? 'Trocar imagem do monstro' : 'Enviar imagem do monstro'}<input type="file" accept="image/*" class="hidden" onchange="mapMonsterImage('${t.id}', this)"></label>
@@ -1227,6 +1532,26 @@
       requestDraw();
       return;
     }
+    if (tool === 'area') {
+      const selTpl = M.templates.find(t => t.id === M.selectedTemplateId);
+      const hp = selTpl && canEditTemplate(selTpl) ? templateHandlePos(selTpl, M.grid.cell) : null;
+      if (hp && Math.hypot(w.x - hp.x, w.y - hp.y) <= 30 / M.view.scale) {
+        M.gesture = { kind: 'tplRotate', id: selTpl.id };
+        return;
+      }
+      const hit = templateAt(w);
+      if (hit) {
+        M.selectedTemplateId = hit.id; M.panelDismissed = '';
+        M.gesture = { kind: 'template', id: hit.id, dx: hit.x - w.x, dy: hit.y - w.y,
+          moved: false, px, py, warned: false };
+        renderPanel(); requestDraw();
+        return;
+      }
+      const tpl = placeTemplate(w); // toque em área vazia coloca e já dá pra arrastar
+      M.gesture = { kind: 'template', id: tpl.id, dx: tpl.x - w.x, dy: tpl.y - w.y,
+        moved: false, px, py, warned: false };
+      return;
+    }
     if (tool === 'fog') {
       if (!M.isOwner) { M.gesture = { kind: 'pan', px, py, viewX: M.view.x, viewY: M.view.y }; return; }
       M.gesture = { kind: 'fog', start: w };
@@ -1315,6 +1640,34 @@
         w: Math.abs(w.x - g.start.x), h: Math.abs(w.y - g.start.y)
       };
       requestDraw();
+    } else if (g.kind === 'template') {
+      const tpl = M.templates.find(x => x.id === g.id);
+      if (!tpl) return;
+      if (!canEditTemplate(tpl)) {
+        if (!g.warned) { g.warned = true; setStatus('modelo de outro jogador — só ele ou o mestre mexe'); }
+        return;
+      }
+      if (!g.moved && Math.hypot(px - g.px, py - g.py) <= 8) return;
+      tpl.x = w.x + g.dx; tpl.y = w.y + g.dy; g.moved = true;
+      const now = Date.now();
+      if (now - M.lastMoveSent > 700) {
+        M.lastMoveSent = now;
+        queueOp({ type: 'template.move', id: tpl.id, x: tpl.x, y: tpl.y, angle: tpl.angle });
+      }
+      requestDraw();
+    } else if (g.kind === 'tplRotate') {
+      const tpl = M.templates.find(x => x.id === g.id);
+      if (!tpl || !canEditTemplate(tpl)) return;
+      let deg = Math.atan2(w.y - tpl.y, w.x - tpl.x) * 180 / Math.PI;
+      if (M.snap) deg = Math.round(deg / 15) * 15; // encaixa de 15 em 15°
+      tpl.angle = ((deg % 360) + 360) % 360;
+      g.moved = true;
+      const now = Date.now();
+      if (now - M.lastMoveSent > 700) {
+        M.lastMoveSent = now;
+        queueOp({ type: 'template.move', id: tpl.id, x: tpl.x, y: tpl.y, angle: tpl.angle });
+      }
+      requestDraw();
     }
   }
   function onPointerUp(e) {
@@ -1355,6 +1708,19 @@
         M.fogPreview = null;
       } else if (g.kind === 'measure') {
         // mantém a medição na tela até trocar de ferramenta
+      } else if (g.kind === 'template' && g.moved) {
+        const tpl = M.templates.find(x => x.id === g.id);
+        if (tpl && canEditTemplate(tpl)) {
+          const p = snapPos(tpl, 1);
+          tpl.x = p.x; tpl.y = p.y;
+          queueOp({ type: 'template.move', id: tpl.id, x: tpl.x, y: tpl.y, angle: tpl.angle });
+        }
+      } else if (g.kind === 'tplRotate' && g.moved) {
+        const tpl = M.templates.find(x => x.id === g.id);
+        if (tpl && canEditTemplate(tpl)) {
+          queueOp({ type: 'template.move', id: tpl.id, x: tpl.x, y: tpl.y, angle: tpl.angle });
+          renderPanel();
+        }
       }
     }
     if (M.pendingRemote && !M.queue.length) { const d = M.pendingRemote; M.pendingRemote = null; applyRemote(d); }

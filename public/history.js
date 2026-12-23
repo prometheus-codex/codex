@@ -6,6 +6,13 @@
 // painel e botão de abrir o histórico completo pra ler tudo.
 (function () {
   var panel, listEl, titleEl, latestEl, toggleBtn, composerEl, inputEl, sendBtn;
+  var targetEl, npcWrapEl, npcCheckEl, npcNameEl, npcListEl;
+  // Sussurro/NPC: destinatário escolhido ('' = toda a mesa) e falar
+  // como NPC (só mestre). Quem filtra de verdade é o servidor — aqui é
+  // só a escolha; sussurro de terceiros nem chega neste cliente.
+  var chatTarget = '', asNpc = false;
+  var participants = [], meIsOwner = false, meIsParticipant = false, npcNames = [];
+  var participantsFor = undefined, participantsAt = 0;
   var knownIds = null;
   var freshUntil = {};
   var clearedUpTo = 0;
@@ -24,17 +31,30 @@
       return c ? c.name : null;
     } catch (e) { return null; }
   }
+  function myName() { try { return (me && me.username) || ''; } catch (e) { return ''; } }
   function who(r) {
+    if (r.asNpc) return (r.npcName || r.characterName || 'NPC') + ' (NPC)';
     return r.characterName
       ? r.characterName + (r.username && r.username !== r.characterName ? ' (' + r.username + ')' : '')
       : (r.username || 'alguém');
   }
+  function whisperLabel(r) {
+    if (!r.whisper) return '';
+    return r.whisperToName && r.whisperToName === myName()
+      ? '🤫 sussurro pra você'
+      : '🤫 sussurro pra ' + (r.whisperToName || 'alguém');
+  }
   function itemHtml(r, fresh) {
     var when = new Date(r.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     if (r.kind === 'chat') {
-      return '<div class="rh-item rh-chat' + (fresh ? ' rh-new' : '') + '" data-roll-id="' + r.id + '">' +
-        '<span class="rh-chat-icon" aria-hidden="true">💬</span>' +
-        '<span class="rh-body"><b>' + esc(who(r)) + '</b> ' +
+      var badges = '';
+      if (r.asNpc) badges += ' <span class="feat-badge">🎭 NPC</span>';
+      if (r.whisper) badges += ' <span class="feat-badge on">' + esc(whisperLabel(r)) + '</span>';
+      return '<div class="rh-item rh-chat' + (fresh ? ' rh-new' : '') + '" data-roll-id="' + r.id + '"' +
+        (r.whisper ? ' style="background:#e9e2ff;border-style:dashed"' : '') + '>' +
+        '<span class="rh-chat-icon" aria-hidden="true">' +
+        (r.whisper ? '🤫' : r.asNpc ? '🎭' : '💬') + '</span>' +
+        '<span class="rh-body"><b>' + esc(who(r)) + '</b>' + badges + ' ' +
         '<span class="muted">' + when + '</span><br>' + esc(r.text) + '</span></div>';
     }
     return '<div class="rh-item' + (fresh ? ' rh-new' : '') + '" data-roll-id="' + r.id + '">' +
@@ -79,6 +99,17 @@
         '<button class="small ghost rh-clear" id="rhClear" title="Limpar só a sua vista (não apaga do servidor)">Limpar vista</button>' +
       '</div>' +
       '<div class="rh-list" id="rhList"></div>' +
+      '<div id="rhChatOpts" class="rh-composer" style="flex-wrap:wrap;align-items:center;' +
+        'padding:6px 8px 0;border-top:none">' +
+        '<select id="rhTarget" aria-label="Pra quem enviar" style="flex:1;min-width:140px">' +
+          '<option value="">💬 Toda a mesa</option></select>' +
+        '<span id="rhNpcWrap" style="display:none;gap:6px;flex-wrap:wrap;align-items:center">' +
+          '<label style="display:inline;font-weight:normal;margin:0">' +
+            '<input type="checkbox" id="rhAsNpc" style="width:auto"> 🎭 Falar como NPC</label>' +
+          '<input id="rhNpcName" list="rhNpcNames" maxlength="60" placeholder="Nome do NPC" ' +
+            'style="width:130px" disabled><datalist id="rhNpcNames"></datalist>' +
+        '</span>' +
+      '</div>' +
       '<form class="rh-composer" id="rhComposer">' +
         '<input id="rhInput" maxlength="1000" autocomplete="off" placeholder="Escrever pra mesa...">' +
         '<button type="submit" id="rhSend">Enviar</button>' +
@@ -92,6 +123,19 @@
     composerEl = panel.querySelector('#rhComposer');
     inputEl = panel.querySelector('#rhInput');
     sendBtn = panel.querySelector('#rhSend');
+    targetEl = panel.querySelector('#rhTarget');
+    npcWrapEl = panel.querySelector('#rhNpcWrap');
+    npcCheckEl = panel.querySelector('#rhAsNpc');
+    npcNameEl = panel.querySelector('#rhNpcName');
+    npcListEl = panel.querySelector('#rhNpcNames');
+    targetEl.onchange = function () { chatTarget = targetEl.value; syncComposer(); };
+    npcCheckEl.onchange = function () {
+      asNpc = npcCheckEl.checked;
+      npcNameEl.disabled = !asNpc;
+      if (asNpc) npcNameEl.focus();
+      syncComposer();
+    };
+    npcNameEl.oninput = syncComposer;
     toggleBtn.onclick = function () {
       var open = panel.classList.toggle('open');
       document.body.classList.toggle('history-open', open);
@@ -116,6 +160,73 @@
     };
   }
 
+  function syncComposer() {
+    if (!inputEl) return;
+    var cid = campId();
+    inputEl.disabled = !cid;
+    sendBtn.disabled = !cid;
+    if (targetEl) targetEl.disabled = !cid || !meIsParticipant;
+    inputEl.placeholder = !cid ? 'Entre numa campanha pra conversar'
+      : asNpc && chatTarget ? 'Sussurrar como ' + (npcNameEl.value.trim() || 'NPC') + ' pra ' + chatTarget + '...'
+      : asNpc ? 'Falar como ' + (npcNameEl.value.trim() || 'NPC') + ' pra mesa...'
+      : chatTarget ? '🤫 Sussurrar pra ' + chatTarget + ' (só vocês dois veem)...'
+      : 'Escrever pra mesa...';
+    // O composer do feed da sala herda esta seleção (sendChat): avisa a
+    // tela pra rotular placeholder/aviso de lá com o mesmo destino.
+    if (window.syncFeedChatHint) syncFeedChatHint();
+  }
+  function renderChatOpts() {
+    if (!targetEl) return;
+    var opts = '<option value="">💬 Toda a mesa</option>';
+    if (meIsParticipant) {
+      opts += participants.filter(function (p) { return !p.mine; }).map(function (p) {
+        var label = '🤫 ' + p.username + (p.isOwner ? ' (mestre)' : '') +
+          (p.characters && p.characters.length ? ' — ' + p.characters.join(', ') : '');
+        return '<option value="' + esc(p.username) + '"' +
+          (chatTarget === p.username ? ' selected' : '') + '>' + esc(label) + '</option>';
+      }).join('');
+    }
+    if (!participants.some(function (p) { return p.username === chatTarget && !p.mine; })) {
+      chatTarget = '';
+    }
+    targetEl.innerHTML = opts;
+    targetEl.value = chatTarget;
+    // Falar como NPC: só aparece pro dono/admin da campanha (o servidor
+    // confere de novo ao enviar).
+    npcWrapEl.style.display = meIsOwner ? 'flex' : 'none';
+    if (!meIsOwner && asNpc) { asNpc = false; npcCheckEl.checked = false; npcNameEl.disabled = true; }
+    npcListEl.innerHTML = npcNames.map(function (n) {
+      return '<option value="' + esc(n) + '">';
+    }).join('');
+    syncComposer();
+  }
+  function loadParticipants(force) {
+    var cid = campId();
+    if (!cid || !loggedIn()) {
+      if (participantsFor !== null) {
+        participantsFor = null; participants = []; meIsOwner = false;
+        meIsParticipant = false; npcNames = []; chatTarget = '';
+        renderChatOpts();
+      }
+      return;
+    }
+    if (!force && participantsFor === cid && Date.now() - participantsAt < 15000) return;
+    participantsFor = cid; participantsAt = Date.now();
+    api('/api/chat/participants?campaignId=' + cid).then(function (r) {
+      if (campId() !== cid) return;
+      // Só redesenha os controles se algo mudou (não fecha o seletor
+      // na mão de quem está escolhendo o destinatário).
+      var sig = cid + ':' + JSON.stringify(r);
+      if (sig === loadParticipants._sig) return;
+      loadParticipants._sig = sig;
+      participants = r.participants || [];
+      meIsOwner = !!r.meIsOwner;
+      meIsParticipant = !!r.meIsParticipant;
+      npcNames = r.npcNames || [];
+      renderChatOpts();
+    }).catch(function () {});
+  }
+
   function sendChat(text) {
     var cid = campId();
     if (!cid) return Promise.reject(new Error('Entre numa campanha pra conversar com a mesa.'));
@@ -123,7 +234,16 @@
     try {
       if (current && (current.campaignIds || []).includes(cid)) characterName = current.name;
     } catch (e) {}
-    return api('/api/chat', { campaignId: cid, text: text, characterName: characterName })
+    var payload = { campaignId: cid, text: text, characterName: characterName };
+    if (chatTarget) payload.whisperTo = chatTarget;
+    if (asNpc) {
+      payload.asNpc = true;
+      payload.npcName = npcNameEl ? npcNameEl.value.trim() : '';
+      if (!payload.npcName) {
+        return Promise.reject(new Error('Informe o nome do NPC pra falar como ele.'));
+      }
+    }
+    return api('/api/chat', payload)
       .then(function (r) { refresh(true); return r; });
   }
 
@@ -161,7 +281,7 @@
     if (visible.length) {
       var top = visible[0];
       latestEl.textContent = top.kind === 'chat'
-        ? '💬 ' + who(top) + ': ' + top.text
+        ? (top.whisper ? '🤫 ' : top.asNpc ? '🎭 ' : '💬 ') + who(top) + ': ' + top.text
         : top.total + ' · ' + top.characterName + ' · ' + top.label;
     } else latestEl.textContent = 'nenhuma ainda';
     var fresh = {}, now = Date.now();
@@ -175,10 +295,7 @@
     if (Object.keys(fresh).length) {
       panel.classList.remove('rh-flash'); void panel.offsetWidth; panel.classList.add('rh-flash');
     }
-    var cid = campId();
-    inputEl.disabled = !cid;
-    sendBtn.disabled = !cid;
-    inputEl.placeholder = cid ? 'Escrever pra mesa...' : 'Entre numa campanha pra conversar';
+    syncComposer();
   }
 
   function refresh(force) {
@@ -188,7 +305,12 @@
     if (fetching && !force) return;
     fetching = true;
     var cid = campId();
-    if (cid !== lastCampaign) { lastCampaign = cid; knownIds = null; }
+    if (cid !== lastCampaign) {
+      lastCampaign = cid; knownIds = null;
+      chatTarget = ''; asNpc = false;
+      if (npcCheckEl) { npcCheckEl.checked = false; npcNameEl.disabled = true; }
+      loadParticipants(true);
+    } else loadParticipants(false);
     api('/api/rolls' + (cid ? '?campaignId=' + cid : ''))
       .then(function (r) { render(r.rolls || []); })
       .catch(function () {})
@@ -198,7 +320,12 @@
   window.RollHistory = {
     refresh: function () { refresh(true); },
     sendChat: sendChat,
-    openFull: openFull
+    openFull: openFull,
+    // Seleção atual de sussurro/NPC (o composer do feed herda a mesma).
+    chatState: function () {
+      return { target: chatTarget, asNpc: asNpc,
+        npcName: npcNameEl ? npcNameEl.value.trim() : '' };
+    }
   };
   build();
   refresh(true);
