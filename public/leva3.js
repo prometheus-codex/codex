@@ -123,7 +123,7 @@
   ].join('\n');
 
   // ---------- constantes de regras ----------
-  var HB_KINDS = { spell: '✨ Magia', item: '🎒 Item', feat: '⭐ Talento', 'class': '🧬 Classe' };
+  var HB_KINDS = { spell: '✨ Magia', item: '🎒 Item', feat: '⭐ Talento', 'class': '🧬 Classe', species: '🧝 Raça/Espécie' };
   var STD_CLASSES = ['Artífice', 'Bárbaro', 'Bardo', 'Bruxo', 'Clérigo', 'Druida', 'Feiticeiro',
     'Guerreiro', 'Ladino', 'Mago', 'Monge', 'Paladino', 'Patrulheiro'];
   var CASTER = { 'Bardo': 'full', 'Clérigo': 'full', 'Druida': 'full', 'Feiticeiro': 'full', 'Mago': 'full',
@@ -251,6 +251,11 @@
     } else if (it.kind === 'feat') {
       if (d.prerequisite) parts.push('pré-requisito: ' + d.prerequisite);
       if (d.category) parts.push(d.category);
+    } else if (it.kind === 'species') {
+      if (d.size) parts.push('tamanho ' + d.size);
+      if (d.speed) parts.push('deslocamento ' + d.speed);
+      if (d.darkvision) parts.push('visão no escuro ' + d.darkvision);
+      if (d.lineage) parts.push('linhagem: ' + d.lineage);
     } else if (it.kind === 'class') {
       if (d.hitDie) parts.push('dado de vida d' + d.hitDie);
       if (d.ability) parts.push('atributo: ' + d.ability);
@@ -265,7 +270,7 @@
   }
   function homebrewHtml() {
     var chars = gChars(), tc = targetChar();
-    var kindTabs = [['', 'Tudo'], ['spell', '✨ Magias'], ['item', '🎒 Itens'], ['feat', '⭐ Talentos'], ['class', '🧬 Classes']]
+    var kindTabs = [['', 'Tudo'], ['spell', '✨ Magias'], ['item', '🎒 Itens'], ['feat', '⭐ Talentos'], ['class', '🧬 Classes'], ['species', '🧝 Raças/Espécies']]
       .map(function (t) {
         return '<button type="button" class="small' + (S.hbKind === t[0] ? '' : ' ghost') +
           '" data-l3="hb-kind" data-kind="' + t[0] + '">' + t[1] + '</button>';
@@ -308,6 +313,8 @@
         (shared.length ? '<span class="l3-badge">📁 ' + E(shared.join(', ')) + '</span>' : '') +
         (hbSummary(it) ? '<div><b>' + E(hbSummary(it)) + '</b></div>' : '') +
         (it.description ? '<p class="l3-desc">' + E(it.description) + '</p>' : '') +
+        (it.kind === 'species' && it.data && it.data.traits
+          ? '<p class="l3-desc"><b>Traços:</b> ' + E(it.data.traits) + '</p>' : '') +
         '<div class="l3-row">' +
         (it.kind === 'class'
           ? '<button type="button" class="small" data-l3="hb-to-multi" data-id="' + E(it.id) + '">⚔️ Usar na multiclasse</button>'
@@ -337,6 +344,17 @@
     } else if (d.kind === 'feat') {
       specific = hbField('Pré-requisito', '<input data-hb-data="prerequisite" value="' + E(data.prerequisite || '') + '" placeholder="Força 13+, nível 4...">') +
         hbField('Categoria', '<input data-hb-data="category" value="' + E(data.category || '') + '" placeholder="geral, origem...">');
+    } else if (d.kind === 'species') {
+      specific = hbField('Tamanho', '<select data-hb-data="size">' +
+          ['Miúdo', 'Pequeno', 'Médio', 'Grande', 'Enorme'].map(function (s) {
+            return '<option' + ((data.size || 'Médio') === s ? ' selected' : '') + '>' + s + '</option>';
+          }).join('') + '</select>') +
+        hbField('Deslocamento', '<input data-hb-data="speed" value="' + E(data.speed || '9 m') + '" placeholder="9 m">') +
+        hbField('Visão no escuro', '<input data-hb-data="darkvision" value="' + E(data.darkvision || '') + '" placeholder="18 m (vazio = não tem)">') +
+        hbField('Linhagem (opcional)', '<input data-hb-data="lineage" value="' + E(data.lineage || '') + '" placeholder="ex.: do Abismo">') +
+        '<div style="grid-column:1/-1"><label>Traços da raça/espécie</label>' +
+        '<textarea data-hb-data="traits" rows="3" placeholder="Um traço por linha. Ex.: Resistência a fogo; Garras (1d6 cortante)...">' +
+        E(data.traits || '') + '</textarea></div>';
     } else if (d.kind === 'class') {
       specific = hbField('Dado de vida', '<select data-hb-data="hitDie">' +
           [6, 8, 10, 12].map(function (n) {
@@ -425,6 +443,25 @@
         (d.prerequisite ? ' (pré-requisito: ' + d.prerequisite + ')' : '') +
         (it.description ? ': ' + it.description : '');
       ch.features = (ch.features ? ch.features.replace(/\s+$/, '') + '\n' : '') + note;
+    } else if (it.kind === 'species') {
+      ch.species = it.name;
+      ch.lineage = d.lineage || '';
+      if (d.speed) ch.speed = d.speed;
+      ch.speciesHomebrew = { name: it.name, size: d.size || '', speed: d.speed || ch.speed || '',
+        darkvision: d.darkvision || '', lineage: d.lineage || '',
+        traits: d.traits || '', description: it.description || '' };
+      var block = '[Espécie homebrew]\n🧝 ' + it.name +
+        (d.lineage ? ' (' + d.lineage + ')' : '') +
+        (d.size ? ' · tamanho ' + d.size : '') +
+        (d.speed ? ' · deslocamento ' + d.speed : '') +
+        (d.darkvision ? ' · visão no escuro ' + d.darkvision : '') +
+        (d.traits ? '\nTraços: ' + d.traits : '') +
+        (it.description ? '\n' + it.description : '') +
+        '\n[/Espécie homebrew]';
+      ch.features = String(ch.features || '')
+        .replace(/\[Espécie homebrew\][\s\S]*?\[\/Espécie homebrew\]\n?/, '')
+        .replace(/\s+$/, '');
+      ch.features = (ch.features ? ch.features + '\n' : '') + block;
     } else return;
     await apiCall('/api/characters/update', { id: ch.id, data: ch });
     var cur = gCurrent();

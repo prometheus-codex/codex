@@ -449,7 +449,7 @@ function charForm(d, title, target, opts) {
     <div><label>Nome</label><input id="f_name" value="${esc(d.name||'')}"></div>
     <div><label>Classe</label><select id="f_class">${CLASSES.map(c=>`<option ${c===d.className?'selected':''}>${c}</option>`).join('')}</select></div>
     <div><label>Subclasse (3º nível)</label><input id="f_sub" value="${esc(d.subclass||'')}" placeholder="opcional"></div>
-    <div><label>Espécie</label><select id="f_species">${SPECIES.map(c=>`<option ${c===d.species?'selected':''}>${c}</option>`).join('')}</select></div>
+    <div><label>Espécie</label><select id="f_species">${(SPECIES.includes(d.species) || !d.species ? SPECIES : [d.species, ...SPECIES]).map(c=>`<option ${c===d.species?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
     <div><label>Antecedente</label><select id="f_bg">${BACKGROUNDS.map(c=>`<option ${c===d.background?'selected':''}>${c}</option>`).join('')}</select></div>
     <div><label>Nível</label><input id="f_level" type="number" min="1" max="20" value="${d.level||1}"></div>
     <div><label>Alinhamento</label><input id="f_align" value="${esc(d.alignment||'')}"></div>
@@ -476,7 +476,7 @@ function charForm(d, title, target, opts) {
       feats: $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean),
       skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
       acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, acBonus: d.acBonus, hpMode: d.hpMode,
-      lineage: d.lineage, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
+      lineage: d.lineage, speciesHomebrew: d.speciesHomebrew, speed: d.speed, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
       concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
     try {
       if (opts.npcCampaignId && window.GmPanel) {
@@ -820,6 +820,7 @@ function renderSheet() {
     </div></div>
     <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
       <div class="sheet-head-body"><p class="muted" style="margin:0">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}</p>
+      ${c.speciesHomebrew ? `<p class="muted" style="margin:4px 0 0">🧝 ${esc(c.speciesHomebrew.name)}${c.speciesHomebrew.size ? ' · tamanho ' + esc(c.speciesHomebrew.size) : ''}${c.speciesHomebrew.darkvision ? ' · visão no escuro ' + esc(c.speciesHomebrew.darkvision) : ''}${c.speciesHomebrew.traits ? '<br><b>Traços:</b> ' + esc(c.speciesHomebrew.traits) : ''}</p>` : ''}
       <div class="row" style="margin-top:6px">
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
       </div></div></div>
