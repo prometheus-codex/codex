@@ -3,6 +3,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
 let adminUsers = []; // aba ADM (só a conta admin recebe do servidor)
 let adminCampaigns = []; // todas as campanhas do site (só ADM)
+let adminServerTime = null; // relógio do servidor p/ "visto há X" sem erro de fuso
 let openCampaignId = null; // pasta de campanha aberta (sala); null = só as pastas
 let campNotes = null, campNoteKind = 'private', campNoteDrafts = {}, campNoteTimer = null;
 let trueStrike = { armed: false, type: 'radiante', charId: null }; // Golpe Certeiro armado p/ próximo ataque+dano
@@ -80,6 +81,35 @@ async function api(path, body) {
   return data;
 }
 
+// Presença: heartbeat leve a cada 25s, só com a aba visível e interação
+// recente (clique/tecla/toque/rolagem nos últimos 90s). É isso que mantém
+// o sinal verde na aba ADM e o Escudo do mestre aberto; aba parada não
+// manda nada, então presença apaga em ~2 min e o escudo tranca após 1h.
+let lastInteraction = Date.now(), presenceTimer = null, lastHeartbeat = 0;
+function sendHeartbeat(force) {
+  if (!me || document.hidden) return;
+  const now = Date.now();
+  if (!force && now - lastInteraction > 90000) return;
+  if (!force && now - lastHeartbeat < 10000) return;
+  lastHeartbeat = now;
+  api('/api/presence/heartbeat', { active: true }).catch(() => {});
+}
+function startPresence() {
+  lastInteraction = Date.now();
+  sendHeartbeat(true);
+  if (presenceTimer) return;
+  ['pointerdown', 'keydown', 'touchstart', 'wheel', 'input', 'scroll'].forEach(ev =>
+    addEventListener(ev, () => {
+      const wasIdle = Date.now() - lastInteraction > 90000;
+      lastInteraction = Date.now();
+      if (wasIdle) sendHeartbeat();
+    }, { passive: true, capture: true }));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { lastInteraction = Date.now(); sendHeartbeat(true); }
+  });
+  presenceTimer = setInterval(() => sendHeartbeat(), 25000);
+}
+
 async function boot() {
   const d = await api('/api/me');
   if (d.username) { me = d; showApp(); }
@@ -99,6 +129,15 @@ async function showApp() {
   $('who').textContent = me.username + (me.isAdmin ? ' (admin)' : '');
   // Aba ADM só existe na tela da conta admin.
   if ($('adminTabBtn')) $('adminTabBtn').classList.toggle('hidden', !me.isAdmin);
+  startPresence();
+  // Aba ADM aberta: presença atualiza sozinha a cada 20s.
+  if (me.isAdmin && !window.__adminPresenceTimer) {
+    window.__adminPresenceTimer = setInterval(() => {
+      if (!document.hidden && $('tab-admin') && !$('tab-admin').classList.contains('hidden')) {
+        loadAdminUsers().catch(() => {});
+      }
+    }, 20000);
+  }
   await refresh();
   renderLibrary('');
 }
@@ -1023,7 +1062,7 @@ function renderCampRoom() {
         <button onclick="masterLogin(${c.id})">🔓 Entrar como mestre</button>
       </div>
       <p class="err" id="masterLoginErr"></p>
-      ${c.gmPasswordSet ? '<p class="muted">O desbloqueio vale por 30 minutos.</p>'
+      ${c.gmPasswordSet ? '<p class="muted">Depois de entrar, o escudo fica aberto enquanto você estiver usando o site — só tranca após 1 hora sem mexer em nada.</p>'
         : '<p class="muted">Você ainda não definiu uma senha: entre e defina uma nas configurações do escudo pra proteger seus arquivos.</p>'}
     </div>` : ''}
     <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
@@ -1174,8 +1213,10 @@ window.loadAdminUsers = async () => {
   if (!me || !me.isAdmin) return;
   const d = await api('/api/admin/users');
   adminUsers = d.users || [];
+  adminServerTime = d.serverTime || Date.now();
   if ($('adminTotals')) $('adminTotals').textContent =
-    d.totals.users + ' usuário(s) · ' + d.totals.characters + ' ficha(s) · ' + d.totals.campaigns + ' campanha(s)';
+    d.totals.users + ' usuário(s) · ' + (d.totals.online || 0) + ' online agora · ' +
+    d.totals.characters + ' ficha(s) · ' + d.totals.campaigns + ' campanha(s)';
   renderAdminUsers();
   const c = await api('/api/admin/campaigns');
   adminCampaigns = c.campaigns || [];
@@ -1214,17 +1255,32 @@ window.adminOpenCampaign = async id => {
     enterCampaign(id);
   } catch (e) { alert(e.message); }
 };
+// Sinal de presença (só ADM): verde = logado e mexendo agora; cinza =
+// offline, com há quanto tempo foi visto pela última vez.
+window.presenceHtml = u => {
+  if (u.online) return '<span class="presence"><span class="presence-dot on" aria-hidden="true"></span>online agora</span>';
+  if (!u.lastSeenAt) return '<span class="presence"><span class="presence-dot" aria-hidden="true"></span>offline · ainda não acessou</span>';
+  const ago = Math.max(0, (adminServerTime || Date.now()) - u.lastSeenAt);
+  const min = Math.floor(ago / 60000), h = Math.floor(min / 60), d = Math.floor(h / 24);
+  const txt = ago < 60000 ? 'há menos de 1 min'
+    : min < 60 ? 'há ' + min + ' min'
+    : h < 24 ? 'há ' + h + 'h' + (min % 60 ? ' ' + (min % 60) + 'min' : '')
+    : d === 1 ? 'há 1 dia' : 'há ' + d + ' dias';
+  return '<span class="presence"><span class="presence-dot" aria-hidden="true"></span>offline · visto ' + txt + '</span>';
+};
 window.renderAdminUsers = () => {
   const box = $('adminUsers'); if (!box) return;
   const q = (($('adminSearch') || {}).value || '').trim().toLowerCase();
   const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const nq = norm(q);
   const list = adminUsers.filter(u => !nq || norm(u.username).includes(nq) ||
-    u.characters.some(ch => norm(ch.name).includes(nq) || norm(ch.className).includes(nq)));
+    u.characters.some(ch => norm(ch.name).includes(nq) || norm(ch.className).includes(nq)))
+    .slice().sort((a, b) => (b.online - a.online) || (b.isAdmin - a.isAdmin) ||
+      a.username.localeCompare(b.username, 'pt-BR'));
   box.innerHTML = list.length ? list.map(u => `
     <div class="card" style="margin:10px 0">
       <div class="row"><h3 style="flex:1;margin:0">${esc(u.username)}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</h3>
-      <span class="muted">${u.characters.length} ficha(s)</span></div>
+      ${presenceHtml(u)}<span class="muted">${u.characters.length} ficha(s)</span></div>
       <p class="muted">${u.campaignsOwned.length ? 'Mestre de: ' + u.campaignsOwned.map(c => esc(c.name)).join(', ') + '. ' : ''}${u.campaignsJoined.length ? 'Jogando em: ' + u.campaignsJoined.map(c => esc(c.name)).join(', ') + '.' : ''}</p>
       ${u.characters.length ? u.characters.map(ch => `
       <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
@@ -1254,8 +1310,18 @@ let libFilter2 = ''; // segundo filtro (escola da magia, tipo do monstro)
 let libLimit = 120; // quantas linhas mostrar (botão "mostrar mais")
 const LIB_TAB_LABEL = { '': 'Tudo', 'Espécie': 'Raças', 'Classe': 'Classes', 'Item': 'Itens', 'Talento': 'Talentos', 'Antecedente': 'Antecedentes', 'Magia': 'Magias', 'Monstro': 'Monstros', 'Regra': 'Regras' };
 const libNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-function libIndex(e) { if (!e._ix) e._ix = libNorm(e.pt) + '|' + libNorm(e.en) + '|' + libNorm(e.parent) + '|' + libNorm(e.tag)
-  + (e.cat === 'Magia' && typeof spellDetailFor === 'function' ? '|' + libNorm(spellDetailFor(e.en)) : ''); return e; }
+function libIndex(e) { if (!e._ix) { e._ix = libNorm(e.pt) + '|' + libNorm(e.en) + '|' + libNorm(e.parent) + '|' + libNorm(e.tag)
+  + (e.cat === 'Magia' && typeof spellDetailFor === 'function' ? '|' + libNorm(spellDetailFor(e.en)) : '');
+  if (e.cat === 'Classe' && typeof CLASS_DETAILS !== 'undefined' && CLASS_DETAILS[e.pt]) {
+    const d = CLASS_DETAILS[e.pt];
+    e._ix += '|' + libNorm(d.role + ' ' + d.overview + ' ' + (d.notes || []).join(' '))
+      + '|' + libNorm(PROGRESSION.featuresUpTo(e.pt, 20).map(f => f.name + ' ' + f.desc).join(' '));
+  }
+  if (e.cat === 'Subclasse' && typeof SUBCLASS_DETAILS !== 'undefined') {
+    const d = SUBCLASS_DETAILS[e.parent + '|' + e.pt];
+    if (d) e._ix += '|' + libNorm(d.overview + ' ' + d.spells + ' '
+      + Object.values(d.features).flat().map(([n, x]) => n + ' ' + x).join(' '));
+  } } return e; }
 LIB.forEach(libIndex);
 let libDataPromise = null;
 function loadLibData() {
@@ -1286,7 +1352,9 @@ function libRow(e, showCat) {
   const lvl = e.cat === 'Magia' && e.tag ? (e.tag.startsWith('Truque') ? 0 : parseInt(e.tag, 10) || 1) : null;
   const det = e.cat === 'Magia' && typeof spellDetailFor === 'function' ? spellDetailFor(e.en) || spellDetailFor(e.pt) : '';
   return `<div class="skill"><span><b>${esc(e.cat === 'Magia' ? (libNorm(e.pt) === libNorm(e.en) ? e.pt : e.pt + ' · ' + e.en) : e.pt)}</b>${e.cat === 'Magia' ? '' : ` <span class="muted">(${esc(e.en)})</span>`}${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}${e.tag ? ` <span class="libcat">${esc(e.tag)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span>${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
-    <span class="row"><a href="${e.url}" target="_blank" rel="noopener">5etools</a>
+    <span class="row">${e.cat === 'Classe' ? `<button class="small" onclick="openClassDetail('${esc(e.pt)}')">📖 Abrir classe</button>`
+      : e.cat === 'Subclasse' ? `<button class="small" onclick="openClassDetail('${esc(e.parent)}','${esc(e.pt)}')">📖 Abrir</button>` : ''}
+    <a href="${e.url}" target="_blank" rel="noopener">5etools</a>
     ${canAdd ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt).replace(/'/g, "\\'")}','${e.cat}'${e.parent ? `,'${esc(e.parent)}'` : ''}${lvl !== null ? `,${lvl}` : ''})">+ ficha</button>` : ''}</span></div>`;
 }
 function renderLibFilter() {
@@ -1340,6 +1408,97 @@ function monsterPowerBand(e) {
   if (cr <= 20) return 'ND 17 a 20 · ameaça lendária';
   return 'ND 21+ · ameaça mítica';
 }
+
+// ---------- Página completa da classe (Biblioteca → Classes) ----------
+let libDetail = null; // {cls, sub} quando uma classe está aberta para leitura
+window.openClassDetail = (cls, sub) => { libDetail = { cls, sub: sub || '' }; renderLibrary(''); 
+  const el = $('libResults'); if (el) el.scrollIntoView({ block: 'start' }); };
+window.closeClassDetail = () => { libDetail = null; renderLibrary($('libSearch').value.trim()); };
+function classDetailHtml(clsPt, focusSub) {
+  const entry = LIB.find(e => e.cat === 'Classe' && e.pt === clsPt);
+  const d = (typeof CLASS_DETAILS !== 'undefined' && CLASS_DETAILS[clsPt]) || {};
+  const c = RULES.CLASSES[clsPt] || {};
+  const fake = { abilities: { str:16, dex:16, con:16, int:16, wis:16, cha:16 } };
+  const subs = LIB.filter(e => e.cat === 'Subclasse' && e.parent === clsPt);
+  const subLevels = [...new Set(subs.flatMap(su => {
+    const sd = SUBCLASS_DETAILS[clsPt + '|' + su.pt];
+    return sd ? Object.keys(sd.features).map(Number) : [];
+  }))].sort((a, b) => a - b);
+  const fact = (k, v) => v ? `<div class="stat" style="cursor:default;text-align:left"><span>${esc(k)}</span><b style="font-size:17px;font-family:inherit">${esc(v)}</b></div>` : '';
+  const skillsTxt = c.skillList ? 'Escolha ' + c.skills + ': ' + c.skillList.join(', ') : 'Escolha ' + c.skills + ' perícias quaisquer';
+  const equipTxt = (c.equip || []).map((opt, i) => 'Opção ' + 'AB'[i] + ': ' + opt.join(', ')).join(' · ');
+  let html = `<p><button class="small ghost" onclick="closeClassDetail()">← Voltar à biblioteca</button></p>
+    <h2 style="margin:4px 0">${esc(clsPt)} <span class="muted">· ${esc(entry ? entry.en : '')}</span></h2>
+    <p><b>${esc(d.role || '')}</b></p><p>${esc(d.overview || '')}</p>
+    <div class="grid g2">
+      ${fact('Dado de vida', 'd' + c.die + ' (PV no 1º nível: ' + c.die + ' + Constituição; depois média ' + (Math.floor(c.die / 2) + 1) + ' ou rolagem, + Constituição)')}
+      ${fact('Atributo principal', d.primary)}
+      ${fact('Resistências', (c.saves || []).map(k => RULES.AB_PT[k]).join(' e '))}
+      ${fact('Armaduras', c.armor)}${fact('Armas', c.weapons)}${fact('Ferramentas', d.tools)}
+      ${fact('Perícias', skillsTxt)}${fact('Equipamento inicial', equipTxt)}
+      ${fact('Multiclasse', d.multiclass)}
+    </div>`;
+  if (d.spellcasting) html += `<h3>Conjuração</h3><p>${esc(d.spellcasting)}</p>`;
+  if (d.notes && d.notes.length) html += '<h3>Escala e regras da classe</h3><ul>'
+    + d.notes.map(n => `<li>${esc(n)}</li>`).join('') + '</ul>';
+  // Tabela de progressão 1–20
+  const caster = !!c.cast;
+  html += `<h3>Tabela de progressão (níveis 1–20)</h3><div class="classtable-wrap"><table class="classtable">
+    <thead><tr><th>Nível</th><th>Prof.</th><th>Características</th><th>Recursos</th><th>Escala</th>${caster ? '<th>Truques</th><th>Preparadas</th><th>Espaços de magia</th>' : ''}</tr></thead><tbody>`;
+  for (let level = 1; level <= 20; level++) {
+    const feats = PROGRESSION.featuresForLevel(clsPt, level)
+      .filter(([n]) => !n.startsWith('Característica de subclasse')).map(([n]) => n);
+    if (subLevels.includes(level) && level !== 3) feats.push('Subclasse ↓');
+    const resources = (c.resources ? c.resources(level, fake) : [])
+      .map(r => r.name + ': ' + r.max + ' (' + (r.reset === 'short' ? 'descanso curto' : 'descanso longo') + ')').join(' · ') || '—';
+    html += `<tr><td><b>${level}º</b></td><td>+${RULES.profForLevel(level)}</td>
+      <td>${esc(feats.join(', ') || '—')}</td><td>${esc(resources)}</td>
+      <td>${esc(classScalingText(clsPt, level))}</td>
+      ${caster ? `<td>${c.cantrips ? c.cantrips(level) : 0}</td><td>${c.prepared ? c.prepared(level, fake) : '—'}</td><td>${esc(classSlotsText(clsPt, level))}</td>` : ''}</tr>`;
+  }
+  html += `</tbody></table></div>
+    <p class="muted">Preparadas calculadas com atributo de conjuração 16 (+3) quando a fórmula depende dele; ajuste pelo seu modificador. “Subclasse ↓” indica nível com habilidade da subclasse, detalhada abaixo.</p>`;
+  // Habilidades da classe nível a nível
+  html += '<h3>Habilidades da classe, nível a nível</h3>';
+  for (let level = 1; level <= 20; level++) {
+    const feats = PROGRESSION.featuresForLevel(clsPt, level)
+      .filter(([n]) => !n.startsWith('Característica de subclasse'));
+    if (!feats.length) continue;
+    html += `<h4>${level}º nível</h4>` + feats.map(([n, x]) =>
+      `<p style="margin:4px 0"><b>${esc(n)}.</b> ${esc(x)}</p>`).join('');
+  }
+  // Catálogos de escolha da classe
+  const catalog = (title, rows) => rows && rows.length
+    ? `<h3>${esc(title)}</h3>` + rows.map(([n, x]) => `<p style="margin:4px 0"><b>${esc(n)}.</b> ${esc(x)}</p>`).join('') : '';
+  if (['Guerreiro', 'Paladino', 'Patrulheiro'].includes(clsPt))
+    html += catalog('Estilos de Luta (escolha da classe)', PROGRESSION.FIGHTING_STYLES);
+  if (clsPt === 'Clérigo') html += catalog('Ordem Divina (1º nível)', [['Protetor', 'Proficiência com armaduras pesadas e armas marciais.'], ['Taumaturgo', 'Um truque de clérigo extra e soma Sabedoria em Arcanismo e Religião.']]);
+  if (clsPt === 'Druida') html += catalog('Ordem Primal (1º nível)', [['Mago', 'Um truque de druida extra e soma Sabedoria em Arcanismo e Natureza.'], ['Guardião', 'Proficiência com armaduras médias e armas marciais.']]);
+  if (clsPt === 'Bruxo') html += catalog('Invocações Místicas (catálogo completo)',
+    PROGRESSION.INVOCATIONS.map(([n, x, min]) => [n, x + (min > 1 ? ' Requer ' + min + 'º nível de bruxo.' : '')]));
+  if (clsPt === 'Feiticeiro') html += catalog('Metamagia (catálogo completo)', PROGRESSION.METAMAGIC);
+  // Subclasses com todas as habilidades
+  html += '<h3>Subclasses</h3>';
+  html += subs.map(su => {
+    const sd = SUBCLASS_DETAILS[clsPt + '|' + su.pt] || { overview: su.summary, spells: '', features: {} };
+    const lvls = Object.keys(sd.features).sort((a, b) => a - b);
+    return `<details class="libsub" ${focusSub === su.pt ? 'open' : ''}>
+      <summary><b>${esc(su.pt)}</b> <span class="muted">(${esc(su.en)})</span></summary>
+      <div class="libsub-body"><p>${esc(sd.overview)}</p>
+      ${sd.spells ? `<p><b>Magias sempre preparadas:</b> ${esc(sd.spells)}</p>` : ''}
+      ${clsPt === 'Guerreiro' && su.pt === 'Mestre de Batalha' ? catalog('Manobras (catálogo completo)', PROGRESSION.MANEUVERS) : ''}
+      ${lvls.map(l => `<h4>${l}º nível</h4>` + sd.features[l].map(([n, x]) =>
+        `<p style="margin:4px 0"><b>${esc(n)}.</b> ${esc(x)}</p>`).join('')).join('')}
+      <p class="row"><a href="${su.url}" target="_blank" rel="noopener">5etools</a>
+      ${current ? `<button class="small ghost" onclick="addFromLib('${esc(su.pt)}','Subclasse','${esc(clsPt)}')">+ ficha</button>` : ''}</p>
+      </div></details>`;
+  }).join('');
+  html += `<p class="muted">Resumos próprios completos em português, com os números e efeitos. Texto de referência no
+    <a href="${entry ? entry.url : '#'}" target="_blank" rel="noopener">5etools</a>.</p>
+    <p><button class="small ghost" onclick="closeClassDetail()">← Voltar à biblioteca</button>
+    ${current ? `<button class="small" onclick="addFromLib('${esc(clsPt)}','Classe')">+ ficha (${esc(clsPt)})</button>` : ''}</p>`;
+  return html;
+}
 function renderLibrary(q) {
   const nq = libNorm(q);
   const match = e => (!nq || e._ix.includes(nq))
@@ -1352,8 +1511,11 @@ function renderLibrary(q) {
     b.innerHTML = esc(LIB_TAB_LABEL[t] || t) + `<span class="count">${n}</span>`;
     b.classList.toggle('on', t === libTab);
   });
-  $('libHint').textContent = (libTab ? 'Buscando em ' + LIB_TAB_LABEL[libTab] + '. ' : 'Buscando em tudo. ')
-    + 'Nomes traduzidos, o que faz e os números (dano, alcance, duração) aqui; texto completo pelo link do 5etools.';
+  $('libHint').textContent = libDetail
+    ? 'Lendo a classe completa: habilidades nível a nível, tabela de progressão e subclasses.'
+    : (libTab ? 'Buscando em ' + LIB_TAB_LABEL[libTab] + '. ' : 'Buscando em tudo. ')
+    + 'Nomes traduzidos, o que faz e os números (dano, alcance, duração) aqui; nas Classes, abra para ler tudo nível a nível.';
+  if (libDetail) { $('libResults').innerHTML = classDetailHtml(libDetail.cls, libDetail.sub); return; }
   if (libTab === 'Classe') {
     // 13 classes, subclasses agrupadas e expansíveis dentro de cada classe
     const groups = LIB.filter(e => e.cat === 'Classe').map(cls => {
@@ -1428,11 +1590,11 @@ window.addFromLib = async (name, cat, parent, level) => {
   await saveCurrent(); alert(name + ' aplicado à ficha de ' + current.name + '.');
 };
 let libSearchTimer = null;
-$('libSearch').oninput = e => { clearTimeout(libSearchTimer); const v = e.target.value.trim(); libLimit = 120;
+$('libSearch').oninput = e => { clearTimeout(libSearchTimer); const v = e.target.value.trim(); libLimit = 120; libDetail = null;
   libSearchTimer = setTimeout(() => renderLibrary(v), 120); };
 if ($('libFilter')) $('libFilter').onchange = e => { libFilter = e.target.value; libLimit = 120; renderLibrary($('libSearch').value.trim()); };
 if ($('libFilter2')) $('libFilter2').onchange = e => { libFilter2 = e.target.value; libLimit = 120; renderLibrary($('libSearch').value.trim()); };
-document.querySelectorAll('#libTabs button').forEach(b => b.onclick = () => { libTab = b.dataset.libtab; libFilter = ''; libFilter2 = ''; libLimit = 120; renderLibrary($('libSearch').value.trim()); });
+document.querySelectorAll('#libTabs button').forEach(b => b.onclick = () => { libTab = b.dataset.libtab; libFilter = ''; libFilter2 = ''; libLimit = 120; libDetail = null; renderLibrary($('libSearch').value.trim()); });
 // Primeira abertura da Biblioteca carrega os dados grandes sob demanda.
 document.querySelectorAll('.tabs button').forEach(b => {
   if (b.dataset.tab !== 'library') return;
