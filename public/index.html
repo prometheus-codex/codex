@@ -2184,14 +2184,14 @@ details.hint p{margin:6px 0 2px;max-width:62ch}
 </div></details></header>
 
 <section id="authCard" class="card">
-  <h2>Entrar</h2>
+  <h2>Entrar ou criar conta</h2>
   <div class="grid g2">
-    <div><label>Login</label><input id="authUser" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next"></div>
-    <div><label>Senha</label><input id="authPass" type="password" autocomplete="current-password" enterkeyhint="go"></div>
+    <div><label for="authUser">Login livre (sem email)</label><input id="authUser" type="text" name="username" maxlength="40" placeholder="ex.: corvo.negro_07" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next"></div>
+    <div><label for="authPass">Senha</label><input id="authPass" type="password" name="password" autocomplete="current-password" enterkeyhint="go"></div>
   </div>
   <p class="err" id="authErr"></p>
   <div class="row"><button id="loginBtn">Entrar</button><button id="registerBtn" class="ghost">Criar conta</button></div>
-  <p class="muted">Até 5 personagens por conta, com campanhas e rolagens salvas.</p>
+  <p class="muted">Pra criar conta, escolha qualquer nome de usuário (letras, números, ponto, hífen ou underline) e uma senha — não pedimos email. Até 5 personagens por conta, com campanhas e rolagens salvas.</p>
 </section>
 
 <main id="app" class="hidden">
