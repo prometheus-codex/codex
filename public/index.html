@@ -480,7 +480,13 @@ body.map-open .win-body{padding-bottom:210px}
   background:#fff;color:var(--ink);border:2px solid var(--ink);border-radius:999px;padding:1px 10px}
 .rh-chev{display:none;font-size:18px}
 .rh-clear{flex:none;background:#fff}
-.rh-list{overflow-y:auto;padding:8px}
+.rh-list{overflow-y:auto;padding:8px;flex:1;min-height:0}
+.rh-chat{background:var(--yellow-soft,#fff3bf)}
+.rh-chat-icon{flex:none;font-size:20px;line-height:1.2}
+.rh-composer{display:flex;gap:6px;padding:8px;border-top:4px solid var(--ink);background:var(--panel)}
+.rh-composer input{flex:1;min-width:0}
+.rh-full-card{width:min(94vw,640px);display:flex;flex-direction:column}
+.rh-full-list{overflow-y:auto;min-height:0;padding-right:2px}
 .rh-item{display:flex;gap:9px;align-items:flex-start;background:#fff;border:3px solid var(--ink);
   border-radius:5px;box-shadow:3px 3px 0 var(--ink);padding:7px 9px;margin:0 0 8px}
 .rh-total{flex:none;font-family:Bangers,"Arial Black",sans-serif;font-size:24px;line-height:1;
@@ -569,6 +575,27 @@ body.map-open .win-body{padding-bottom:210px}
 .notes-tabs button{opacity:.65}
 .notes-tabs button.on{opacity:1;background:var(--yellow);color:var(--ink)}
 #campNoteText{min-height:180px;resize:vertical}
+.world-cat{margin:18px 0 8px}
+.world-topic{margin:10px 0}
+.world-topic h3{margin-top:0}
+.world-hidden{opacity:.75;border-style:dashed}
+.world-badge{font-size:12px;background:var(--ink);color:#fff;border-radius:999px;padding:1px 9px;vertical-align:middle}
+.world-img{display:block;max-width:100%;max-height:420px;border:3px solid var(--ink);border-radius:6px;margin:8px 0}
+.world-editor label{display:block;margin-top:10px}
+.present-overlay{position:fixed;inset:0;z-index:400;background:rgba(20,12,40,.72);
+  display:flex;align-items:center;justify-content:center;padding:14px}
+.present-card{background:var(--paper,#fff8e7);color:var(--ink);border:4px solid var(--ink);
+  border-radius:8px;box-shadow:var(--shadow);max-width:min(94vw,760px);max-height:92vh;
+  overflow:auto;padding:14px;animation:presentPop .18s ease-out}
+@keyframes presentPop{from{transform:scale(.92);opacity:0}to{transform:scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){.present-card{animation:none}}
+.present-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.present-img{display:block;width:100%;max-height:70vh;object-fit:contain;
+  border:3px solid var(--ink);border-radius:6px;background:#111}
+.present-caption{font-size:17px;margin:10px 2px 4px}
+.present-chip{position:fixed;left:12px;bottom:12px;z-index:400}
+.present-chip button{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px}
+.present-chip img{width:40px;height:40px;object-fit:cover;border:2px solid var(--ink);border-radius:4px}
 @media(max-width:640px){
   .camp-folders{grid-template-columns:1fr;gap:12px}
   .create-options{grid-template-columns:1fr}
@@ -700,6 +727,14 @@ body.map-open .win-body{padding-bottom:210px}
       <p class="muted" id="adminTotals"></p>
       <div id="adminUsers"></div>
     </div>
+    <div class="card"><h2>📁 Todas as campanhas do site</h2>
+      <p class="muted">Separadas aqui pra você acompanhar: entrar numa campanha alheia abre a sala
+      completa (escudo, anotação em conjunto, World Building, mapas) sem você virar membro
+      e sem nenhuma marca pros outros. A anotação privada de cada jogador continua só dele.</p>
+      <div class="row"><input id="adminCampSearch" placeholder="Buscar campanha, mestre ou jogador..." style="flex:1"
+        oninput="renderAdminCampaigns()"></div>
+      <div id="adminCampaigns"></div>
+    </div>
   </section>
 
   <section id="tab-roller" class="hidden">
@@ -736,6 +771,8 @@ body.map-open .win-body{padding-bottom:210px}
 <script src="map.js"></script>
 <script src="history.js"></script>
 <script src="gm.js"></script>
+<script src="world.js"></script>
+<script src="present.js"></script>
 </body>
 </html>
 </style>
