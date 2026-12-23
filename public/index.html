@@ -1668,6 +1668,142 @@ html[data-theme="neon"] .theme-option.on{outline-color:var(--pink)}
   .screen-head{gap:8px}
   .screen-head h2{flex:1 1 180px;min-width:min(100%,180px)}
 }
+
+/* ===== Mapa limpo no celular: barra de cima em gaveta =====
+   No PC a barra continua fixa. No celular ela sai do fluxo (o canvas
+   ocupa a tela até o dock), recolhe pra cima e sobra só a abinha
+   "🗺 Mapa" pendurada no topo pra puxar; aberta, desce sobre o mapa
+   com tudo organizado em grade e rola por dentro se precisar. */
+.map-topbar{flex:none;position:relative;z-index:45}
+.map-top-tab{display:none}
+.map-dock{position:relative}
+/* Abinha da campanha: largura e respiro garantidos, nunca cortada
+   na borda (hover/active não desfazem o translateY de centralização). */
+.campaign-drawer-tab{
+  left:env(safe-area-inset-left,0px);margin-left:0;
+  width:44px;min-width:44px;flex:none;overflow:visible;
+  font-family:var(--font-body);font-weight:700;letter-spacing:.02em;
+  text-transform:none;line-height:1.1;
+}
+.campaign-drawer-tab>span{flex:none;white-space:nowrap;line-height:1.1}
+.campaign-drawer-tab:hover,.campaign-drawer-tab:focus-visible,
+.campaign-drawer-tab:active{transform:translateY(-50%)}
+@media(max-width:760px){
+  /* Gaveta de cima sobreposta: fechada não ocupa altura nenhuma. */
+  .map-topbar{
+    position:absolute;top:0;left:0;right:0;height:0;
+    pointer-events:none;z-index:45;
+  }
+  #mapTopTab{
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    position:absolute;top:env(safe-area-inset-top,0px);left:50%;z-index:2;
+    transform:translateX(-50%);pointer-events:auto;
+    min-width:118px;min-height:40px;padding:7px 14px 6px;
+    background:var(--yellow);color:var(--ink);
+    border:3px solid var(--ink);border-top:0;border-radius:0 0 14px 14px;
+    box-shadow:0 4px 0 rgba(20,20,20,.45);
+    font-family:var(--font-body);font-size:15px;font-weight:700;
+    letter-spacing:.02em;text-transform:none;line-height:1.1;
+    touch-action:none;user-select:none;-webkit-user-select:none;
+  }
+  #mapTopTab:hover,#mapTopTab:focus-visible{transform:translateX(-50%)}
+  #mapTopTab:active{transform:translateX(-50%) translateY(1px)}
+  #mapTopTab .map-top-chev{font-size:14px;line-height:1}
+  #mapTop{
+    position:absolute;top:0;left:0;right:0;
+    display:grid;align-items:center;gap:8px;
+    grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-areas:"back title status" "channel channel channel" "btns btns btns";
+    padding:calc(52px + env(safe-area-inset-top,0px)) 10px 12px;
+    max-height:max(200px,calc(100dvh - var(--history-h) - var(--map-dock-h) - var(--tray-h) - 12px));
+    overflow-y:auto;overscroll-behavior:contain;
+    border-bottom:4px solid var(--ink);border-radius:0 0 16px 16px;
+    box-shadow:0 12px 26px rgba(20,20,20,.45);
+    transform:translateY(-105%);visibility:hidden;pointer-events:none;
+    transition:transform .24s ease,visibility 0s linear .24s;
+  }
+  .map-topbar.open #mapTop{
+    transform:translateY(0);visibility:visible;pointer-events:auto;
+    transition:transform .24s ease,visibility 0s;
+  }
+  .map-topbar.dragging #mapTop{transition:none}
+  #mapTop #mapBack{grid-area:back;min-height:42px;padding-inline:10px;white-space:nowrap}
+  #mapTop .map-title{
+    grid-area:title;min-width:0;font-size:18px;line-height:1.15;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  #mapTop .map-status{
+    grid-area:status;max-width:118px;font-size:12px;padding:2px 8px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  #mapTop .map-channel-box{
+    grid-area:channel;display:flex;flex-wrap:wrap;gap:6px;min-width:0;
+  }
+  #mapTop .map-channel-box select{
+    flex:1 1 168px;width:auto;max-width:none;min-height:44px;
+  }
+  #mapTop .map-channel-box>button{min-height:44px;white-space:nowrap}
+  #mapTop #mapFollow{flex:1 1 130px}
+  #mapTop #mapChannelAdd{flex:0 1 auto}
+  #mapTop #mapChannelHide{flex:1 1 118px}
+  #mapTop #mapChannelRename,#mapTop #mapChannelDelete{
+    flex:none;width:44px;padding-inline:0;text-align:center;
+  }
+  #mapTop .map-top-btns{
+    grid-area:btns;display:grid;gap:6px;margin:0;min-width:0;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+  }
+  #mapTop .map-top-btns>button,#mapTop .map-top-btns>.btnlike{
+    min-height:44px;min-width:0;margin:0;padding:6px 3px;
+    display:inline-flex;align-items:center;justify-content:center;
+    text-align:center;line-height:1.1;letter-spacing:.01em;
+    font-size:clamp(11.5px,3.4vw,13.5px);overflow-wrap:break-word;
+  }
+  #mapTop #mapZoomOut,#mapTop #mapZoomIn{font-size:19px}
+  /* Dock: botões largos com rótulo inteiro, rolando de lado (a
+     ferramenta escolhida entra na vista sozinha, via map.js). */
+  .map-dock{
+    flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
+    scroll-snap-type:x proximity;scrollbar-width:none;
+    -webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+  }
+  .map-dock::-webkit-scrollbar{display:none}
+  #mapDock button{
+    flex:0 0 64px;width:64px;min-width:64px;min-height:56px;
+    padding:5px 2px 4px;font-size:12px;line-height:1.1;
+    white-space:nowrap;overflow:visible;scroll-snap-align:start;
+  }
+  #mapDock button span{font-size:20px}
+  #mapDock button:hover{transform:none}
+  #mapDock button.on{
+    transform:none;box-shadow:inset 0 0 0 3px var(--ink);
+  }
+  /* Abinha da campanha inteira e tocável, aberta sem sair da tela. */
+  .campaign-drawer{--drawer-w:calc(100vw - 44px)}
+  .campaign-drawer-tab{
+    width:44px;min-width:44px;min-height:168px;
+    padding:12px 3px;font-size:15px;
+  }
+  .campaign-drawer.open .campaign-drawer-tab{
+    left:min(var(--drawer-w),calc(100vw - 44px));
+  }
+}
+@media(max-width:380px){
+  #mapTopTab{min-width:108px}
+  #mapTop .map-status{max-width:96px}
+  #mapTop .map-channel-box select{flex-basis:140px}
+}
+/* Abinha de cima acompanha o tema, como a da campanha. */
+html[data-theme="paper"] #mapTopTab{background:#fff}
+html[data-theme="parchment"] #mapTopTab{background:#c99a3c}
+html[data-theme="neon"] #mapTopTab{
+  background:#07122e;color:var(--yellow);border-color:var(--yellow);
+  box-shadow:0 4px 20px rgba(0,245,255,.5);text-shadow:0 0 10px var(--yellow);
+}
+html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
+@media(prefers-reduced-motion:reduce){
+  #mapTop,#mapTopTab{transition:none}
+}
 </style>
 </head>
 <body>
