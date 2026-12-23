@@ -173,6 +173,31 @@ details.feat[open]{background:var(--yellow-soft)}
   padding:2px 10px 0;margin-right:8px;display:inline-block;transform:rotate(-2deg);
 }
 
+/* Abas da biblioteca */
+.libtabs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 12px}
+.libtabs button{color:#fff;font-size:17px;padding:7px 14px 4px}
+.libtabs button:nth-child(1){background:var(--ink)}
+.libtabs button:nth-child(2){background:var(--green)}
+.libtabs button:nth-child(3){background:var(--red)}
+.libtabs button:nth-child(4){background:var(--teal)}
+.libtabs button:nth-child(5){background:var(--orange);color:var(--ink)}
+.libtabs button:nth-child(6){background:var(--blue)}
+.libtabs button:nth-child(7){background:var(--purple)}
+.libtabs button:nth-child(8){background:var(--pink)}
+.libtabs button.on{background:var(--yellow);color:var(--ink);transform:rotate(-1.5deg) scale(1.07)}
+.libtabs .count{font-family:"Comic Neue",sans-serif;font-size:12px;font-weight:700;background:#fff;color:var(--ink);
+  border:2px solid var(--ink);border-radius:999px;padding:0 7px;margin-left:5px;vertical-align:2px}
+details.libclass{background:#fff;border:4px solid var(--ink);border-radius:6px;box-shadow:var(--shadow-sm);margin:10px 0;overflow:hidden}
+details.libclass>summary{cursor:pointer;list-style:none;padding:11px 14px 8px;background:var(--red);color:#fff;
+  font-family:Bangers,"Arial Black",sans-serif;font-size:26px;letter-spacing:.05em;text-transform:uppercase}
+details.libclass>summary::-webkit-details-marker{display:none}
+details.libclass>summary .subcount{font-family:"Comic Neue",sans-serif;font-size:13px;font-weight:700;text-transform:none;
+  background:#fff;color:var(--ink);border:3px solid var(--ink);border-radius:999px;padding:1px 10px;margin-left:8px;vertical-align:4px}
+details.libclass .libclass-body{padding:10px 12px 12px}
+details.libclass .libclass-body .skill{margin-left:14px;border-left-width:8px;border-left-color:var(--yellow)}
+.libcat{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
+  border:2px solid var(--ink);border-radius:999px;padding:0 8px;background:var(--yellow-soft);vertical-align:middle}
+
 /* Acordeão da ficha: etiquetas de narração coloridas */
 .acc{
   border:4px solid var(--ink);border-radius:6px;margin:14px 0;background:#fff;
@@ -265,6 +290,11 @@ body.has-tray{padding-bottom:138px}
   .card{padding:14px;box-shadow:5px 5px 0 var(--ink)}
   h2{font-size:27px}
   .tabs button{font-size:17px;padding:7px 12px 4px}
+  .libtabs{gap:6px}
+  .libtabs button{font-size:15px;padding:6px 10px 3px}
+  details.libclass>summary{font-size:22px;padding:9px 10px 6px}
+  details.libclass .libclass-body{padding:8px}
+  details.libclass .libclass-body .skill{margin-left:6px}
   .acc-head{font-size:20px;padding:10px 10px 7px}
   .acc-head .hint{display:none}
   .acc-body{padding:11px}
@@ -330,9 +360,18 @@ body.has-tray{padding-bottom:138px}
 
   <section id="tab-library" class="hidden">
     <div class="card"><h2>Biblioteca D&amp;D 2024</h2>
-      <div class="grid g2"><div><label>Buscar (português ou inglês)</label><input id="libSearch" placeholder="bola de fogo, fireball, paladino..."></div>
-      <div><label>Categoria</label><select id="libCat"><option value="">Todas</option><option>Classe</option><option>Espécie</option><option>Antecedente</option><option>Talento</option><option>Magia</option><option>Item</option><option>Monstro</option></select></div></div>
-      <p class="muted">Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools. Conteúdo do SRD 5.2 (CC) pode ser resumido livremente.</p>
+      <div class="libtabs" id="libTabs" role="tablist" aria-label="Categorias da biblioteca">
+        <button data-libtab="" class="on">Tudo</button>
+        <button data-libtab="Espécie">Raças</button>
+        <button data-libtab="Classe">Classes</button>
+        <button data-libtab="Item">Itens</button>
+        <button data-libtab="Talento">Talentos</button>
+        <button data-libtab="Antecedente">Antecedentes</button>
+        <button data-libtab="Magia">Magias</button>
+        <button data-libtab="Monstro">Monstros</button>
+      </div>
+      <div><label>Buscar nesta aba (português ou inglês)</label><input id="libSearch" placeholder="bola de fogo, fireball, paladino..."></div>
+      <p class="muted" id="libHint">Buscando em tudo. Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools.</p>
       <div id="libResults"></div>
     </div>
   </section>
