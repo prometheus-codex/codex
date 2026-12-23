@@ -229,7 +229,8 @@
         const q = d.spellSearch.toLowerCase();
         const avail = R.SPELLS.filter(s=>s.classes.includes(d.className) && (!q || s.name.toLowerCase().includes(q)));
         const row = s => { const sel = s.level===0 ? d.cantrips.includes(s.name) : d.spells.includes(s.name);
-          return `<button type="button" class="wiz-card${sel?' on':''}" onclick="Wizard.toggleSpell('${s.name.replace(/'/g,"\\'")}',${s.level})"><b>${s.name}</b><span>${s.level===0?'truque':s.level+'º nível'}</span></button>`; };
+          const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : '';
+          return `<button type="button" class="wiz-card wide${sel?' on':''}" onclick="Wizard.toggleSpell('${s.name.replace(/'/g,"\\'")}',${s.level})"><b>${s.name}</b><span>${s.level===0?'truque':s.level+'º nível'}${det ? ' · ' + esc(det) : ''}</span></button>`; };
         return `<h3>Magias de ${d.className}</h3>
           <p class="muted">Truques: ${d.cantrips.length}/${nc} · Preparadas: ${d.spells.length}/${np} (pode preparar menos e completar depois)</p>
           <input placeholder="Buscar magia..." value="${esc(d.spellSearch)}" oninput="Wizard.spellSearch(this.value)">
