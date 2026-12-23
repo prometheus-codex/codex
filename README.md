@@ -147,11 +147,23 @@ O escudo é protegido por **senha que o mestre define** nas
 configurações do escudo (hash
 scrypt no servidor; abrir pede a senha e o desbloqueio vale 30 minutos,
 renovando a cada uso; trocar/remover nas configurações). Dentro: notas
-secretas em tópicos, NPCs/monstros secretos (PV, CA, ataque/dano,
-iniciativa, notas secretas + descrição pública) com rolagem rápida
-secreta, revelação seletiva de nota/NPC pros jogadores, rolagens
+secretas em tópicos, a **📁 Pasta de fichas de NPC**, rolagens
 secretas do mestre e atalhos no grupo ligado (dano/cura em grupo
 respeitando PV temporário e avisando concentração, condição em massa).
+
+**Pasta de fichas de NPC**: o mestre monta NPC de dois jeitos —
+**ficha completa** (a mesma ficha de jogador, pela criação guiada ou
+do zero: atributos, perícias, magias, talentos, retrato, descanso,
+subida de nível e rolagens secretas) ou **ficha simplificada** (cartão
+rápido com PV, CA, ataque/dano, iniciativa, notas secretas + descrição
+pública, rolagem rápida secreta e revelação seletiva pros jogadores).
+As fichas moram **dentro da campanha**, só o mestre vê/edita, **sem
+limite de quantidade e sem contar no limite de 5 personagens da conta**
+(a completa não entra na lista de personagens do mestre). Da pasta, o
+mestre abre/edita a ficha, coloca **token no mapa** (com o retrato, se
+tiver; tocar no token abre a ficha completa só pra ele) e manda pra
+**iniciativa** como os monstros — inclusive no montar/encontro, onde
+NPCs vivos entram rolados pelo servidor como participantes secretos.
 
 **Iniciativa e encontro**: espaços livres/NPC/personagem na iniciativa,
 reordenar arrastando ou com ↑↓, total editável; ao avançar o turno a
@@ -164,12 +176,27 @@ toque, o resultado entra ordenado no escudo e no feed; o mestre pode
 rolar pelos que faltam ou já iniciar rolando por todos. NPCs vivos
 entram rolados pelo servidor.
 
-**Bestiário**: os 503 monstros com ficha resumida (CA, PV, porte,
-atributos, ações com bônus/CD/dano — só números e nomes; ficha completa
-pelo link do 5etools), busca PT/EN e token pronto por tipo de criatura
-(ícone + cor, tamanho pelo porte, PV na barra): **♟ Colocar no mapa**
-cria o token no canal ativo, além de mandar pra iniciativa ou salvar
-como NPC do escudo. Só o mestre coloca monstro no mapa.
+**Bestiário e Biblioteca — monstros por nível de poder**: os 503
+monstros aparecem **agrupados por faixa de ND** com cabeçalhos e
+contagem (ND 0 a 1/2 ameaça leve, 1–4 comum, 5–10 séria, 11–16 maior,
+17–20 lendária, 21+ mítica), ordenados pelo ND exato e pelo nome, com
+**filtro por ND exato e por tipo** além da busca PT/EN — na aba
+Monstros da Biblioteca e no bestiário do Escudo. No Escudo, cada
+monstro tem ficha resumida (CA, PV, porte, atributos, ações com
+bônus/CD/dano — só números e nomes; ficha completa pelo link do
+5etools) e token pronto por tipo de criatura (ícone + cor, tamanho
+pelo porte, PV na barra): **♟ Colocar no mapa** cria o token no canal
+ativo, além de mandar pra iniciativa ou salvar como NPC simplificado.
+Só o mestre coloca monstro no mapa.
+
+**Imagem do monstro**: o mestre pode **enviar/trocar/remover** a imagem
+de um monstro (no bestiário ou tocando no token dele no mapa). O upload
+é comprimido no aparelho (quadrado 512px, como os retratos) e hospedado
+no servidor por campanha; vale pra ficha do bestiário e pra **todos os
+tokens daquele monstro**, inclusive os já colocados e os futuros. Sem
+imagem personalizada, continua o token por tipo (ícone + cor). Só o
+mestre altera (com o escudo desbloqueado); jogador só vê a imagem no
+token visível.
 
 **Mapa só do mestre**: imagem do mapa, criar/renomear/apagar canais e
 preparar cenário são só do dono da campanha, garantido no servidor.
