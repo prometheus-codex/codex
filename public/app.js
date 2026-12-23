@@ -2256,6 +2256,48 @@ $('trayExpr').addEventListener('keydown', e => { if (e.key === 'Enter') trayFree
 
 // Engrenagem ⚙️ (ações secundárias recolhidas): fecha ao clicar fora,
 // ao escolher uma ação e com Esc — menu pequeno, sem prender a tela.
+// Ao abrir, o menu é preso dentro da tela (celular e PC): alinhado à
+// engrenagem, mas nunca cortado nas bordas — se ela está encostada na
+// esquerda (ex.: aba ADM), o menu abre pra dentro; sem espaço embaixo,
+// abre pra cima, com altura máxima e rolagem própria.
+function placeGearPop(d) {
+  const pop = d.querySelector('.gear-pop');
+  const btn = d.querySelector('summary');
+  if (!pop || !btn || !d.open) return;
+  const margin = 8;
+  pop.style.maxHeight = '';
+  const w = pop.offsetWidth;
+  const h = pop.offsetHeight;
+  const b = btn.getBoundingClientRect();
+  const dRect = d.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth;
+  const vh = window.innerHeight;
+  const left = Math.max(margin, Math.min(b.right - w, vw - margin - w));
+  pop.style.left = (left - dRect.left) + 'px';
+  pop.style.right = 'auto';
+  const below = vh - b.bottom - margin;
+  const above = b.top - margin;
+  if (h + 8 > below && above > below) {
+    pop.style.top = 'auto';
+    pop.style.bottom = 'calc(100% + 8px)';
+    pop.style.maxHeight = Math.max(120, above - 8) + 'px';
+  } else {
+    pop.style.bottom = 'auto';
+    pop.style.top = 'calc(100% + 8px)';
+    pop.style.maxHeight = Math.max(120, below - 8) + 'px';
+  }
+}
+function placeOpenGearPops() {
+  document.querySelectorAll('details.gear-menu[open]').forEach(placeGearPop);
+}
+document.addEventListener('toggle', e => {
+  const d = e.target;
+  if (d.classList && d.classList.contains('gear-menu') && d.open)
+    requestAnimationFrame(() => placeGearPop(d));
+}, true);
+window.addEventListener('resize', placeOpenGearPops);
+window.addEventListener('orientationchange', placeOpenGearPops);
+document.addEventListener('scroll', placeOpenGearPops, { capture: true, passive: true });
 document.addEventListener('click', e => {
   document.querySelectorAll('details.gear-menu[open]').forEach(d => {
     if (!d.contains(e.target)) d.removeAttribute('open');

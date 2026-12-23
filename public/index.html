@@ -2111,10 +2111,15 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
 .gear-menu>summary::-webkit-details-marker{display:none}
 .gear-menu>summary:hover{filter:brightness(1.06)}
 .gear-menu[open]>summary{background:var(--yellow-soft)}
-.gear-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:360;min-width:210px;
+/* O menu nasce alinhado à direita da engrenagem, mas o JS
+   (placeGearPop em app.js) prende ele dentro da tela ao abrir:
+   engrenagem encostada na esquerda não joga o menu pra fora. */
+.gear-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:360;
+  width:min(240px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow-y:auto;
   display:flex;flex-direction:column;gap:6px;padding:10px;background:var(--panel);
   border:3px solid var(--ink);border-radius:6px;box-shadow:var(--shadow-sm)}
-.gear-pop>button,.gear-pop>.btnlike{width:100%;text-align:left;margin:0}
+.gear-pop>button,.gear-pop>.btnlike{width:100%;text-align:left;margin:0;
+  white-space:normal;overflow-wrap:break-word}
 .gear-pop .gear-danger{color:var(--red)}
 .card-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .card-head h2{margin-right:auto}
@@ -2131,7 +2136,7 @@ details.hint{display:inline-block;margin:2px 0 8px}
 details.hint>summary{cursor:pointer;font-weight:700;font-size:13px;opacity:.75;list-style:none}
 details.hint>summary::-webkit-details-marker{display:none}
 details.hint p{margin:6px 0 2px;max-width:62ch}
-@media(max-width:640px){.gear-pop{min-width:190px;max-width:78vw}}
+@media(max-width:640px){.gear-pop{width:min(220px,calc(100vw - 16px))}}
 </style>
 </head>
 <body>
