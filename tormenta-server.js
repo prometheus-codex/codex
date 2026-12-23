@@ -108,6 +108,22 @@ function createTormenta(ctx) {
   function list(v, max, fn) {
     return Array.isArray(v) ? v.slice(0, max).map(fn).filter(Boolean) : [];
   }
+  // Categorias de poder do Tormenta 20 (biblioteca/ficha/escolhas):
+  // combate, destino, tormenta e arcanismo (a antiga "magia"), mais
+  // geral e concedido. Valor desconhecido cai em geral.
+  function powerCategory(value) {
+  const key = String(value || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  if (['combate', 'destino', 'tormenta', 'arcanismo', 'geral', 'concedido'].includes(key)) return key;
+  if (['magia', 'arcano', 'arcana', 'conjuracao', 'conjurador'].includes(key)) return 'arcanismo';
+  if (key.includes('tormenta')) return 'tormenta';
+  if (key.includes('destino')) return 'destino';
+  if (key.includes('combate')) return 'combate';
+  if (key.includes('arcan') || key.includes('magia')) return 'arcanismo';
+  if (key.includes('conced')) return 'concedido';
+  return 'geral';
+  }
+
   function sanitize(state, me, body, existing) {
     const d = body.data && typeof body.data === 'object' ? body.data : body;
     const name = str(d.name, 80).trim();
@@ -153,6 +169,17 @@ function createTormenta(ctx) {
         description: str(x.description, 2000)
       } : null),
       originBenefits: list(d.originBenefits, 20, x => str(x, 200).trim() || null),
+      // Escolhas obrigatórias de raça/classe/origem/nível (pop-up):
+      // objeto limitado de listas de textos.
+      progressionChoices: (d.progressionChoices &&
+          typeof d.progressionChoices === 'object' &&
+          !Array.isArray(d.progressionChoices))
+        ? Object.fromEntries(Object.entries(d.progressionChoices).slice(0, 80)
+            .map(([k, v]) => [String(k).slice(0, 60),
+              Array.isArray(v)
+                ? v.slice(0, 40).map(x => String(x).slice(0, 200))
+                : [String(v == null ? '' : v).slice(0, 200)]]))
+        : {},
       conditions: list(d.conditions, 30, x => str(x, 60).trim() || null)
         .filter((x, i, a) => a.indexOf(x) === i),
       resistances: list(d.resistances, 30, x => str(x, 80).trim() || null),
@@ -170,7 +197,7 @@ function createTormenta(ctx) {
         range: str(a.range, 40), notes: str(a.notes, 300)
       } : null),
       powers: list(d.powers, 80, p => p && str(p.name, 100).trim() ? {
-        name: str(p.name, 100).trim(), kind: str(p.kind, 40),
+        name: str(p.name, 100).trim(), kind: powerCategory(p.kind),
         pm: int(p.pm, 0, 0, 99), action: str(p.action, 60),
         prereq: str(p.prereq, 300), description: str(p.description, 2000)
       } : null),
