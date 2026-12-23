@@ -6,6 +6,8 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const mapServer = require('./map-server');
+const { createImageStore } = require('./map-images');
+const mapAi = require('./map-ai');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -13,6 +15,9 @@ const DATABASE_URL = process.env.DATABASE_URL || '';
 
 let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], seq: 1 };
 let pgPool = null;
+// Imagens de mapa hospedadas fora do JSON do estado (tabela codex_images
+// no Postgres ou pasta codex-images/ ao lado do data.json).
+const imageStore = createImageStore(() => pgPool, DATA_FILE);
 
 async function initDb() {
   if (DATABASE_URL.startsWith('postgres')) {
@@ -54,6 +59,15 @@ async function initDb() {
       console.log('ADMIN_RESET: nenhuma conta ' + adminUsername() + ' encontrada, nada apagado.');
     }
   }
+  await imageStore.init();
+  // Migração: mapas antigos guardavam a imagem em base64 dentro do estado.
+  // Move cada uma para o armazenamento de imagens e deixa só a referência.
+  let migrated = 0;
+  for (const camp of state.campaigns) {
+    mapServer.ensureChannels(camp);
+    migrated += await migrateLegacyImages(camp);
+  }
+  if (migrated) { await save(); console.log('Imagens de mapa migradas para o armazenamento: ' + migrated); }
   const existing = state.users.find(u => u.username.toLowerCase() === adminUsername().toLowerCase());
   if (existing && !existing.isAdmin && !hasAdmin()) {
     existing.isAdmin = true;
@@ -72,6 +86,52 @@ async function save() {
 }
 // Salva na hora: com atraso, um reinício/deploy logo após uma escrita perdia os dados.
 function saveSoon() { save().catch(e => console.error(e)); }
+
+// ---------- Imagens de mapa hospedadas ----------
+function decodeDataUrl(dataUrl) {
+  const m = String(dataUrl || '').match(/^data:image\/(webp|jpeg|png);base64,([a-zA-Z0-9+/=]+)$/);
+  if (!m) return null;
+  return { mime: 'image/' + m[1], buffer: Buffer.from(m[2], 'base64') };
+}
+// Move imagens legadas (base64 no estado) de uma campanha para o
+// armazenamento; sem perda — se falhar, mantém o base64 para tentar depois.
+async function migrateLegacyImages(camp) {
+  let moved = 0;
+  for (const ch of mapServer.ensureChannels(camp)) {
+    if (!ch.legacyImageDataUrl) continue;
+    const decoded = decodeDataUrl(ch.legacyImageDataUrl);
+    if (!decoded) continue;
+    try {
+      const meta = ch.legacyImageMeta || {};
+      const parsed = mapAi.parseImageSize(decoded.buffer) || {};
+      ch.image = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+        w: meta.w || parsed.w || 1400, h: meta.h || parsed.h || 1000,
+        name: meta.name || '', ownerId: camp.ownerId, source: 'upload' });
+      delete ch.legacyImageDataUrl;
+      delete ch.legacyImageMeta;
+      ch.imageVersion++;
+      moved++;
+    } catch (e) { console.error('Migração de imagem do mapa falhou:', e.message); }
+  }
+  return moved;
+}
+function imageReferenced(imageId) {
+  return state.campaigns.some(camp =>
+    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === imageId));
+}
+// Apaga a imagem hospedada se nenhum canal a usa mais (troca/apagar canal).
+async function cleanupImage(imageId) {
+  if (!imageId || imageReferenced(imageId)) return;
+  try { await imageStore.remove(imageId); } catch (e) { console.error(e); }
+}
+// Quem pode ver uma imagem hospedada: quem enviou/gerou ou quem tem acesso
+// a uma campanha cujo canal a usa.
+function canSeeImage(meta, user) {
+  if (!user) return false;
+  if (meta.ownerId === user.id || user.isAdmin) return true;
+  return state.campaigns.some(camp => mapServer.canAccess(camp, user) &&
+    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === meta.id));
+}
 
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -396,7 +456,9 @@ async function handle(req, res) {
   if (p === '/api/campaigns/delete' && req.method === 'POST') {
     const camp = state.campaigns.find(x => x.id === body.id);
     if (camp && mapServer.isOwner(camp, me) && camp.ownerId === me.id) {
+      const imageIds = mapServer.ensureChannels(camp).map(ch => ch.image && ch.image.id).filter(Boolean);
       state.campaigns = state.campaigns.filter(x => x.id !== body.id);
+      for (const imageId of imageIds) cleanupImage(imageId);
       state.characters.forEach(ch => ch.campaignIds = (ch.campaignIds || []).filter(id => id !== body.id));
     } else if (camp) { // jogador: sair da campanha
       camp.memberIds = (camp.memberIds || []).filter(id => id !== me.id);
@@ -404,11 +466,13 @@ async function handle(req, res) {
     }
     saveSoon(); return send(res, 200, { ok: true });
   }
-  // ---------- Mapa da campanha (sincronização por ops + polling) ----------
+  // ---------- Mapa da campanha: canais, ops, imagem hospedada, IA ----------
   if (p === '/api/campaign-map' && req.method === 'GET') {
     const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha. Entre com o código do mestre.' });
-    const out = mapServer.publicMap(camp, me, url.searchParams.get('since'), url.searchParams.get('imageVersion'));
+    if (await migrateLegacyImages(camp)) saveSoon();
+    const out = mapServer.publicMap(camp, me, url.searchParams.get('channelId'),
+      url.searchParams.get('since'), url.searchParams.get('channelsVersion'));
     if (!out.unchanged) {
       out.characters = state.characters
         .filter(ch => (ch.campaignIds || []).includes(camp.id))
@@ -421,17 +485,79 @@ async function handle(req, res) {
   if (p === '/api/campaign-map/ops' && req.method === 'POST') {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
-    const r = mapServer.applyOps(camp, me, body.ops, state.characters);
+    const r = mapServer.applyOps(camp, me, body.ops, state.characters, body.channelId);
     if (r.applied > 0) saveSoon();
+    return send(res, 200, r);
+  }
+  if (p === '/api/campaign-map/channels' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    const r = mapServer.channelAction(camp, me, body.action, body.channelId, body.name);
+    if (r.error) return send(res, r.code || 400, { error: r.error });
+    saveSoon();
+    if (r.removedImageId) cleanupImage(r.removedImageId);
     return send(res, 200, r);
   }
   if (p === '/api/campaign-map/image' && req.method === 'POST') {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
-    const r = mapServer.setImage(camp, me, body.image === undefined ? null : body.image);
-    if (r.error) return send(res, r.code || 400, { error: r.error });
+    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre/admin troca a imagem do mapa.' });
+    let ref = null;
+    if (body.imageId) {
+      // Usar uma imagem já hospedada (ex.: prévia gerada por IA).
+      const meta = await imageStore.get(body.imageId);
+      if (!meta || !canSeeImage(Object.assign({ id: body.imageId }, meta), me)) {
+        return send(res, 404, { error: 'Imagem não encontrada.' });
+      }
+      ref = { id: body.imageId, w: meta.w, h: meta.h, name: meta.name,
+        bytes: meta.buffer.length, mime: meta.mime, source: meta.source || 'ai' };
+    } else if (body.image) {
+      const decoded = decodeDataUrl(body.image.dataUrl);
+      if (!decoded) return send(res, 400, { error: 'Imagem inválida (use WebP, JPEG ou PNG).' });
+      if (String(body.image.dataUrl).length > mapServer.LIMITS.imageChars) {
+        return send(res, 413, { error: 'Imagem grande demais mesmo comprimida. Tente uma menor.' });
+      }
+      ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+        w: body.image.w, h: body.image.h, name: body.image.name,
+        ownerId: me.id, source: 'upload' });
+    } // body.image null/ausente e sem imageId = remover a imagem do canal
+    const r = mapServer.setImageRef(camp, me, body.channelId, ref);
+    if (r.error) { if (ref && body.image) cleanupImage(ref.id); return send(res, r.code || 400, { error: r.error }); }
     saveSoon();
-    return send(res, 200, r);
+    if (r.previousImageId && r.previousImageId !== (ref && ref.id)) cleanupImage(r.previousImageId);
+    return send(res, 200, Object.assign(r, {
+      image: r.image ? Object.assign({}, r.image, { url: '/api/map-image/' + r.image.id }) : null }));
+  }
+  if (p === '/api/campaign-map/generate' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre/admin gera mapa com IA.' });
+    try {
+      const img = await mapAi.generateMapImage({ description: body.description, style: body.style });
+      const ref = await imageStore.put({ buffer: img.buffer, mime: img.mime,
+        w: img.w, h: img.h, name: 'Mapa IA · ' + (body.style || 'masmorra'),
+        ownerId: me.id, source: 'ai' });
+      return send(res, 200, { imageId: ref.id, url: '/api/map-image/' + ref.id,
+        w: ref.w, h: ref.h, bytes: ref.bytes, provider: img.provider });
+    } catch (e) {
+      return send(res, 502, { error: e.message || 'Falha ao gerar o mapa com IA. Tente de novo.' });
+    }
+  }
+  // Imagem hospedada do mapa: bytes fora do estado, cache forte no celular
+  // (id único por upload => immutable) e ETag para revalidar barato.
+  if (p.startsWith('/api/map-image/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const imageId = decodeURIComponent(p.slice('/api/map-image/'.length));
+    const meta = await imageStore.get(imageId);
+    if (!meta || !canSeeImage(Object.assign({ id: imageId }, meta), me)) {
+      return send(res, 404, { error: 'Imagem não encontrada.' });
+    }
+    const etag = '"' + meta.etag + '"';
+    const headers = { 'Content-Type': meta.mime, ETag: etag,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'Content-Length': meta.buffer.length };
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    res.writeHead(200, headers);
+    return res.end(req.method === 'HEAD' ? undefined : meta.buffer);
   }
   if (p === '/api/link' && req.method === 'POST') {
     const ch = state.characters.find(x => x.id === body.characterId && x.ownerId === me.id);
