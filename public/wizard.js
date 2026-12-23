@@ -389,7 +389,8 @@
       const c = draftChar();
       try {
         const r = await api('/api/characters', { data: c, campaignId: activeCampaign });
-        Wizard.close(); await refresh(); openSheet(r.id);
+        Wizard.close(); if (window.exitCharCreate) exitCharCreate();
+        await refresh(); openSheet(r.id);
       } catch (e) { alert(e.message); }
     },
   };
