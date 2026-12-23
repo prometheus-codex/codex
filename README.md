@@ -93,6 +93,20 @@ A conta admin (primeiro cadastro com o login de `ADMIN_USERNAME`, enquanto
 não houver nenhum admin) tem personagens ilimitados e o painel discreto de controle do
 próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 
+A conta admin também tem a **aba 👑 ADM** (só ela vê o botão e só ela
+recebe os dados do servidor): todos os usuários do site com as fichas
+de cada um, campanhas de cada conta e acompanhamento de qualquer ficha
+em só leitura (a própria abre editável, como sempre).
+
+Dentro de cada campanha, o mestre acompanha as **fichas do grupo**
+(personagens ligados, só leitura, PV/estado atualizados) na sala da
+campanha e no Escudo do mestre — quem edita continua sendo o dono de
+cada ficha. A visão que o mestre recebe é filtrada no servidor
+(whitelist): sem `ownerId`, sem marca de admin e sem qualquer sinal do
+painel discreto — na vista do mestre, a ficha do admin é uma ficha
+comum, e o feed/histórico das rolagens também não carrega marca
+nenhuma do controle.
+
 ## Limitações honestas
 
 - **Importação de PDF**: lê campos de ficha preenchível e texto embutido sem
