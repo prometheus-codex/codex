@@ -565,6 +565,10 @@ body.map-open .win-body{padding-bottom:210px}
 .master-login h2{background:var(--purple);color:#fff}
 .master-login .muted{opacity:.88}
 .master-login .err{color:#fca5a5}
+.notes-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.notes-tabs button{opacity:.65}
+.notes-tabs button.on{opacity:1;background:var(--yellow);color:var(--ink)}
+#campNoteText{min-height:180px;resize:vertical}
 @media(max-width:640px){
   .camp-folders{grid-template-columns:1fr;gap:12px}
   .create-options{grid-template-columns:1fr}
@@ -636,8 +640,24 @@ body.map-open .win-body{padding-bottom:210px}
       <div class="screen-head"><button class="ghost" id="campCreateBack">← Campanhas</button><h2>Nova campanha</h2></div>
       <div class="card"><h3>Criar a minha campanha</h3>
         <div class="grid g2"><div><label>Nome</label><input id="campName"></div><div><label>Descrição</label><input id="campDesc"></div></div>
+        <div class="master-login" style="margin:14px 0 6px">
+          <h3 style="margin-top:0">🛡️ Login de mestre da campanha</h3>
+          <p class="muted">Você é o mestre: seu login de mestre é o seu usuário do site
+            (<b id="campMasterUser">seu login</b>). Defina agora a <b>senha de mestre desta campanha</b> —
+            é ela que você vai colocar dentro da campanha pra liberar as configurações de mestre e o
+            <b>Escudo do mestre</b> (anotações, preparos, NPCs secretos e bestiário).
+            Pode ser a mesma senha do seu login no site, ou outra — e dá pra trocar depois nas
+            configurações do escudo. Sem essa senha, nem você abre o escudo.</p>
+          <div class="grid g2">
+            <div><label>Senha de mestre da campanha</label>
+              <input id="campGmPass" type="password" autocomplete="new-password" placeholder="Pelo menos 4 caracteres"></div>
+            <div><label>Confirmar a senha de mestre</label>
+              <input id="campGmPass2" type="password" autocomplete="new-password" placeholder="Repita a senha"></div>
+          </div>
+          <p class="err" id="campCreateErr"></p>
+        </div>
         <p><button id="campCreateBtn">Criar campanha</button></p>
-        <p class="muted">Você vira o mestre dela e recebe um código pros jogadores entrarem. Dentro da campanha fica o login do mestre, que libera suas anotações e preparos.</p>
+        <p class="muted">Você vira o mestre dela e recebe um código pros jogadores entrarem. Os jogadores nunca veem a senha de mestre nem o escudo.</p>
       </div>
       <div class="card"><h3>Entrar na campanha de outro mestre</h3>
         <div class="row"><input id="campJoinCode" placeholder="Código da campanha do mestre" style="flex:1;text-transform:uppercase">
