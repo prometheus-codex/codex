@@ -274,10 +274,10 @@
       const file = input.files[0]; if (!file) return;
       const img = new Image();
       img.onload = () => {
-        const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+        const cv = document.createElement('canvas'); cv.width = cv.height = 512;
         const ctx = cv.getContext('2d');
         const s = Math.min(img.width, img.height);
-        ctx.drawImage(img, (img.width-s)/2, (img.height-s)/2, s, s, 0, 0, 256, 256);
+        ctx.drawImage(img, (img.width-s)/2, (img.height-s)/2, s, s, 0, 0, 512, 512);
         d.portrait = cv.toDataURL('image/jpeg', 0.82);
         URL.revokeObjectURL(img.src); render();
       };
