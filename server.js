@@ -820,10 +820,16 @@ async function handle(req, res) {
   const needAuth = () => { if (!me) { send(res, 401, { error: 'Faça login.' }); return true; } return false; };
 
   if (p === '/api/register' && req.method === 'POST') {
-    const { username, password } = body;
-    const name = String(username || '').trim();
-    if (!name || !password || password.length < 4) return send(res, 400, { error: 'Login e senha (mín. 4) obrigatórios.' });
-    if (state.users.find(u => u.username.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: 'Esse login já existe.' });
+    // Cadastro sem email: login livre escolhido pela pessoa + senha.
+    // Letras (com acento), números e . _ - ; a validação vale só pra
+    // conta nova — o login de contas existentes não é revalidado.
+    const name = String(body.username || '').trim().normalize('NFC');
+    const password = String(body.password || '');
+    if (!name || password.length < 4) return send(res, 400, { error: 'Escolha um login livre e uma senha (mín. 4). Não precisa de email.' });
+    if (name.length < 3 || name.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(name)) {
+      return send(res, 400, { error: 'Login de 3 a 40 caracteres: letras, números, ponto, hífen ou underline, começando com letra ou número.' });
+    }
+    if (state.users.find(u => String(u.username).trim().normalize('NFC').toLowerCase() === name.toLowerCase())) return send(res, 409, { error: 'Esse login já existe. Escolha outro.' });
     // Sem nenhum admin ainda, o cadastro com o login admin nasce admin
     // (ilimitado + controle discreto), com a senha escolhida aqui.
     const bornAdmin = !hasAdmin() && name.toLowerCase() === adminUsername().toLowerCase();
@@ -833,7 +839,8 @@ async function handle(req, res) {
     return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/login' && req.method === 'POST') {
-    const u = state.users.find(x => x.username.toLowerCase() === String(body.username || '').toLowerCase());
+    const loginName = String(body.username || '').trim().normalize('NFC').toLowerCase();
+    const u = state.users.find(x => String(x.username).trim().normalize('NFC').toLowerCase() === loginName);
     if (!u || !checkPassword(String(body.password || ''), u.pass)) return send(res, 401, { error: 'Login ou senha errados.' });
     // Promoção tardia: conta com o nome admin criada antes desta regra,
     // ainda sem nenhum admin no banco — promove sem trocar a senha.

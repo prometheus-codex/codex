@@ -1,8 +1,10 @@
 # CODEX — site próprio de fichas de D&D 2024
 
-Aplicativo web independente (fora do Muse): login/senha, até 5 personagens por
-conta, campanhas com feed de rolagens, fichas roláveis, criação guiada com as 13
-classes, espécies e antecedentes, subir de nível, biblioteca buscável PT/EN com
+Aplicativo web independente (fora do Muse): conta com **login livre escolhido
+pela pessoa + senha, sem pedir email** (letras, números, ponto, hífen ou
+underline), até 5 personagens por conta, campanhas com feed de rolagens,
+fichas roláveis, criação guiada com as 13 classes, espécies e antecedentes,
+subir de nível, biblioteca buscável PT/EN com
 link ao 5etools e importação de PDF com prévia editável.
 
 **Temas prontos** (botão **⚙️ Configurações** no topo, ou **⚙️ Tema** na
