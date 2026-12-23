@@ -559,3 +559,35 @@ e só os handouts dele), e a importação saneia tudo de novo.
   movimento fluido e visível. Só aparece no seletor do ADM e o
   servidor recusa essa moldura para qualquer outra conta. PWA
   `codex-v17`.
+
+## Notificação de mensagem e chat melhorado
+
+- **Aviso de mensagem nova**: quando chega mensagem privada ou de
+  grupo e a pessoa não está olhando aquela conversa, aparece um
+  **toast** no canto da tela com foto/moldura de quem mandou, nome
+  (e o grupo, se for grupo) e prévia da mensagem — tocar abre a
+  conversa. O **selo de não lidas** continua na aba Conversas e em
+  cada conversa (linha destacada), e a contagem também vai pro
+  título da aba e pro ícone do app instalado quando o navegador
+  permite.
+- **Som desligável**: somzinho gerado no aparelho ao chegar
+  mensagem, com caixa pra desligar na aba Conversas
+  (🔔 Notificações de mensagem). Aviso na tela também desliga ali.
+  Preferências salvas por conta neste aparelho.
+- **Notificação do navegador/PWA**: botão pra ativar (pede a
+  permissão do navegador); com ela ligada, mensagem nova vira
+  notificação do sistema enquanto o site/app está aberto, mesmo
+  com a aba em segundo plano, e o clique abre a conversa certa.
+  Com o site totalmente fechado não há aviso (isso pediria Web
+  Push com servidor de push — fica como próximo passo possível).
+  Nada é marcado como lido com a aba escondida.
+- **Chat mais prático**: bolhas agrupadas (mensagens seguidas da
+  mesma pessoa viram um bloco, com foto/moldura do autor e nome no
+  grupo), horário dentro da bolha, separador por dia
+  (Hoje/Ontem/data), divisor **Novas mensagens** onde começam as
+  não lidas, rolagem pro fim ao abrir/enviar e botão
+  **↓ N mensagens novas** quando a pessoa rolou pra cima lendo o
+  histórico (a tela não é puxada). Campo de escrita **cresce**
+  conforme o texto, **Enter envia** e Shift+Enter pula linha;
+  rascunho não enviado fica guardado ao trocar de conversa.
+  Celular e PC, nos 4 temas. PWA `codex-v18`.
