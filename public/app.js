@@ -66,6 +66,9 @@ function charForm(d, title) {
     <div><label>Alinhamento</label><input id="f_align" value="${esc(d.alignment||'')}"></div>
     <div><label>CA</label><input id="f_ac" type="number" value="${d.armorClass||10}"></div>
     <div><label>PV atual / máximo</label><div class="row"><input id="f_hp" type="number" value="${d.hpCurrent||10}" style="flex:1"><input id="f_hpmax" type="number" value="${d.hpMax||10}" style="flex:1"></div></div>
+    <div><label>Ataque de magia (vazio = automático)</label><input id="f_spellAtk" type="number" value="${d.spellStatsManual && d.spellAttackBonus!=null ? d.spellAttackBonus : ''}" placeholder="auto"></div>
+    <div><label>CD de magia (vazio = automático)</label><input id="f_spellDc" type="number" value="${d.spellStatsManual && d.spellSaveDc!=null ? d.spellSaveDc : ''}" placeholder="auto"></div>
+    <div><label>Talentos (separados por vírgula)</label><input id="f_feats" value="${esc((d.feats||[]).join(', '))}" placeholder="Alerta, Iniciado em Magia"></div>
   </div>
   <h3>Atributos</h3><div class="grid g3">${ABILITIES.map(([k,n])=>`<div><label>${n}</label><input id="f_${k}" type="number" min="1" max="30" value="${ab[k]}"></div>`).join('')}</div>
   <label>Notas</label><textarea id="f_notes" rows="3">${esc(d.notes||'')}</textarea>
@@ -78,7 +81,11 @@ function charForm(d, title) {
       alignment: $('f_align').value, armorClass: +$('f_ac').value, hpCurrent: +$('f_hp').value, hpMax: +$('f_hpmax').value,
       abilities: Object.fromEntries(ABILITIES.map(([k]) => [k, +$('f_' + k).value])),
       initiative: mod(+$('f_dex').value), notes: $('f_notes').value,
-      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, attacks: d.attacks || [], spells: d.spells || [], inventory: d.inventory || [], feats: d.feats || [], features: d.features || '' };
+      spellAttackBonus: $('f_spellAtk').value === '' ? null : +$('f_spellAtk').value,
+      spellSaveDc: $('f_spellDc').value === '' ? null : +$('f_spellDc').value,
+      spellStatsManual: $('f_spellAtk').value !== '' || $('f_spellDc').value !== '',
+      feats: $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean),
+      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '' };
     try {
       const r = await api('/api/characters', { data, campaignId: activeCampaign });
       $('modal').innerHTML = ''; await refresh(); openSheet(r.id);
@@ -110,6 +117,7 @@ function renderSheet() {
       <button class="small" onclick="levelUp()">Subir de nível</button>
       <button class="small ghost" onclick="editSheet()">Editar</button></div>
     <p class="muted">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)} · ${esc(c.background)} · ${esc(c.alignment)}</p>
+    <p><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
     <div class="row"><span>Rolagem:</span>
       ${[['normal','Normal'],['adv','Vantagem'],['dis','Desvantagem']].map(([m,n])=>`<button class="small ${rollMode===m?'':'ghost'}" onclick="rollMode='${m}';renderSheet()">${n}</button>`).join('')}
       <span class="muted">campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'}</span></div>
@@ -121,7 +129,14 @@ function renderSheet() {
       <div class="stat" onclick="doRoll('Iniciativa', ${c.initiative})"><span>Iniciativa</span><b>${fmt(c.initiative)}</b></div>
       <div class="stat"><span>Proficiência</span><b>${fmt(prof)}</b></div>
       <div class="stat"><span>Deslocamento</span><b style="font-size:18px">${esc(c.speed)}</b></div>
-      <div class="stat"><span>Magia atk / CD</span><b style="font-size:18px">${c.spellAttackBonus==null?'—':fmt(c.spellAttackBonus)} / ${c.spellSaveDc==null?'—':c.spellSaveDc}</b></div>
+      <div class="stat" style="cursor:default"><span>Magia atk / CD ${c.spellStatsManual?'(manual)':'(automático)'}</span>
+        <div class="row" style="justify-content:center">
+          <input id="spellAtkIn" type="number" value="${c.spellAttackBonus==null?'':c.spellAttackBonus}" placeholder="atk" style="width:64px;text-align:center">
+          <span>/</span>
+          <input id="spellDcIn" type="number" value="${c.spellSaveDc==null?'':c.spellSaveDc}" placeholder="CD" style="width:64px;text-align:center">
+        </div>
+        <button class="small ghost" onclick="saveSpellStats()">salvar</button>
+        <button class="small ghost" onclick="autoSpellStats()">automático</button></div>
     </div>
     <h3>Atributos e resistências (clique para rolar)</h3>
     <div class="grid g3">${ABILITIES.map(([k,n]) => {
@@ -141,9 +156,17 @@ function renderSheet() {
     <h3>Magias e espaços</h3>
     <div class="row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
-    <div>${(c.spells||[]).map((s,i)=>`<div class="skill"><span>${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b></span><button class="small ghost" onclick="delSpell(${i})">×</button></div>`).join('')}</div>
-    <div class="row"><input id="spellName" placeholder="Nome da magia" style="flex:2"><input id="spellLevel" type="number" min="0" max="9" value="1" style="flex:1"><button class="small" onclick="addSpell()">Adicionar magia</button></div>
-    <h3>Talentos e características</h3><p>${(c.feats||[]).map(esc).join(' · ') || '<span class="muted">—</span>'}</p>
+    <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)</p>
+    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span></span>
+      <span>${s.level>0?`<button class="small ghost" onclick="togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
+      <button class="small ghost" onclick="delSpell(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhuma magia.</p>'}</div>
+    <div class="row"><input id="spellName" placeholder="Nome da magia" style="flex:2"><input id="spellLevel" type="number" min="0" max="9" value="1" style="flex:1">
+      <label style="display:inline;font-weight:normal;margin:0"><input id="spellPrepared" type="checkbox" checked style="width:auto"> preparada</label>
+      <button class="small" onclick="addSpell()">Adicionar magia</button></div>
+    <h3>Talentos e características</h3>
+    <label>Talentos (separados por vírgula)</label>
+    <input id="featsIn" value="${esc((c.feats||[]).join(', '))}" placeholder="Alerta, Iniciado em Magia">
+    <label>Características</label>
     <textarea id="features" rows="3" placeholder="Características da classe...">${esc(c.features||'')}</textarea>
     <h3>Inventário</h3>
     <div>${(c.inventory||[]).map((it,i)=>`<div class="skill"><span>${esc(it.name)} ×${it.qty||1}</span><button class="small ghost" onclick="delItem(${i})">×</button></div>`).join('') || '<p class="muted">Vazio.</p>'}</div>
@@ -169,11 +192,26 @@ window.hpChange = async d => { current.hpCurrent += d; await saveCurrent(); rend
 window.slotUse = async (i, d) => { const s = current.spellSlots[i]; s.used = Math.max(0, Math.min(s.max, s.used + d)); await saveCurrent(); renderSheet(); };
 window.addAttack = async () => { current.attacks.push({ id: 'a' + Date.now(), name: $('atkName').value || 'Ataque', bonus: +$('atkBonus').value || 0, damage: $('atkDmg').value || '1d6', damageType: '' }); await saveCurrent(); renderSheet(); };
 window.delAttack = async i => { current.attacks.splice(i, 1); await saveCurrent(); renderSheet(); };
-window.addSpell = async () => { current.spells.push({ id: 's' + Date.now(), name: $('spellName').value || 'Magia', level: +$('spellLevel').value || 0 }); await saveCurrent(); renderSheet(); };
+window.addSpell = async () => { const lvl = +$('spellLevel').value || 0; current.spells.push({ id: 's' + Date.now(), name: $('spellName').value || 'Magia', level: lvl, prepared: lvl === 0 ? true : $('spellPrepared').checked }); await saveCurrent(); renderSheet(); };
+window.togglePrepared = async i => { const s = current.spells[i]; s.prepared = s.prepared === false; await saveCurrent(); renderSheet(); };
 window.delSpell = async i => { current.spells.splice(i, 1); await saveCurrent(); renderSheet(); };
 window.addItem = async () => { current.inventory.push({ id: 'i' + Date.now(), name: $('itemName').value || 'Item', qty: 1 }); await saveCurrent(); renderSheet(); };
 window.delItem = async i => { current.inventory.splice(i, 1); await saveCurrent(); renderSheet(); };
-window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; await saveCurrent(); alert('Salvo.'); };
+const CAST_ABILITY = { Bardo:'cha', Bruxo:'cha', 'Clérigo':'wis', Druida:'wis', Feiticeiro:'cha', Mago:'int', Paladino:'cha', Patrulheiro:'wis', 'Artífice':'int' };
+window.saveSpellStats = async () => {
+  const atk = $('spellAtkIn').value, dc = $('spellDcIn').value;
+  current.spellAttackBonus = atk === '' ? null : +atk;
+  current.spellSaveDc = dc === '' ? null : +dc;
+  current.spellStatsManual = atk !== '' || dc !== '';
+  await saveCurrent(); await refresh();
+};
+window.autoSpellStats = async () => {
+  current.spellStatsManual = false; current.spellAttackBonus = null; current.spellSaveDc = null;
+  const ab = CAST_ABILITY[current.className];
+  if (ab) { current.spellAttackBonus = current.proficiencyBonus + mod(current.abilities[ab]); current.spellSaveDc = 8 + current.spellAttackBonus; }
+  await saveCurrent(); await refresh();
+};
+window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; current.feats = $('featsIn').value.split(',').map(s => s.trim()).filter(Boolean); await saveCurrent(); await refresh(); alert('Salvo.'); };
 window.editSheet = () => { const c = current; charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)'); };
 window.levelUp = async () => {
   const mode = confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
@@ -237,7 +275,7 @@ function renderLibrary(q) {
     : '<p class="muted">Nada encontrado.</p>';
 }
 window.addFromLib = async (name, cat) => {
-  if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: 1 });
+  if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: 1, prepared: false });
   else current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
   await saveCurrent(); alert(name + ' adicionado à ficha de ' + current.name + '.');
 };
