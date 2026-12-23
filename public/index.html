@@ -409,6 +409,54 @@ body.has-tray{padding-bottom:138px}
   .wiz-main aside{display:none}
   .sheet-win{min-width:0}
 }
+/* Histórico de rolagens sempre visível */
+#rollHistory{position:fixed;z-index:290;background:var(--panel);border:4px solid var(--ink);
+  display:flex;flex-direction:column;overflow:hidden}
+.rh-head{display:flex;align-items:stretch;gap:6px;background:var(--blue);border-bottom:4px solid var(--ink);padding:6px}
+.rh-toggle{flex:1;display:flex;align-items:center;gap:8px;background:transparent;border:0;box-shadow:none;
+  color:#fff;text-align:left;padding:4px 6px;min-width:0}
+.rh-toggle:hover{transform:none;box-shadow:none;filter:none}
+.rh-title{font-family:Bangers,"Arial Black",sans-serif;font-size:21px;letter-spacing:.04em;white-space:nowrap}
+.rh-camp{font-family:"Comic Neue",sans-serif;font-size:13px;font-weight:700;text-transform:none;white-space:nowrap}
+.rh-latest{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:"Comic Neue",sans-serif;font-size:13px;font-weight:700;text-transform:none;
+  background:#fff;color:var(--ink);border:2px solid var(--ink);border-radius:999px;padding:1px 10px}
+.rh-chev{display:none;font-size:18px}
+.rh-clear{flex:none;background:#fff}
+.rh-list{overflow-y:auto;padding:8px}
+.rh-item{display:flex;gap:9px;align-items:flex-start;background:#fff;border:3px solid var(--ink);
+  border-radius:5px;box-shadow:3px 3px 0 var(--ink);padding:7px 9px;margin:0 0 8px}
+.rh-total{flex:none;font-family:Bangers,"Arial Black",sans-serif;font-size:24px;line-height:1;
+  background:var(--yellow);border:3px solid var(--ink);box-shadow:2px 2px 0 var(--ink);
+  padding:2px 9px 0;transform:rotate(-2deg)}
+.rh-body{min-width:0;overflow-wrap:anywhere}
+.rh-empty{margin:4px}
+@keyframes rhNew{0%{background:var(--yellow);transform:scale(1.03)}100%{background:#fff;transform:scale(1)}}
+.rh-item.rh-new{animation:rhNew 1.6s ease-out}
+@keyframes rhFlash{0%{box-shadow:0 0 0 5px var(--yellow)}100%{box-shadow:none}}
+#rollHistory.rh-flash{animation:rhFlash 1.2s ease-out}
+/* Desktop: painel lateral fixo; conteúdo ganha margem p/ não ficar embaixo */
+@media(min-width:1101px){
+  body.has-history{padding-right:308px}
+  body.has-history #diceTray{right:308px}
+  #rollHistory{top:0;right:0;bottom:0;width:308px;border-width:0 0 0 4px}
+  .rh-latest{display:none}
+}
+/* Telas médias/celular: faixa fixa acima da bandeja, gaveta que abre por cima sem esconder a ficha */
+@media(max-width:1100px){
+  #rollHistory{left:0;right:0;bottom:0;border-width:4px 0 0;max-height:52px}
+  #rollHistory.open{max-height:46dvh}
+  .rh-chev{display:inline}
+  #rollHistory.open .rh-chev{transform:rotate(90deg)}
+  body.has-history{padding-bottom:64px}
+  body.has-history.has-tray{padding-bottom:202px}
+  body.has-history #diceTray{bottom:52px}
+}
+@media(max-width:640px){
+  body.has-history.has-tray{padding-bottom:320px}
+  .rh-title{font-size:18px}
+  .rh-camp{display:none}
+}
 </style>
 </head>
 <body>
@@ -502,5 +550,6 @@ body.has-tray{padding-bottom:138px}
 <script src="windows.js"></script>
 <script src="wizard.js"></script>
 <script src="map.js"></script>
+<script src="history.js"></script>
 </body>
 </html>
