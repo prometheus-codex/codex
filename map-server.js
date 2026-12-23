@@ -12,7 +12,7 @@
 
 const LIMITS = {
   tokens: 200, fog: 300, strokes: 300, strokePoints: 600,
-  texts: 100, pings: 30, opsPerRequest: 200,
+  texts: 100, pings: 30, templates: 40, opsPerRequest: 200,
   imageChars: 6000000, // teto do upload em base64 (~4,5 MB; cliente comprime p/ ~1,8 MB)
   channels: 20,
   coord: 100000
@@ -26,6 +26,48 @@ const str = (v, max) => String(v == null ? '' : v).slice(0, max);
 const id = v => str(v, 64).replace(/[^a-zA-Z0-9_-]/g, '');
 const color = v => /^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : '#1d7fd1';
 
+// As 15 condições do D&D (mesmos nomes de RULES.CONDITIONS em
+// public/rules.js) — whitelist do campo conditions do token.
+const CONDITIONS = ['Agarrado', 'Amedrontado', 'Atordoado', 'Caído', 'Cego',
+  'Contido', 'Enfeitiçado', 'Envenenado', 'Exausto', 'Incapacitado',
+  'Inconsciente', 'Invisível', 'Paralisado', 'Petrificado', 'Surdo'];
+function sanitizeConditions(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const c of v) {
+    if (CONDITIONS.includes(c) && !out.includes(c)) out.push(c);
+    if (out.length >= CONDITIONS.length) break;
+  }
+  return out;
+}
+// Modelos de área (templates): cone/esfera/cubo/linha/cilindro.
+// size/width/height em QUADRADOS (1 quadrado = 1,5 m): cone e linha têm
+// size = comprimento a partir da origem (ponta/início) na direção de
+// angle (graus); esfera e cilindro têm size = raio (cilindro também tem
+// height = altura); cubo tem size = lado, centrado na origem.
+const TEMPLATE_KINDS = ['cone', 'sphere', 'cube', 'line', 'cylinder'];
+function sanitizeTemplate(t, user, existing) {
+  const base = existing || {};
+  const kind = TEMPLATE_KINDS.includes(t && t.kind) ? t.kind
+    : (TEMPLATE_KINDS.includes(base.kind) ? base.kind : null);
+  if (!kind) return null;
+  const pick = k => (t && t[k] != null ? t[k] : base[k]);
+  const angle = num(pick('angle'), 0, -3600, 3600);
+  return {
+    id: id(t && t.id) || base.id || ('a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
+    kind,
+    x: num(pick('x'), 0, -LIMITS.coord, LIMITS.coord),
+    y: num(pick('y'), 0, -LIMITS.coord, LIMITS.coord),
+    angle: Math.round((((angle % 360) + 360) % 360) * 10) / 10,
+    size: num(pick('size'), 4, 0.5, 40),
+    width: num(pick('width'), 1, 0.5, 10),
+    height: num(pick('height'), 8, 0.5, 40),
+    color: color(pick('color')),
+    label: str(pick('label'), 40).trim(),
+    ownerId: base.ownerId || (user ? user.id : null)
+  };
+}
+
 function defaultChannel(name) {
   return {
     id: 'ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
@@ -33,7 +75,7 @@ function defaultChannel(name) {
     hidden: false, // canal oculto: cenário em preparo, só o mestre vê
     version: 1, imageVersion: 0, updatedAt: Date.now(),
     grid: { cell: 70, on: true },
-    tokens: [], fog: [], strokes: [], texts: [], pings: [],
+    tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [],
     image: null // {id,w,h,name,bytes,mime,source} — bytes no armazenamento de imagens
   };
 }
@@ -46,9 +88,12 @@ function normalizeChannel(ch) {
   ch.grid = ch.grid && typeof ch.grid === 'object' ? ch.grid : { cell: 70, on: true };
   ch.grid.cell = num(ch.grid.cell, 70, 24, 200);
   ch.grid.on = ch.grid.on !== false;
-  for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings']) {
+  for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates']) {
     if (!Array.isArray(ch[k])) ch[k] = [];
   }
+  ch.templates = ch.templates.slice(0, LIMITS.templates)
+    .map(t => sanitizeTemplate(t, null, t)).filter(Boolean);
+  for (const t of ch.tokens) if (t && typeof t === 'object') t.conditions = sanitizeConditions(t.conditions);
   if (ch.image && typeof ch.image === 'object' && ch.image.id) {
     ch.image = { id: id(ch.image.id), w: num(ch.image.w, 1400, 50, 8192),
       h: num(ch.image.h, 1000, 50, 8192), name: str(ch.image.name, 80),
@@ -70,7 +115,7 @@ function ensureChannels(campaign) {
       ch.version = num(old.version, 1, 1, 1e9);
       ch.imageVersion = num(old.imageVersion, 0, 0, 1e9);
       ch.grid = old.grid || ch.grid;
-      for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings']) {
+      for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates']) {
         if (Array.isArray(old[k])) ch[k] = old[k];
       }
     }
@@ -201,7 +246,8 @@ function sanitizeToken(t, user, existing) {
     npcSheetId: t.npcSheetId != null ? num(t.npcSheetId, 0, 0, 1e9) || null : (base.npcSheetId || null),
     revealed: t.revealed != null ? !!t.revealed : !!base.revealed,
     hidden: t.hidden != null ? !!t.hidden : !!base.hidden,
-    locked: t.locked != null ? !!t.locked : !!base.locked
+    locked: t.locked != null ? !!t.locked : !!base.locked,
+    conditions: sanitizeConditions(t.conditions != null ? t.conditions : base.conditions)
   };
 }
 function sanitizeRect(r) {
@@ -234,9 +280,10 @@ function sanitizeStroke(s, user) {
 }
 
 // Aplica ops respeitando permissões. Retorna {applied, rejected:[motivos]}.
-// Dono/admin: imagem, grade, névoa, apagar tudo, travar/esconder tokens.
+// Dono/admin: imagem, grade, névoa, apagar tudo, travar/esconder tokens,
+// mexer/apagar modelo de área de qualquer um, condições de qualquer token.
 // Jogadores: mover token destravado, desenhar, texto, ping, token do
-// próprio personagem e PV do próprio token.
+// próprio personagem (incl. condições dele) e modelos de área próprios.
 function applyOps(campaign, user, ops, characters, channelId) {
   const m = getChannel(campaign, channelId);
   const owner = isOwner(campaign, user);
@@ -272,7 +319,11 @@ function applyOps(campaign, user, ops, characters, channelId) {
         const t = m.tokens.find(x => x.id === id(op.id));
         if (!t) { rejected.push('token não encontrado'); break; }
         const patch = op.patch || {};
-        const mine = t.ownerId === user.id;
+        // "Meu" token: quem colocou ou o dono do personagem ligado
+        // (vale pras condições: jogador marca as do próprio personagem
+        // mesmo se foi o mestre quem colocou o token no mapa).
+        const linkedChar = t.charId && (characters || []).find(c => c.id === t.charId);
+        const mine = t.ownerId === user.id || (!!linkedChar && linkedChar.ownerId === user.id);
         if (!owner && !mine) {
           // jogador só mexe no PV de token visível (dano/cura na mesa)
           if (patch.hp == null && patch.hpMax == null) { rejected.push('sem permissão no token'); break; }
@@ -351,6 +402,44 @@ function applyOps(campaign, user, ops, characters, channelId) {
         });
         prunePings(m); ok = true; break;
       }
+      // Modelos de área: qualquer um da mesa cria; quem criou mexe/apaga
+      // o seu, o mestre mexe/apaga todos. Visíveis pra mesa inteira.
+      case 'template.add': {
+        const tpl = sanitizeTemplate(op.template || {}, user);
+        if (!tpl) { rejected.push('modelo de área inválido'); break; }
+        const existing = m.templates.find(x => x.id === tpl.id);
+        if (existing && !owner && existing.ownerId !== user.id) { rejected.push('sem permissão no modelo'); break; }
+        if (!existing && m.templates.length >= LIMITS.templates) { rejected.push('limite de modelos de área'); break; }
+        if (existing) tpl.ownerId = existing.ownerId;
+        m.templates = m.templates.filter(x => x.id !== tpl.id);
+        m.templates.push(tpl); ok = true; break;
+      }
+      case 'template.move': {
+        const tpl = m.templates.find(x => x.id === id(op.id));
+        if (!tpl) { rejected.push('modelo não encontrado'); break; }
+        if (!owner && tpl.ownerId !== user.id) { rejected.push('sem permissão no modelo'); break; }
+        tpl.x = num(op.x, tpl.x, -LIMITS.coord, LIMITS.coord);
+        tpl.y = num(op.y, tpl.y, -LIMITS.coord, LIMITS.coord);
+        if (op.angle != null) tpl.angle = sanitizeTemplate({ angle: op.angle }, user, tpl).angle;
+        ok = true; break;
+      }
+      case 'template.update': {
+        const tpl = m.templates.find(x => x.id === id(op.id));
+        if (!tpl) { rejected.push('modelo não encontrado'); break; }
+        if (!owner && tpl.ownerId !== user.id) { rejected.push('sem permissão no modelo'); break; }
+        Object.assign(tpl, sanitizeTemplate(Object.assign({}, tpl, op.patch || {}), user, tpl));
+        ok = true; break;
+      }
+      case 'template.remove': {
+        const tpl = m.templates.find(x => x.id === id(op.id));
+        if (!tpl) { ok = true; break; }
+        if (!owner && tpl.ownerId !== user.id) { rejected.push('sem permissão no modelo'); break; }
+        m.templates = m.templates.filter(x => x.id !== tpl.id); ok = true; break;
+      }
+      case 'templates.clear': {
+        m.templates = owner && op.all ? [] : m.templates.filter(x => x.ownerId !== user.id);
+        ok = true; break;
+      }
       default: rejected.push('op desconhecida: ' + op.type);
     }
     if (ok) applied++;
@@ -402,9 +491,10 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
       return copy;
     }),
     fog: ch.fog, strokes: ch.strokes, texts: ch.texts, pings: ch.pings,
+    templates: ch.templates || [],
     image: ch.image ? { id: ch.image.id, w: ch.image.w, h: ch.image.h,
       name: ch.image.name || '', url: '/api/map-image/' + ch.image.id } : null
   });
 }
 
-module.exports = { LIMITS, ensureChannels, getChannel, visibleChannel, channelList, channelAction, ensureCode, isOwner, canAccess, applyOps, setImageRef, publicMap };
+module.exports = { LIMITS, CONDITIONS, TEMPLATE_KINDS, sanitizeConditions, sanitizeTemplate, ensureChannels, getChannel, visibleChannel, channelList, channelAction, ensureCode, isOwner, canAccess, applyOps, setImageRef, publicMap };

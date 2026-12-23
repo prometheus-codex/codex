@@ -288,3 +288,60 @@ painel de histórico e no feed da sala, nome do personagem + usuário em
 cada mensagem, e botão **Histórico completo** pra ler tudo em ordem.
 Só membro/mestre da campanha lê e escreve (`POST /api/chat`; o fluxo é
 `/api/rolls`, com `?limit=` até 1000 pro histórico completo).
+
+## Leva 1 (itens 1–7)
+
+1. **Modelos de área no mapa**: cone, esfera, cubo, linha e cilindro
+   desenháveis sobre a grade (tamanho em quadrados, girar/redimensionar
+   pela alça, cor e rótulo), sincronizados por ops como o resto do mapa
+   (`templates` no canal, saneados em `map-server.js`; quem criou mexe/
+   apaga o seu, o mestre mexe/apaga todos).
+2. **Condições no token**: as 15 condições do D&D marcáveis no token,
+   com ícones sob o nome no mapa (whitelist no servidor; jogador marca
+   as do próprio personagem).
+3. **Montador de encontro (orçamento de XP 2024)**: no Escudo, monte o
+   encontro pelo grupo (níveis) e dificuldade Baixa/Moderada/Alta —
+   orçamento e XP por ND calculados com as tabelas do servidor
+   (`encounterTables`, recalculado ao salvar em `gm-server.js`), salve
+   encontros e coloque em cena (tokens + iniciativa) com um toque.
+4. **Macros de rolagem favorita**: salve nome + expressão (ex.:
+   "Furtivo" · `1d20+7`) no **personagem** (campo `macros` da ficha) ou
+   na **conta** (aparece pra todos os personagens), até 30 de cada,
+   salvas no servidor — valem em outro aparelho. Chips na bandeja de
+   dados e no rolador livre rolam com um toque pelo `postRoll` de
+   sempre (rótulo = nome da macro; ficha de NPC continua secreta);
+   criar/editar/apagar em **★ Macros** (ficha ou bandeja). API:
+   `GET/POST /api/macros` (expressão validada no servidor).
+5. **Sussurro e falar como NPC no chat**: no painel de histórico, escolha
+   o destinatário (🤫 sussurro — só as duas pontas recebem, filtrado no
+   servidor em `/api/chat` + `/api/rolls`, nem mestre/ADM de fora vê) ou,
+   sendo mestre, **🎭 falar como NPC** com nome próprio. O campo do feed
+   da sala usa a mesma seleção — placeholder e aviso embaixo dele dizem
+   pra quem a mensagem vai.
+6. **Imprimir/PDF + backup JSON**: **🖨 Imprimir / PDF** na ficha abre a
+   vista limpa pra imprimir ou salvar em PDF pelo navegador (sem
+   dependência). **⬇ JSON** baixa o backup da ficha; **⬆ Importar ficha
+   (JSON)** cria personagem novo (nunca sobrescreve, respeita o limite
+   de 5). Na sala, **⬇ Backup JSON** baixa a campanha: mestre/admin leva
+   escudo, mapas, World Building, anotações e feed visível; jogador leva
+   só o que ele vê (publicado/revelado, canais liberados, as fichas
+   dele). **⬆ Importar campanha (JSON)** cria campanha nova com quem
+   importou de mestre, código novo, sem membros e senha de escudo nova
+   definida na importação; sussurros ficam só no arquivo (sem membros,
+   não há destinatário) e imagens hospedadas vão só como referência —
+   voltam se ainda existirem neste servidor e quem importa puder vê-las.
+   Segurança: exportação montada por whitelist — **nunca** sai hash de
+   senha (conta ou escudo), token de sessão, código de entrada nem
+   anotação privada de outra pessoa; importação passa pelos mesmos
+   saneamentos da criação. API: `GET /api/backup/character`,
+   `POST /api/backup/character/import`, `GET /api/backup/campaign`,
+   `POST /api/backup/campaign/import`.
+7. **PWA instalável**: `manifest.webmanifest` (CODEX, ícones 192/512 +
+   maskable + apple-touch) e service worker leve (`public/sw.js`):
+   cache só de estáticos, versionado; HTML network-first e **`/api`
+   nunca em cache**. Versão nova assume na hora (`skipWaiting` +
+   `clients.claim`), apaga o cache velho e mostra aviso pra recarregar.
+   Botão **📲 Instalar app** aparece quando o navegador oferece
+   instalação (no iPhone: Compartilhar → Adicionar à Tela de Início).
+   Ao publicar mudança em estático, **troque `CACHE_VERSION` no
+   `sw.js`** pra todo aparelho pegar a versão nova de imediato.

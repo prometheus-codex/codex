@@ -283,7 +283,7 @@ function checkPassword(pw, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(test));
 }
 function makeUser(username, password, isAdmin) {
-  return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now() };
+  return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now(), macros: [] };
 }
 function adminUsername() { return (process.env.ADMIN_USERNAME || 'Prometheus').trim() || 'Prometheus'; }
 function hasAdmin() { return state.users.some(u => u.isAdmin); }
@@ -340,12 +340,32 @@ function charSummary(c) {
 }
 // Rolagem como sai no feed/histórico: sem ownerId e sem qualquer marca
 // do controle discreto (a conta da rolagem é a mesma de uma comum).
+// Sussurro: só remetente e destinatário veem — sem exceção pra mestre
+// nem pra ADM (quem não é uma das duas pontas nem recebe a mensagem).
+function canSeeRoll(r, user) {
+  if (!r.whisperToId) return true;
+  return !!user && (r.ownerId === user.id || r.whisperToId === user.id);
+}
+// Participante de verdade da campanha: dono (mestre) ou membro que
+// entrou com o código. ADM acompanhando de fora NÃO entra: não vira
+// destinatário de sussurro nem aparece na lista de quem sussurrar.
+function isCampaignParticipant(camp, user) {
+  return !!user && (camp.ownerId === user.id ||
+    (camp.memberIds || []).includes(user.id));
+}
 function publicRoll(r) {
   // Mensagem de chat mora no mesmo fluxo das rolagens (intercalada por
   // horário/id), marcada com kind:'chat' e sem total.
   if (r.kind === 'chat') {
     return { id: r.id, campaignId: r.campaignId, kind: 'chat',
-      characterName: r.characterName || '', username: r.username || '',
+      characterName: r.characterName || '',
+      // Falando como NPC, o login de quem escreveu não sai no payload:
+      // aparece o nome do NPC, marcado como NPC.
+      username: r.asNpc ? '' : (r.username || ''),
+      asNpc: !!r.asNpc, npcName: r.asNpc ? (r.npcName || r.characterName || '') : '',
+      whisper: !!r.whisperToId,
+      whisperToName: r.whisperToId ? (r.whisperToName || '') : '',
+      whisperFromName: r.whisperToId && !r.asNpc ? (r.username || '') : '',
       text: r.text || '', at: r.at };
   }
   return { id: r.id, campaignId: r.campaignId, kind: 'roll', characterName: r.characterName,
@@ -497,7 +517,7 @@ function parseSheetText(text, fields) {
   return f;
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json; charset=utf-8' };
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -506,7 +526,13 @@ async function handle(req, res) {
     const file = p === '/' ? 'index.html' : p.slice(1);
     const full = path.join(__dirname, 'public', path.normalize(file));
     if (!full.startsWith(path.join(__dirname, 'public')) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); return res.end('Não encontrado'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
+    // PWA: HTML, service worker e manifest nunca ficam presos em cache
+    // HTTP velho (senão o aparelho não enxerga a versão nova); os demais
+    // estáticos têm cache curto e o service worker versiona o resto.
+    const base = path.basename(full);
+    const noCache = base === 'index.html' || base === 'sw.js' || base === 'manifest.webmanifest';
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream',
+      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600' });
     return fs.createReadStream(full).pipe(res);
   }
   const body = req.method === 'POST' ? await readBody(req) : {};
@@ -526,7 +552,7 @@ async function handle(req, res) {
     const u = makeUser(name, password, bornAdmin); state.users.push(u);
     if (bornAdmin) console.log('Conta admin criada pelo cadastro: ' + u.username);
     const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { username: u.username, isAdmin: u.isAdmin }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    return send(res, 200, { username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/login' && req.method === 'POST') {
     const u = state.users.find(x => x.username.toLowerCase() === String(body.username || '').toLowerCase());
@@ -539,10 +565,10 @@ async function handle(req, res) {
     }
     touchActivity(u);
     const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { username: u.username, isAdmin: u.isAdmin }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    return send(res, 200, { username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); saveSoon(); broadcastPresence(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'codex_session=; Path=/; Max-Age=0' }); }
-  if (p === '/api/me') return send(res, 200, me ? { username: me.username, isAdmin: me.isAdmin } : { username: null });
+  if (p === '/api/me') return send(res, 200, me ? { username: me.username, isAdmin: me.isAdmin, macros: sanitizeMacros(me.macros) } : { username: null });
   // Heartbeat de presença: o cliente logado manda a cada ~8s com a aba
   // aberta/visível — é o "estou aqui dentro" que acende a luzinha na aba
   // ADM. Só renova o Escudo do mestre se houve interação recente
@@ -674,7 +700,7 @@ async function handle(req, res) {
   if (p === '/api/characters' && req.method === 'GET') {
     // Normaliza fichas antigas (sem ataque de magia/CD ou sem marca de preparada)
     const mine = state.characters.filter(c => c.ownerId === me.id);
-    mine.forEach(c => { applySpellStats(c); applyFeatEffects(c); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
+    mine.forEach(c => { applySpellStats(c); applyFeatEffects(c); c.macros = sanitizeMacros(c.macros); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
     return send(res, 200, { characters: mine, limit: me.isAdmin ? null : 5 });
   }
   if (p === '/api/characters' && req.method === 'POST') {
@@ -1294,6 +1320,19 @@ async function handle(req, res) {
         return send(res, 200, { ok: true, id: sheet.id,
           portraitId: sheet.portraitId || '',
           character: npcSheetView(camp, sheet) });
+      } else if (p === '/api/gm/encounters') {
+        // Montador de encontro (orçamento de XP 2024): salvar/apagar e
+        // colocar em cena (tokens + iniciativa). Só chega aqui dono/
+        // admin com o escudo desbloqueado (filtro acima); o XP é
+        // recalculado no servidor pelo ND de cada monstro.
+        if (body.action === 'deploy') {
+          r = gmServer.deployEncounter(camp, me, state.characters, body,
+            () => 1 + Math.floor(Math.random() * 20));
+        } else if (body.action) {
+          r = gmServer.encounterAction(camp, body.action, body.id);
+        } else {
+          r = gmServer.saveEncounter(camp, body.encounter || body);
+        }
       } else if (p === '/api/gm/party') {
         r = gmServer.partyAction(camp, state.characters, body);
       } else if (p === '/api/gm/initiative') {
@@ -1404,14 +1443,56 @@ async function handle(req, res) {
     // ?limit= maior abre o histórico completo (painel usa 100).
     const limit = Math.max(1, Math.min(1000,
       parseInt(url.searchParams.get('limit') || '100', 10) || 100));
+    // Sussurro é filtrado aqui, no servidor, pra todo mundo: só as duas
+    // pontas recebem — terceiro, mestre e ADM ficam sem a mensagem
+    // (nem no feed da campanha, nem no histórico completo, nem em
+    // "todas"). Sem campanha escolhida, entra o que é meu + sussurros
+    // endereçados a mim.
     const all = camp && mapServer.canAccess(camp, me)
-      ? state.rolls.filter(r => r.campaignId === campId && !r.secret)
-      : state.rolls.filter(r => r.ownerId === me.id && !r.secret && (!campId || r.campaignId === campId));
+      ? state.rolls.filter(r => r.campaignId === campId && !r.secret && canSeeRoll(r, me))
+      : state.rolls.filter(r => !r.secret && canSeeRoll(r, me) &&
+          (r.ownerId === me.id || r.whisperToId === me.id) &&
+          (!campId || r.campaignId === campId));
     const rolls = all.slice(-limit).reverse().map(publicRoll);
     return send(res, 200, { rolls, total: all.length });
   }
+  // Quem dá pra sussurrar nesta campanha: mestre (dono) + membros, com
+  // os personagens ligados de cada um pra reconhecer quem é quem. ADM
+  // acompanhando de fora não aparece nem como opção; a lista de nomes
+  // de NPC (pra falar como NPC) só sai pro dono/admin da campanha.
+  if (p === '/api/chat/participants' && req.method === 'GET') {
+    const camp = state.campaigns.find(c =>
+      c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) {
+      return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    }
+    const ids = [camp.ownerId, ...(camp.memberIds || [])]
+      .filter((id, i, a) => a.indexOf(id) === i);
+    const participants = ids.map(id => {
+      const u = state.users.find(x => x.id === id);
+      if (!u) return null;
+      return { username: u.username, isOwner: id === camp.ownerId,
+        mine: id === me.id,
+        characters: state.characters
+          .filter(ch => ch.ownerId === id && (ch.campaignIds || []).includes(camp.id))
+          .map(ch => ch.name) };
+    }).filter(Boolean);
+    let npcNames = [];
+    if (gmServer.isGm(camp, me)) {
+      gmServer.ensureGm(camp);
+      npcNames = [...camp.gmNpcs.map(n => n.name),
+        ...camp.gmNpcSheets.map(s => s.name)]
+        .filter((n, i, a) => n && a.indexOf(n) === i).slice(0, 100);
+    }
+    return send(res, 200, { participants,
+      meIsOwner: gmServer.isGm(camp, me),
+      meIsParticipant: isCampaignParticipant(camp, me), npcNames });
+  }
   // Chat da campanha: só quem está na campanha lê/escreve. A mensagem
   // entra no mesmo fluxo das rolagens, com personagem + usuário.
+  // Sussurro (whisperTo = login do destinatário): só remetente e
+  // destinatário, os dois participantes de verdade da campanha.
+  // Falar como NPC (asNpc + npcName): só dono/admin da campanha.
   if (p === '/api/chat' && req.method === 'POST') {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) {
@@ -1419,12 +1500,39 @@ async function handle(req, res) {
     }
     const text = String(body.text || '').trim().slice(0, 1000);
     if (!text) return send(res, 400, { error: 'Escreva uma mensagem.' });
+    let whisperTo = null;
+    const whisperName = String(body.whisperTo || '').trim();
+    if (whisperName) {
+      if (!isCampaignParticipant(camp, me)) {
+        return send(res, 403, { error: 'Sussurro é só entre quem joga nesta campanha (mestre e jogadores dela).' });
+      }
+      whisperTo = state.users.find(u =>
+        u.username.toLowerCase() === whisperName.toLowerCase()) || null;
+      if (!whisperTo || !isCampaignParticipant(camp, whisperTo)) {
+        return send(res, 404, { error: 'Destinatário não está nesta campanha.' });
+      }
+      if (whisperTo.id === me.id) {
+        return send(res, 400, { error: 'Escolha outra pessoa pra sussurrar.' });
+      }
+    }
+    const asNpc = !!body.asNpc;
+    const npcName = String(body.npcName || '').trim().slice(0, 60);
+    if (asNpc) {
+      if (!gmServer.isGm(camp, me)) {
+        return send(res, 403, { error: 'Só o mestre (dono/admin da campanha) fala como NPC.' });
+      }
+      if (!npcName) return send(res, 400, { error: 'Informe o nome do NPC.' });
+    }
     const linked = state.characters.filter(ch => ch.ownerId === me.id &&
       (ch.campaignIds || []).includes(camp.id));
     const named = linked.find(ch => ch.name === body.characterName);
-    const characterName = named ? named.name : (linked[0] ? linked[0].name : '');
+    const characterName = asNpc ? npcName
+      : (named ? named.name : (linked[0] ? linked[0].name : ''));
     const msg = { id: state.seq++, kind: 'chat', ownerId: me.id, campaignId: camp.id,
-      characterName, username: me.username, text, at: new Date().toISOString() };
+      characterName, username: me.username, text, at: new Date().toISOString(),
+      whisperToId: whisperTo ? whisperTo.id : null,
+      whisperToName: whisperTo ? whisperTo.username : '',
+      asNpc, npcName: asNpc ? npcName : '' };
     state.rolls.push(msg);
     if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
     saveSoon();
@@ -1441,6 +1549,67 @@ async function handle(req, res) {
     const { text, fields } = extractPdfText(buf);
     if (!text && !Object.keys(fields).length) return send(res, 200, { draft: null, warning: 'Não achei texto nesse PDF (pode ser imagem escaneada). Use a criação guiada ou preencha manualmente.' });
     return send(res, 200, { draft: parseSheetText(text, fields), fieldsFound: Object.keys(fields).length });
+  }
+  // ---------- Macros de rolagem favorita (personagem e/ou conta) ----------
+  if (p === '/api/macros' && req.method === 'GET') {
+    return send(res, 200, { account: sanitizeMacros(me.macros), limit: MACRO_LIMIT,
+      characters: state.characters.filter(c => c.ownerId === me.id)
+        .map(c => ({ id: c.id, name: c.name, macros: sanitizeMacros(c.macros) })) });
+  }
+  if (p === '/api/macros' && req.method === 'POST') {
+    const v = validateMacrosInput(body.macros);
+    if (v.error) return send(res, 400, { error: v.error });
+    if (body.scope === 'account') {
+      me.macros = v.macros; saveSoon();
+      return send(res, 200, { ok: true, scope: 'account', macros: me.macros });
+    }
+    if (body.scope === 'character') {
+      const c = state.characters.find(x => x.id === body.characterId && x.ownerId === me.id);
+      if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
+      c.macros = v.macros; saveSoon();
+      return send(res, 200, { ok: true, scope: 'character', characterId: c.id, macros: c.macros });
+    }
+    return send(res, 400, { error: 'Escopo inválido (account ou character).' });
+  }
+  // ---------- Backup em JSON: ficha e campanha ----------
+  if (p === '/api/backup/character' && req.method === 'GET') {
+    const c = state.characters.find(x => x.id === parseInt(url.searchParams.get('id') || '0', 10) && x.ownerId === me.id);
+    if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
+    return send(res, 200, { kind: 'codex-character', version: 1,
+      exportedAt: new Date().toISOString(), character: exportCharacterData(c) });
+  }
+  if (p === '/api/backup/character/import' && req.method === 'POST') {
+    const raw = (body.data && body.data.character) || body.character || body.data || {};
+    if (!backupStr(raw.name, 80).trim()) return send(res, 400, { error: 'Backup sem nome de personagem.' });
+    const mine = state.characters.filter(c => c.ownerId === me.id);
+    if (!me.isAdmin && mine.length >= 5) return send(res, 403, { error: 'Limite de 5 personagens. Apague um para importar.' });
+    // Importar sempre cria ficha NOVA: nunca sobrescreve uma existente.
+    const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: [] },
+      await importCharacterData(raw, me));
+    state.characters.push(c);
+    await migratePortrait(c);
+    saveSoon();
+    return send(res, 200, { ok: true, id: c.id, name: c.name });
+  }
+  if (p === '/api/backup/campaign' && req.method === 'GET') {
+    const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    const { owner, data } = exportCampaignData(camp, me);
+    return send(res, 200, { kind: 'codex-campaign', version: 1,
+      exportedAt: new Date().toISOString(), exportedAs: owner ? 'mestre' : 'jogador',
+      campaign: data });
+  }
+  if (p === '/api/backup/campaign/import' && req.method === 'POST') {
+    const raw = (body.data && body.data.campaign) || body.campaign || body.data || {};
+    const gmPassword = String(body.gmPassword || '');
+    if (gmPassword.length < 4) return send(res, 400, { error: 'Defina a senha de mestre da campanha importada (pelo menos 4 caracteres). A senha antiga não vem no backup.' });
+    const r = await importCampaignData(raw, me, gmPassword);
+    if (r.error) return send(res, r.code || 400, { error: r.error });
+    saveSoon();
+    return send(res, 200, { ok: true, id: r.campaign.id, name: r.campaign.name,
+      code: r.campaign.code, charactersCreated: r.charactersCreated,
+      charactersSkipped: r.charactersSkipped, rollsRestored: r.rollsRestored,
+      rollsSkipped: r.rollsSkipped });
   }
   return send(res, 404, { error: 'Rota não encontrada.' });
 }
@@ -1575,7 +1744,9 @@ function sanitizeChar(d) {
     resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
     // Escolhas de progressão: estilo de luta, ordem, invocações, metamagia, manobras, maestria
     choices: (d.choices && typeof d.choices === 'object' && !Array.isArray(d.choices)) ? Object.fromEntries(Object.entries(d.choices).slice(0, 20).map(([k, v]) => [String(k).slice(0, 40), Array.isArray(v) ? v.map(x => String(x).slice(0, 80)).slice(0, 30) : []])) : {},
-    inspiration: !!d.inspiration
+    inspiration: !!d.inspiration,
+    // Macros de rolagem favorita do personagem (nome + expressão).
+    macros: sanitizeMacros(d.macros)
   };
   // CA automática a partir de armadura/escudo/Destreza (espelho de rules.js)
   if (c.acMode === 'auto') {
@@ -1601,6 +1772,390 @@ function sanitizeChar(d) {
     c.hpCurrent = Math.max(-100, Math.min(c.hpMax, c.hpCurrent + Math.max(0, diff)));
   }
   return applyFeatEffects(applySpellStats(c));
+}
+
+
+// ---------- Macros de rolagem favorita + backup (Leva 1, itens 4 e 6) ----------
+// Macro = nome + expressão de dados (ex.: "Furtivo" / "1d20+7"), salva no
+// personagem (campo macros da ficha, via sanitizeChar) e/ou na conta
+// (user.macros) — vale em outro aparelho porque mora no servidor.
+const MACRO_LIMIT = 30;
+function validRollExpr(expr) {
+  const clean = String(expr || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!clean || clean.length > 60) return false;
+  if (!/^[+-]?(\d*d\d+|\d+)([+-](\d*d\d+|\d+))*$/.test(clean)) return false;
+  const terms = clean.match(/[+-]?(\d*d\d+|\d+)/g) || [];
+  if (!terms.some(t => t.includes('d'))) return false;
+  for (const t of terms) {
+    const dm = t.replace(/^[+-]/, '').match(/^(\d*)d(\d+)$/);
+    if (dm) {
+      const n = parseInt(dm[1] || '1', 10), sides = parseInt(dm[2], 10);
+      if (n < 1 || n > 100 || sides < 2 || sides > 1000) return false;
+    }
+  }
+  return true;
+}
+// Saneamento silencioso (ficha/import): descarta macro inválida, corta no limite.
+function sanitizeMacros(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [], seen = new Set();
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const name = String(m.name || '').trim().slice(0, 40);
+    const expr = String(m.expr || '').trim().slice(0, 60);
+    if (!name || !validRollExpr(expr)) continue;
+    let id = String(m.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    if (!id || seen.has(id)) id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    seen.add(id);
+    out.push({ id, name, expr });
+    if (out.length >= MACRO_LIMIT) break;
+  }
+  return out;
+}
+// Validação estrita da API de macros: erro claro em vez de descartar calado.
+function validateMacrosInput(list) {
+  if (!Array.isArray(list)) return { error: 'Lista de macros inválida.' };
+  if (list.length > MACRO_LIMIT) return { error: 'Limite de ' + MACRO_LIMIT + ' macros por personagem/conta.' };
+  for (const m of list) {
+    const name = String((m && m.name) || '').trim();
+    const expr = String((m && m.expr) || '').trim();
+    if (!name) return { error: 'Toda macro precisa de um nome.' };
+    if (!validRollExpr(expr)) return { error: 'Expressão inválida na macro "' + name.slice(0, 40) + '": ' + expr.slice(0, 60) + ' (ex.: 1d20+7, 2d6+3).' };
+  }
+  return { macros: sanitizeMacros(list) };
+}
+
+// ---------- Backup: exportar/importar ficha e campanha em JSON ----------
+// Segurança: a exportação é montada por whitelist campo a campo — nunca
+// sai hash de senha (conta ou escudo), token de sessão, código de entrada
+// da campanha, ownerId/memberIds nem anotação privada de outra pessoa.
+// Sussurro só entra se quem exporta é uma das duas pontas (canSeeRoll).
+// Imagens hospedadas NÃO vão embutidas: vai só a referência, e na
+// importação ela só é mantida se a imagem ainda existir neste servidor e
+// quem importa puder vê-la (senão o campo fica vazio, sem quebrar nada).
+const backupStr = (v, max) => String(v == null ? '' : v).slice(0, max);
+const backupNum = (v, def, min, max) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+};
+async function keepImageRef(imageId, user) {
+  if (!/^img_[a-zA-Z0-9_-]{6,64}$/.test(String(imageId || ''))) return '';
+  const meta = await imageStore.get(imageId);
+  if (!meta) return '';
+  return canSeeImage(Object.assign({ id: imageId }, meta), user) ? imageId : '';
+}
+// Ficha exportável: whitelist do sanitizeChar, sem id/dono/campanhas e
+// sem portraitId (referência interna; retrato em base64 antigo vai junto).
+function exportCharacterData(c) {
+  const data = sanitizeChar(c);
+  data.portraitId = '';
+  return data;
+}
+async function importCharacterData(raw, user) {
+  const data = sanitizeChar(raw || {});
+  // portraitId de fora só vale se for imagem deste servidor que o
+  // importador já pode ver — nunca aponta pra imagem de outra pessoa.
+  data.portraitId = await keepImageRef(raw && raw.portraitId, user);
+  if (data.portraitId) data.portrait = '';
+  return data;
+}
+function exportChannel(ch, owner) {
+  const stripOwner = list => (list || []).map(x => {
+    const copy = Object.assign({}, x); delete copy.ownerId; return copy;
+  });
+  return {
+    id: ch.id, name: ch.name, hidden: !!ch.hidden,
+    grid: { cell: (ch.grid || {}).cell || 70, on: !ch.grid || ch.grid.on !== false },
+    image: ch.image ? { id: ch.image.id, w: ch.image.w, h: ch.image.h,
+      name: ch.image.name || '', bytes: ch.image.bytes || 0,
+      mime: ch.image.mime || '', source: ch.image.source || '' } : null,
+    // Jogador não recebe token oculto nem a identidade secreta do token
+    // (mesma regra do publicMap); mestre exporta o canal inteiro.
+    tokens: (ch.tokens || []).filter(t => owner || !t.hidden).map(t => {
+      const copy = Object.assign({}, t); delete copy.ownerId;
+      if (!owner && !t.revealed) { delete copy.monsterEn; delete copy.npcId; delete copy.npcSheetId; }
+      return copy;
+    }),
+    fog: ch.fog || [], strokes: stripOwner(ch.strokes),
+    texts: stripOwner(ch.texts), templates: stripOwner(ch.templates)
+    // pings são efêmeros: não entram no backup.
+  };
+}
+function exportCampaignData(camp, user) {
+  const owner = mapServer.isOwner(camp, user);
+  gmServer.ensureGm(camp);
+  worldServer.ensureWorld(camp);
+  const channels = mapServer.ensureChannels(camp)
+    .filter(ch => owner || !ch.hidden)
+    .map(ch => exportChannel(ch, owner));
+  const myPrivate = (camp.playerNotes || {})[user.id] || null;
+  const data = {
+    name: camp.name, description: camp.description || '',
+    sharedNote: { text: (camp.sharedNote || {}).text || '',
+      updatedByName: (camp.sharedNote || {}).updatedByName || '',
+      updatedAt: (camp.sharedNote || {}).updatedAt || null },
+    // Só a anotação privada de quem exporta — a dos outros nunca sai.
+    myPrivateNote: myPrivate ? { text: myPrivate.text || '', updatedAt: myPrivate.updatedAt || null } : null,
+    worldTopics: camp.worldTopics.filter(t => owner || !t.hidden).map(t => ({
+      id: t.id, title: t.title, category: t.category, text: t.text,
+      imageId: t.imageId || '', hidden: owner ? !!t.hidden : false,
+      createdAt: t.createdAt || null, updatedAt: t.updatedAt || null })),
+    mapChannels: channels,
+    activeChannelId: channels.some(ch => ch.id === camp.activeChannelId)
+      ? camp.activeChannelId : (channels[0] ? channels[0].id : null),
+    // Feed visível pra quem exporta (sussurro de terceiros fora, sempre).
+    rolls: state.rolls.filter(r => r.campaignId === camp.id && !r.secret && canSeeRoll(r, user))
+      .slice(-4000).map(publicRoll),
+    memberNames: [camp.ownerId, ...(camp.memberIds || [])]
+      .filter((id, i, a) => a.indexOf(id) === i)
+      .map(id => { const u = state.users.find(x => x.id === id); return u ? u.username : null; })
+      .filter(Boolean)
+  };
+  if (owner) {
+    // Mestre/admin: escudo inteiro (sem a senha/hash, que nunca sai).
+    data.gm = {
+      notes: camp.gmNotes.map(n => ({ id: n.id, title: n.title, text: n.text,
+        revealed: !!n.revealed, revealedAt: n.revealedAt || null,
+        createdAt: n.createdAt || null, updatedAt: n.updatedAt || null })),
+      npcs: camp.gmNpcs.map(n => ({ id: n.id, name: n.name, hpMax: n.hpMax,
+        hpCurrent: n.hpCurrent, armorClass: n.armorClass,
+        initiativeBonus: n.initiativeBonus, attackName: n.attackName || '',
+        attackBonus: n.attackBonus, damageExpr: n.damageExpr || '1d6',
+        notes: n.notes || '', publicNotes: n.publicNotes || '',
+        revealed: !!n.revealed, revealedAt: n.revealedAt || null,
+        createdAt: n.createdAt || null, updatedAt: n.updatedAt || null })),
+      npcSheets: camp.gmNpcSheets.map(s => Object.assign(
+        { sheetId: s.id }, exportCharacterData(s))),
+      encounters: camp.gmEncounters.map(e => gmServer.sanitizeEncounter(e, e)),
+      monsterImages: Object.assign({}, camp.gmMonsterImages),
+      secretRolls: camp.gmSecretRolls.map(r => ({ label: r.label,
+        characterName: r.characterName, detail: r.detail, total: r.total,
+        crit: !!r.crit, fumble: !!r.fumble, at: r.at }))
+    };
+    // Resumo do grupo ligado (a ficha completa é de cada jogador).
+    data.partySummary = state.characters
+      .filter(ch => (ch.campaignIds || []).includes(camp.id))
+      .map(ch => { const o = state.users.find(u => u.id === ch.ownerId);
+        return { name: ch.name, ownerName: o ? o.username : '',
+          className: ch.className, level: ch.level, species: ch.species }; });
+  } else {
+    // Jogador: só o que ele já vê — revelado filtrado + as fichas dele.
+    data.revealed = gmServer.revealedView(camp);
+    delete data.revealed.campaignId;
+    data.myCharacters = state.characters
+      .filter(ch => ch.ownerId === user.id && (ch.campaignIds || []).includes(camp.id))
+      .map(exportCharacterData);
+  }
+  return { owner, data };
+}
+const backupColor = v => /^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : '#1d7fd1';
+const backupId = v => backupStr(v, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+// Importação de campanha: cria campanha NOVA (quem importa vira o mestre,
+// sem membros, código novo, senha de escudo nova definida na importação).
+// Tudo passa pelos mesmos saneamentos da criação (saveNote/saveNpc/
+// saveEncounter do gm-server, ensureWorld, ensureChannels, sanitizeChar).
+async function importCampaignData(raw, user, gmPassword) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const name = backupStr(src.name, 80).trim();
+  if (!name) return { error: 'Backup sem nome de campanha.', code: 400 };
+  const camp = { id: state.seq++, ownerId: user.id, name,
+    description: backupStr(src.description, 500), memberIds: [],
+    gmPasswordHash: hashPassword(gmPassword),
+    playerNotes: {},
+    sharedNote: { text: backupStr(src.sharedNote && src.sharedNote.text, 20000),
+      updatedBy: null,
+      updatedByName: backupStr(src.sharedNote && src.sharedNote.updatedByName, 60),
+      updatedAt: (src.sharedNote && src.sharedNote.updatedAt) || null } };
+  if (src.myPrivateNote && src.myPrivateNote.text) {
+    camp.playerNotes[user.id] = { text: backupStr(src.myPrivateNote.text, 20000),
+      updatedAt: src.myPrivateNote.updatedAt || new Date().toISOString() };
+  }
+  mapServer.ensureCode(camp); // código novo: o do backup nunca é reusado
+  gmServer.ensureGm(camp);
+  // World Building (ensureWorld saneia; imagem só se ainda acessível).
+  camp.worldTopics = [];
+  for (const t of (Array.isArray(src.worldTopics) ? src.worldTopics : []).slice(0, 500)) {
+    if (!t || !backupStr(t.title, 120).trim()) continue;
+    camp.worldTopics.push({ id: 'wt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      title: backupStr(t.title, 120).trim(),
+      category: backupStr(t.category, 40).trim() || 'Mundo',
+      text: backupStr(t.text, 20000),
+      imageId: await keepImageRef(t.imageId, user),
+      hidden: !!t.hidden, createdAt: t.createdAt || null, updatedAt: t.updatedAt || null });
+  }
+  worldServer.ensureWorld(camp);
+  // Escudo (só se o backup traz; backup de jogador traz "revealed").
+  const npcIdMap = {}, npcSheetIdMap = {};
+  const gm = (src.gm && typeof src.gm === 'object') ? src.gm : null;
+  const revealed = (src.revealed && typeof src.revealed === 'object') ? src.revealed : null;
+  const notesIn = gm && Array.isArray(gm.notes) ? gm.notes
+    : (revealed && Array.isArray(revealed.notes)
+      ? revealed.notes.map(n => ({ title: n.title, text: n.text, revealed: true })) : []);
+  for (const n of notesIn.slice(0, gmServer.LIMITS.notes)) {
+    const r = gmServer.saveNote(camp, { title: n && n.title, text: n && n.text });
+    if (r.note && n.revealed) gmServer.noteAction(camp, 'reveal', r.note.id);
+  }
+  const npcsIn = gm && Array.isArray(gm.npcs) ? gm.npcs
+    : (revealed && Array.isArray(revealed.npcs)
+      ? revealed.npcs.map(n => ({ name: n.name, publicNotes: n.description, revealed: true })) : []);
+  for (const n of npcsIn.slice(0, gmServer.LIMITS.npcs)) {
+    const r = gmServer.saveNpc(camp, n || {});
+    if (r.npc) {
+      if (n && n.id) npcIdMap[String(n.id)] = r.npc.id;
+      if (n && n.revealed) gmServer.npcAction(camp, 'reveal', r.npc.id);
+    }
+  }
+  if (gm && Array.isArray(gm.npcSheets)) {
+    for (const s of gm.npcSheets.slice(0, 200)) {
+      if (!s || !backupStr(s.name, 80).trim()) continue;
+      const sheet = Object.assign({ id: state.seq++, ownerId: user.id },
+        await importCharacterData(s, user),
+        { createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+      camp.gmNpcSheets.push(sheet);
+      if (s.sheetId != null) npcSheetIdMap[String(s.sheetId)] = sheet.id;
+      await migratePortrait(sheet);
+    }
+  }
+  if (gm && Array.isArray(gm.encounters)) {
+    for (const e of gm.encounters.slice(0, gmServer.LIMITS.encounters)) {
+      gmServer.saveEncounter(camp, e || {}); // inválido é ignorado, sem derrubar o resto
+    }
+  }
+  if (gm && gm.monsterImages && typeof gm.monsterImages === 'object') {
+    for (const [monsterEn, imageId] of Object.entries(gm.monsterImages).slice(0, 500)) {
+      const kept = await keepImageRef(imageId, user);
+      if (kept) camp.gmMonsterImages[backupStr(monsterEn, 80)] = kept;
+    }
+  }
+  if (gm && Array.isArray(gm.secretRolls)) {
+    camp.gmSecretRolls = gm.secretRolls.slice(-gmServer.LIMITS.secretRolls).map(r => ({
+      id: 'sr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      label: backupStr(r && r.label, 100) || 'Rolagem secreta',
+      characterName: backupStr(r && r.characterName, 80),
+      detail: backupStr(r && r.detail, 300),
+      total: backupNum(r && r.total, 0, -100000, 100000),
+      crit: !!(r && r.crit), fumble: !!(r && r.fumble),
+      at: (r && r.at) || new Date().toISOString() }));
+  }
+  // Canais do mapa: whitelist por item (token/névoa/traço/texto/modelo),
+  // dono vira quem importou, ligação com ficha de jogador não volta
+  // (charId null), NPC/ficha de NPC remapeados pros ids novos.
+  const channelsIn = (Array.isArray(src.mapChannels) ? src.mapChannels : []).slice(0, 20);
+  const channels = [];
+  for (const ch of channelsIn) {
+    if (!ch || typeof ch !== 'object') continue;
+    const imageId = ch.image ? await keepImageRef(ch.image.id, user) : '';
+    const tokens = [];
+    for (const t of (Array.isArray(ch.tokens) ? ch.tokens : []).slice(0, 200)) {
+      if (!t || typeof t !== 'object') continue;
+      tokens.push({
+        id: backupId(t.id) || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
+        name: backupStr(t.name, 40) || 'Token',
+        x: backupNum(t.x, 0, -100000, 100000), y: backupNum(t.y, 0, -100000, 100000),
+        size: [1, 2, 3].includes(Number(t.size)) ? Number(t.size) : 1,
+        color: backupColor(t.color), charId: null, ownerId: user.id,
+        hp: t.hp == null ? null : backupNum(t.hp, 0, -999, 9999),
+        hpMax: t.hpMax == null ? null : backupNum(t.hpMax, 0, 0, 9999),
+        icon: backupStr(t.icon, 8),
+        imageId: await keepImageRef(t.imageId, user),
+        monsterEn: backupStr(t.monsterEn, 80),
+        npcId: t.npcId && npcIdMap[String(t.npcId)] ? npcIdMap[String(t.npcId)] : '',
+        npcSheetId: t.npcSheetId != null && npcSheetIdMap[String(t.npcSheetId)]
+          ? npcSheetIdMap[String(t.npcSheetId)] : null,
+        revealed: !!t.revealed, hidden: !!t.hidden, locked: !!t.locked,
+        conditions: mapServer.sanitizeConditions(t.conditions) });
+    }
+    channels.push({
+      id: backupId(ch.id) || ('ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
+      name: backupStr(ch.name, 60) || 'Mapa', hidden: !!ch.hidden,
+      version: 1, imageVersion: imageId ? 1 : 0, updatedAt: Date.now(),
+      grid: { cell: backupNum(ch.grid && ch.grid.cell, 70, 24, 200),
+        on: !ch.grid || ch.grid.on !== false },
+      tokens,
+      fog: (Array.isArray(ch.fog) ? ch.fog : []).slice(0, 300)
+        .filter(r => r && backupNum(r.w, 0, -100000, 100000) >= 4 && backupNum(r.h, 0, -100000, 100000) >= 4)
+        .map(r => ({ id: backupId(r.id) || ('f' + Math.random().toString(36).slice(2, 9)),
+          x: backupNum(r.x, 0, -100000, 100000), y: backupNum(r.y, 0, -100000, 100000),
+          w: backupNum(r.w, 0, 0, 100000), h: backupNum(r.h, 0, 0, 100000) })),
+      strokes: (Array.isArray(ch.strokes) ? ch.strokes : []).slice(0, 300)
+        .filter(s => s && Array.isArray(s.points) && s.points.length >= 2)
+        .map(s => ({ id: backupId(s.id) || ('s' + Math.random().toString(36).slice(2, 9)),
+          color: backupColor(s.color), width: backupNum(s.width, 4, 1, 24),
+          points: s.points.slice(0, 600).filter(p => Array.isArray(p) && p.length >= 2)
+            .map(p => [Math.round(backupNum(p[0], 0, -100000, 100000)),
+              Math.round(backupNum(p[1], 0, -100000, 100000))]),
+          ownerId: user.id }))
+        .filter(s => s.points.length >= 2),
+      texts: (Array.isArray(ch.texts) ? ch.texts : []).slice(0, 100)
+        .filter(t => t && backupStr(t.label, 80).trim())
+        .map(t => ({ id: backupId(t.id) || ('x' + Math.random().toString(36).slice(2, 9)),
+          label: backupStr(t.label, 80).trim(),
+          x: backupNum(t.x, 0, -100000, 100000), y: backupNum(t.y, 0, -100000, 100000),
+          color: backupColor(t.color), ownerId: user.id })),
+      pings: [],
+      templates: (Array.isArray(ch.templates) ? ch.templates : []).slice(0, 40)
+        .map(t => mapServer.sanitizeTemplate(t, user, t)).filter(Boolean),
+      image: imageId ? { id: imageId,
+        w: backupNum(ch.image.w, 1400, 50, 8192), h: backupNum(ch.image.h, 1000, 50, 8192),
+        name: backupStr(ch.image.name, 80), bytes: backupNum(ch.image.bytes, 0, 0, 1e8),
+        mime: backupStr(ch.image.mime, 40), source: backupStr(ch.image.source, 20) } : null
+    });
+  }
+  if (channels.length) {
+    camp.mapChannels = channels;
+    camp.activeChannelId = channels.some(ch => ch.id === src.activeChannelId)
+      ? src.activeChannelId : channels[0].id;
+    camp.channelsVersion = 1;
+  }
+  mapServer.ensureChannels(camp);
+  if (camp.mapChannels.every(ch => ch.hidden)) camp.mapChannels[0].hidden = false;
+  if (!camp.mapChannels.find(ch => ch.id === camp.activeChannelId) ||
+      camp.mapChannels.find(ch => ch.id === camp.activeChannelId).hidden) {
+    const firstOpen = camp.mapChannels.find(ch => !ch.hidden);
+    if (firstOpen) camp.activeChannelId = firstOpen.id;
+  }
+  state.campaigns.push(camp);
+  // Fichas do próprio jogador no backup dele: voltam como fichas novas
+  // ligadas à campanha importada, respeitando o limite de 5.
+  let charactersCreated = 0, charactersSkipped = 0;
+  if (Array.isArray(src.myCharacters)) {
+    for (const raw of src.myCharacters.slice(0, 20)) {
+      if (!raw || !backupStr(raw.name, 80).trim()) { charactersSkipped++; continue; }
+      const mine = state.characters.filter(c => c.ownerId === user.id).length;
+      if (!user.isAdmin && mine >= 5) { charactersSkipped++; continue; }
+      const c = Object.assign({ id: state.seq++, ownerId: user.id, campaignIds: [camp.id] },
+        await importCharacterData(raw, user));
+      state.characters.push(c);
+      await migratePortrait(c);
+      charactersCreated++;
+    }
+  }
+  // Feed público volta pra campanha nova; sussurro não (sem os membros,
+  // não há destinatário — fica só no arquivo exportado).
+  let rollsRestored = 0, rollsSkipped = 0;
+  if (Array.isArray(src.rolls)) {
+    for (const r of src.rolls.slice(-4000)) {
+      if (!r || r.whisper) { rollsSkipped++; continue; }
+      const at = r.at && !isNaN(Date.parse(r.at)) ? new Date(r.at).toISOString() : new Date().toISOString();
+      if (r.kind === 'chat') {
+        if (!backupStr(r.text, 1000).trim()) { rollsSkipped++; continue; }
+        state.rolls.push({ id: state.seq++, kind: 'chat', ownerId: user.id,
+          campaignId: camp.id, characterName: backupStr(r.characterName, 80),
+          username: backupStr(r.username, 60), text: backupStr(r.text, 1000), at,
+          whisperToId: null, whisperToName: '',
+          asNpc: !!r.asNpc, npcName: r.asNpc ? backupStr(r.npcName, 60) : '' });
+      } else {
+        state.rolls.push({ id: state.seq++, ownerId: user.id, campaignId: camp.id,
+          characterName: backupStr(r.characterName, 80),
+          label: backupStr(r.label, 80) || 'Rolagem',
+          detail: backupStr(r.detail, 300),
+          total: backupNum(r.total, 0, -100000, 100000), at });
+      }
+      rollsRestored++;
+    }
+    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+  }
+  return { campaign: camp, charactersCreated, charactersSkipped, rollsRestored, rollsSkipped };
 }
 
 initDb().then(() => {

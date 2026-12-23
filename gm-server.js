@@ -8,7 +8,29 @@
 'use strict';
 const mapServer = require('./map-server');
 
-const LIMITS = { notes: 200, npcs: 200, secretRolls: 200, initiative: 100 };
+const LIMITS = { notes: 200, npcs: 200, secretRolls: 200, initiative: 100,
+  encounters: 100, encounterEntries: 50, encounterParty: 12, encounterCreatures: 100 };
+// Montador de encontro (D&D 2024): orçamento de XP por personagem e
+// dificuldade (Baixa/Moderada/Alta), sem multiplicador por quantidade —
+// soma-se o orçamento de cada personagem e o XP de cada monstro (pelo ND).
+const XP_BUDGET = { // nível: [baixa, moderada, alta]
+  1: [50, 75, 100], 2: [100, 150, 200], 3: [150, 225, 400],
+  4: [250, 375, 500], 5: [500, 750, 1100], 6: [600, 1000, 1400],
+  7: [750, 1300, 1700], 8: [1000, 1700, 2100], 9: [1300, 2000, 2600],
+  10: [1600, 2300, 3100], 11: [1900, 2900, 4100], 12: [2200, 3700, 4700],
+  13: [2600, 4200, 5400], 14: [2900, 4900, 6200], 15: [3300, 5400, 7800],
+  16: [3800, 6100, 9800], 17: [4500, 7200, 11700], 18: [5000, 8700, 14200],
+  19: [5500, 10700, 17200], 20: [6400, 13200, 22000]
+};
+const CR_XP = { '0': 10, '1/8': 25, '1/4': 50, '1/2': 100, '1': 200,
+  '2': 450, '3': 700, '4': 1100, '5': 1800, '6': 2300, '7': 2900,
+  '8': 3900, '9': 5000, '10': 5900, '11': 7200, '12': 8400, '13': 10000,
+  '14': 11500, '15': 13000, '16': 15000, '17': 18000, '18': 20000,
+  '19': 22000, '20': 25000, '21': 33000, '22': 41000, '23': 50000,
+  '24': 62000, '25': 75000, '26': 90000, '27': 105000, '28': 120000,
+  '29': 135000, '30': 155000 };
+const DIFFICULTY_KEYS = ['low', 'moderate', 'high'];
+const DIFFICULTY_LABELS = { low: 'Baixa', moderate: 'Moderada', high: 'Alta' };
 const CONDITIONS = ['Agarrado', 'Amedrontado', 'Atordoado', 'Caído', 'Cego', 'Contido',
   'Enfeitiçado', 'Envenenado', 'Exausto', 'Incapacitado', 'Inconsciente', 'Invisível',
   'Paralisado', 'Petrificado', 'Surdo'];
@@ -30,6 +52,8 @@ function ensureGm(campaign) {
   // do mestre — por isso não contam no limite de 5 personagens.
   if (!Array.isArray(campaign.gmNpcSheets)) campaign.gmNpcSheets = [];
   if (!Array.isArray(campaign.gmSecretRolls)) campaign.gmSecretRolls = [];
+  // Encontros montados/salvos pelo mestre (orçamento de XP): só escudo.
+  if (!Array.isArray(campaign.gmEncounters)) campaign.gmEncounters = [];
   if (!campaign.gmMonsterImages || typeof campaign.gmMonsterImages !== 'object' ||
       Array.isArray(campaign.gmMonsterImages)) campaign.gmMonsterImages = {};
   for (const [monsterEn, imageId] of Object.entries(campaign.gmMonsterImages)) {
@@ -92,6 +116,10 @@ function gmView(campaign, characters, users) {
     npcSheets: campaign.gmNpcSheets,
     monsterImages: Object.assign({}, campaign.gmMonsterImages),
     secretRolls: campaign.gmSecretRolls.slice().reverse(),
+    encounters: campaign.gmEncounters,
+    // Tabelas 2024 vêm do servidor: a tela calcula ao vivo com os mesmos
+    // números que o servidor usa pra conferir/salvar (sem divergência).
+    encounterTables: { xpBudget: XP_BUDGET, crXp: CR_XP },
     initiative,
     party: partySummary(campaign, characters, users)
       .map(p => { const q = Object.assign({}, p); delete q.ownerId; return q; }),
@@ -569,7 +597,199 @@ function answerEncounter(campaign, characters, users, user, characterId, rollD20
   return { request: req, initiative: campaign.gmInitiative };
 }
 
-module.exports = { LIMITS, CONDITIONS, ensureGm, isGm, gmView, revealedView,
+// ---------- Montador de encontro: orçamento de XP (2024) ----------
+// O XP de cada monstro é recalculado AQUI pelo ND — o cliente manda
+// nome/ND/quantidade (e PV/iniciativa/tamanho pro token), nunca o XP,
+// então não dá pra salvar encontro com XP adulterado.
+function normalizeCr(raw) {
+  if (raw == null) return null;
+  let s = String(raw).trim().replace(/^ND\s*/i, '').replace(',', '.');
+  if (Object.prototype.hasOwnProperty.call(CR_XP, s)) return s;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  const frac = { 0.125: '1/8', 0.25: '1/4', 0.5: '1/2' };
+  if (frac[n]) return frac[n];
+  s = String(Math.round(n));
+  return Object.prototype.hasOwnProperty.call(CR_XP, s) ? s : null;
+}
+function sanitizeEncounterParty(input) {
+  const raw = Array.isArray(input && input.party) ? input.party
+    : (Array.isArray(input && input.partyLevels)
+      ? input.partyLevels.map(level => ({ level })) : []);
+  return raw.slice(0, LIMITS.encounterParty).map(p => ({
+    name: str(p && p.name, 60).trim(),
+    level: Math.round(num(p && (p.level != null ? p.level : p), 1, 1, 20))
+  }));
+}
+function sanitizeEncounterEntries(input) {
+  const raw = Array.isArray(input && input.monsters) ? input.monsters
+    : (Array.isArray(input && input.entries) ? input.entries : []);
+  const entries = [];
+  for (const m of raw.slice(0, LIMITS.encounterEntries)) {
+    const cr = normalizeCr(m && (m.cr != null ? m.cr : m.nd));
+    const name = str(m && m.name, 80).trim();
+    if (!name || cr == null) continue;
+    entries.push({
+      name,
+      en: str(m.en, 80).trim(),
+      cr,
+      qty: Math.round(num(m.qty, 1, 1, 50)),
+      xp: CR_XP[cr],
+      hp: Math.round(num(m.hp, 10, 1, 99999)),
+      armorClass: Math.round(num(m.armorClass, 10, 0, 60)),
+      initiativeBonus: Math.round(num(m.initiativeBonus, 0, -10, 30)),
+      size: [1, 2, 3].includes(Number(m.size)) ? Number(m.size) : 1,
+      color: /^#[0-9a-fA-F]{6}$/.test(String(m.color || '')) ? String(m.color) : '#7b2d8b',
+      icon: str(m.icon, 8),
+      type: str(m.type, 40).trim()
+    });
+  }
+  return entries;
+}
+function encounterCalc(party, entries) {
+  const budgets = { low: 0, moderate: 0, high: 0 };
+  for (const p of party) {
+    const row = XP_BUDGET[Math.max(1, Math.min(20, p.level || 1))];
+    budgets.low += row[0]; budgets.moderate += row[1]; budgets.high += row[2];
+  }
+  const totalXp = entries.reduce((s, e) => s + e.xp * e.qty, 0);
+  const creatureCount = entries.reduce((s, e) => s + e.qty, 0);
+  let resulting = 'empty', resultingLabel = 'Sem monstros ainda';
+  if (totalXp > 0 && totalXp <= budgets.low) { resulting = 'low'; resultingLabel = 'Baixa'; }
+  else if (totalXp > 0 && totalXp <= budgets.moderate) { resulting = 'moderate'; resultingLabel = 'Moderada'; }
+  else if (totalXp > 0 && totalXp <= budgets.high) { resulting = 'high'; resultingLabel = 'Alta'; }
+  else if (totalXp > 0) { resulting = 'beyond-high'; resultingLabel = 'Acima de Alta — risco mortal'; }
+  return { budgets, totalXp, creatureCount, resulting, resultingLabel };
+}
+function sanitizeEncounter(input, existing) {
+  const party = sanitizeEncounterParty(input || {});
+  const monsters = sanitizeEncounterEntries(input || {});
+  const calc = encounterCalc(party, monsters);
+  const difficulty = DIFFICULTY_KEYS.includes(input && input.difficulty)
+    ? input.difficulty : 'moderate';
+  return Object.assign({}, calc, {
+    id: (existing && existing.id) || newId('genc'),
+    name: str(input && input.name, 100).trim() || 'Encontro sem nome',
+    difficulty,
+    difficultyLabel: DIFFICULTY_LABELS[difficulty],
+    budget: calc.budgets[difficulty],
+    remaining: calc.budgets[difficulty] - calc.totalXp,
+    party,
+    monsters,
+    createdAt: (existing && existing.createdAt) || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+}
+function saveEncounter(campaign, input) {
+  ensureGm(campaign);
+  const existing = input && input.id
+    ? campaign.gmEncounters.find(e => e.id === String(input.id)) : null;
+  if (input && input.id && !existing) return { error: 'Encontro não encontrado.', code: 404 };
+  if (!existing && campaign.gmEncounters.length >= LIMITS.encounters) {
+    return { error: 'Limite de encontros salvos nesta campanha.', code: 400 };
+  }
+  const encounter = sanitizeEncounter(input || {}, existing);
+  if (!encounter.party.length) {
+    return { error: 'Informe pelo menos um personagem (nível) pro orçamento de XP.', code: 400 };
+  }
+  if (!encounter.monsters.length) {
+    return { error: 'Adicione pelo menos um monstro do bestiário ao encontro.', code: 400 };
+  }
+  if (encounter.creatureCount > LIMITS.encounterCreatures) {
+    return { error: 'Encontro com criaturas demais (máx. ' +
+      LIMITS.encounterCreatures + ').', code: 400 };
+  }
+  if (existing) Object.assign(existing, encounter);
+  else campaign.gmEncounters.push(encounter);
+  return { encounter: existing || encounter, encounters: campaign.gmEncounters };
+}
+function encounterAction(campaign, action, id) {
+  ensureGm(campaign);
+  const encounter = campaign.gmEncounters.find(e => e.id === String(id || ''));
+  if (!encounter) return { error: 'Encontro não encontrado.', code: 404 };
+  if (action === 'delete') {
+    campaign.gmEncounters = campaign.gmEncounters.filter(e => e.id !== encounter.id);
+    return { ok: true, encounters: campaign.gmEncounters };
+  }
+  return { error: 'Ação de encontro desconhecida.', code: 400 };
+}
+// Coloca o encontro em cena reaproveitando o que já existe: tokens pelo
+// mesmo applyOps do mapa (imagem personalizada do monstro incluída) e
+// entradas na iniciativa do escudo (roladas no servidor). Nasce oculto/
+// secreto por padrão — o mestre revela quando a cena começar.
+function deployEncounter(campaign, user, characters, input, rollD20) {
+  ensureGm(campaign);
+  let encounter = null;
+  if (input && input.id) {
+    encounter = campaign.gmEncounters.find(e => e.id === String(input.id));
+    if (!encounter) return { error: 'Encontro não encontrado.', code: 404 };
+    // Reconfere XP/orçamento do salvo com as tabelas atuais.
+    encounter = sanitizeEncounter(encounter, encounter);
+  } else if (input && input.encounter) {
+    encounter = sanitizeEncounter(input.encounter, null);
+  }
+  if (!encounter || !encounter.monsters.length) {
+    return { error: 'Monte ou salve um encontro com monstros antes de colocar em cena.', code: 400 };
+  }
+  const wantTokens = !input || input.tokens !== false;
+  const wantInitiative = !input || input.initiative !== false;
+  if (!wantTokens && !wantInitiative) {
+    return { error: 'Escolha colocar tokens, iniciativa ou os dois.', code: 400 };
+  }
+  if (encounter.creatureCount > LIMITS.encounterCreatures) {
+    return { error: 'Encontro com criaturas demais (máx. ' +
+      LIMITS.encounterCreatures + ').', code: 400 };
+  }
+  const ini = campaign.gmInitiative;
+  if (wantInitiative &&
+      ini.entries.length + encounter.creatureCount > LIMITS.initiative) {
+    return { error: 'Não cabe na iniciativa atual (limite de ' +
+      LIMITS.initiative + '). Limpe a iniciativa ou reduza o encontro.', code: 400 };
+  }
+  const hidden = !input || input.hidden !== false;
+  const instances = [];
+  for (const m of encounter.monsters) {
+    for (let i = 0; i < m.qty; i++) {
+      instances.push({ monster: m,
+        name: m.name + (m.qty > 1 ? ' ' + (i + 1) : '') });
+    }
+  }
+  let tokenResult = null;
+  if (wantTokens) {
+    const channel = mapServer.visibleChannel(campaign, user,
+      (input && input.channelId) || campaign.activeChannelId);
+    const cell = (channel.grid && channel.grid.cell) || 70;
+    const ops = instances.map((inst, i) => ({ type: 'token.add', token: {
+      id: 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) + i,
+      name: inst.name.slice(0, 40),
+      x: cell * (2 + (i % 6) * 2), y: cell * (2 + Math.floor(i / 6) * 2),
+      size: inst.monster.size, color: inst.monster.color, icon: inst.monster.icon,
+      charId: null, hp: inst.monster.hp, hpMax: inst.monster.hp,
+      monsterEn: inst.monster.en,
+      imageId: campaign.gmMonsterImages[inst.monster.en] || '',
+      npcId: '', npcSheetId: null, revealed: false,
+      hidden, locked: false } }));
+    const applied = mapServer.applyOps(campaign, user, ops, characters, channel.id);
+    tokenResult = { applied: applied.applied, rejected: applied.rejected,
+      channelId: channel.id, channelName: channel.name };
+  }
+  let initiativeAdded = 0;
+  if (wantInitiative) {
+    for (const inst of instances) {
+      insertEntry(ini, { id: newId('ini'), kind: 'manual', refId: null,
+        name: inst.name, bonus: inst.monster.initiativeBonus,
+        total: rollD20() + inst.monster.initiativeBonus, secret: hidden });
+      initiativeAdded++;
+    }
+  }
+  return { ok: true, encounter, tokens: tokenResult, initiativeAdded,
+    hidden, initiative: ini };
+}
+
+module.exports = { LIMITS, CONDITIONS, XP_BUDGET, CR_XP, ensureGm, isGm,
+  gmView, revealedView,
   saveNote, noteAction, saveNpc, npcAction, addSecretRoll, partyAction,
   initiativeAction, startEncounter, rollRemaining, cancelEncounter,
-  pendingRequests, answerEncounter, displayOrder };
+  pendingRequests, answerEncounter, displayOrder,
+  normalizeCr, encounterCalc, sanitizeEncounter, saveEncounter,
+  encounterAction, deployEncounter };
