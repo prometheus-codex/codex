@@ -14,10 +14,14 @@ fichas próprias separadas (atributos que já são o modificador, PV/PM
 pela classe, Defesa, CD, limite de PM por uso, PV temporário,
 condições/resistências, carga, perícias, ataques, poderes, magias com
 aprimoramentos selecionáveis gastando PM e itens), **criação guiada**
-(raça/classe/origem com traços e poderes de classe aplicados, compra
+(raça/classe/origem de todos os livros, com busca sem acento e
+filtro por livro, traços e poderes de classe aplicados, compra
 de pontos, perícias, poderes/magias, revisão), **biblioteca explicada**
-(`public/t20-data.js`: 29 raças, 14 classes com poderes por nível,
-33 origens, 91 poderes, 97 magias por círculo com aprimoramentos,
+(`public/t20-data.js`: catálogo completo dos livros da mesa — 62 raças
+(17 do Livro Básico, 40 de Ameaças de Arton com os 12 Moreau e as
+duas Nagah, 5 de Heróis de Arton), 17 classes (14 básicas + Frade de
+Deuses de Arton + Treinador e Ginete de Heróis de Arton) com poderes
+por nível, 65 origens (35 básicas + 30 de Heróis de Arton), 91 poderes, 97 magias por círculo com aprimoramentos,
 75 itens, 55 ameaças com ficha pronta, 21 deuses e 28 regras —
 resumos próprios explicando como funciona, sem texto de livro;
 Tormenta/Tormenta20 são marcas da Jambô Editora, ferramenta de fã sem
