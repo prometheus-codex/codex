@@ -494,6 +494,46 @@ body.has-tray{padding-bottom:138px}
 .gm-ini-row{cursor:grab}
 .gm-ini-row.gm-acted{opacity:.55}
 .gm-ini-row input{width:64px}
+/* Telas separadas: criação e sala da campanha (pastas) */
+.screen-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0 2px}
+.screen-head h2{margin:0}
+.create-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:14px 0}
+.create-opt{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;
+  background:#fff;color:var(--ink);text-transform:none;font-family:"Comic Neue",sans-serif;
+  letter-spacing:0;padding:14px;cursor:pointer}
+.create-opt b{font-family:Bangers,"Arial Black",sans-serif;font-size:24px;letter-spacing:.04em;text-transform:uppercase}
+.create-opt span{font-size:14px;opacity:.82}
+.create-opt.opt-guided{border-top:12px solid var(--red)}
+.create-opt.opt-blank{border-top:12px solid var(--blue)}
+.create-opt.opt-pdf{border-top:12px solid var(--orange)}
+.camp-folders{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;margin:16px 0}
+.camp-folder{position:relative;text-align:left;background:#fff;color:var(--ink);cursor:pointer;
+  text-transform:none;font-family:"Comic Neue",sans-serif;letter-spacing:0;
+  border:4px solid var(--ink);border-radius:6px;box-shadow:var(--shadow-sm);
+  padding:26px 16px 14px;margin-top:14px;width:100%}
+.camp-folder::before{content:"📁";position:absolute;top:-22px;left:10px;font-size:34px;
+  background:var(--yellow-soft);border:3px solid var(--ink);border-radius:8px;padding:0 8px;
+  box-shadow:3px 3px 0 var(--ink);transform:rotate(-3deg)}
+.camp-folder:hover{background:var(--yellow-soft)}
+.camp-folder b{display:block;font-family:Bangers,"Arial Black",sans-serif;font-weight:400;
+  font-size:27px;letter-spacing:.04em;line-height:1.05;text-transform:uppercase;overflow-wrap:anywhere}
+.camp-folder .folder-meta{display:block;font-size:14px;font-weight:700;opacity:.8;margin-top:4px}
+.camp-folder .folder-open{display:inline-block;margin-top:10px;font-family:Bangers,"Arial Black",sans-serif;
+  font-size:17px;letter-spacing:.05em;text-transform:uppercase;background:var(--green);color:#fff;
+  border:3px solid var(--ink);border-radius:6px;box-shadow:3px 3px 0 var(--ink);padding:3px 12px 1px}
+.camp-folder .folder-active{position:absolute;top:10px;right:10px;font-size:12px;font-weight:700;
+  text-transform:uppercase;letter-spacing:.05em;background:var(--yellow);border:2px solid var(--ink);
+  border-radius:999px;padding:0 9px}
+.master-login{background:#2a1e4f;color:#fff;border:4px solid var(--ink);border-radius:6px;
+  box-shadow:var(--shadow);padding:18px;margin:16px 0}
+.master-login h2{background:var(--purple);color:#fff}
+.master-login .muted{opacity:.88}
+.master-login .err{color:#fca5a5}
+@media(max-width:640px){
+  .camp-folders{grid-template-columns:1fr;gap:12px}
+  .create-options{grid-template-columns:1fr}
+  .camp-folder b{font-size:24px}
+}
 #encounterBanner{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:1200;
   background:var(--yellow-soft,#fff3bf);color:var(--ink);border:4px solid var(--ink);
   border-radius:8px;box-shadow:var(--shadow);padding:12px 16px;max-width:min(94vw,560px);
@@ -525,24 +565,50 @@ body.has-tray{padding-bottom:138px}
   </div>
 
   <section id="tab-chars">
-    <div class="card"><div class="row"><h2 style="flex:1">Meus personagens <span class="muted" id="charCount"></span></h2>
-      <button id="newGuided">Criação guiada</button><button id="newBlank" class="ghost">Do zero</button>
-      <label class="btnlike" style="cursor:pointer;margin:0;text-transform:uppercase">Importar PDF<input id="pdfInput" type="file" accept="application/pdf" class="hidden"></label>
-    </div><div id="charList" class="grid g2"></div></div>
+    <div id="charsHome">
+      <div class="card"><div class="row"><h2 style="flex:1">Meus personagens <span class="muted" id="charCount"></span></h2>
+        <button id="newCharBtn">＋ Novo personagem</button>
+      </div><div id="charList" class="grid g2"></div></div>
+    </div>
+    <div id="charCreate" class="hidden" aria-label="Novo personagem">
+      <div class="screen-head"><button class="ghost" id="charCreateBack">← Meus personagens</button><h2>Novo personagem</h2></div>
+      <p class="muted">Escolha como criar. Nada aqui mistura com a sua lista de personagens.</p>
+      <div class="create-options">
+        <button type="button" class="create-opt opt-guided" id="newGuided"><b>🧭 Criação guiada</b>
+          <span>Passo a passo: raça, antecedente, classe, atributos, perícias, magias e equipamento, com prévia ao vivo.</span></button>
+        <button type="button" class="create-opt opt-blank" id="newBlank"><b>✏️ Do zero</b>
+          <span>Formulário direto pra preencher nome, classe, atributos e o resto na mão.</span></button>
+        <label class="create-opt opt-pdf btnlike" style="cursor:pointer;margin:0"><b>📄 Importar PDF</b>
+          <span>Envie a ficha em PDF, confira a prévia e corrija antes de salvar.</span>
+          <input id="pdfInput" type="file" accept="application/pdf" class="hidden"></label>
+      </div>
+      <div id="charCreateForm"></div>
+    </div>
     <div id="sheet"></div>
   </section>
 
   <section id="tab-campaigns" class="hidden">
-    <div class="card"><h2>Campanhas</h2>
-      <div class="grid g2"><div><label>Nome</label><input id="campName"></div><div><label>Descrição</label><input id="campDesc"></div></div>
-      <p><button id="campCreate">Criar campanha</button></p>
-      <div class="row"><input id="campJoinCode" placeholder="Código da campanha do mestre" style="flex:1;text-transform:uppercase">
-        <button id="campJoin" class="ghost">Entrar numa campanha</button></div>
-      <p class="muted">Quem entra com o código vê o mapa e o feed da campanha e move os tokens. O mestre compartilha o código que aparece na campanha dele.</p>
-      <div id="campList"></div>
+    <div id="campHome">
+      <div class="card"><div class="row"><h2 style="flex:1">Campanhas</h2>
+        <button id="newCampBtn">＋ Nova campanha</button></div>
+        <p class="muted">Cada campanha é uma pasta fechada. Toque numa pasta pra entrar nela: personagens, mapa, feed e os arquivos do mestre ficam lá dentro.</p>
+        <div id="campList" class="camp-folders"></div>
+      </div>
     </div>
-    <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
-    <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>
+    <div id="campCreate" class="hidden" aria-label="Nova campanha">
+      <div class="screen-head"><button class="ghost" id="campCreateBack">← Campanhas</button><h2>Nova campanha</h2></div>
+      <div class="card"><h3>Criar a minha campanha</h3>
+        <div class="grid g2"><div><label>Nome</label><input id="campName"></div><div><label>Descrição</label><input id="campDesc"></div></div>
+        <p><button id="campCreateBtn">Criar campanha</button></p>
+        <p class="muted">Você vira o mestre dela e recebe um código pros jogadores entrarem. Dentro da campanha fica o login do mestre, que libera suas anotações e preparos.</p>
+      </div>
+      <div class="card"><h3>Entrar na campanha de outro mestre</h3>
+        <div class="row"><input id="campJoinCode" placeholder="Código da campanha do mestre" style="flex:1;text-transform:uppercase">
+          <button id="campJoin" class="ghost">Entrar numa campanha</button></div>
+        <p class="muted">Quem entra com o código vê o mapa e o feed da campanha e move os tokens. O mestre compartilha o código que aparece na campanha dele.</p>
+      </div>
+    </div>
+    <div id="campRoom" class="hidden" aria-label="Campanha aberta"></div>
   </section>
 
   <section id="tab-library" class="hidden">
