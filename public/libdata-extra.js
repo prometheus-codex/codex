@@ -1,24 +1,8 @@
 // Dados complementares D&D 2024 para a biblioteca do CODEX (resumos próprios curtos).
-// Talentos que faltavam, linhagens de espécie, glossário/condições e escolhas de classe.
+// Linhagens de espécie, glossário/condições e escolhas de classe.
+// Talentos: fonte única em library.js (FEATS), pra biblioteca, ficha e escolha usarem a mesma descrição.
 // Antecedentes: o PHB 2024 traz só os 16 já cadastrados; nenhum antecedente novo incluído.
 (window.LIBDATA=window.LIBDATA||[]).push(
-// --- Talentos: geral que faltava ---
-['Talento','Treinamento com Armas Marciais','Martial Weapon Training','Talento geral (4º nível+). +1 Força ou Destreza e proficiência com armas marciais.','Geral','feats#martial%20weapon%20training_xphb'],
-// --- Talentos: estilos de luta que faltavam ---
-['Talento','Combate Cego','Blind Fighting','Estilo de Luta. Visão cega com alcance de 3 m.','Estilo de Luta','feats#blind%20fighting_xphb'],
-['Talento','Intercepção','Interception','Estilo de Luta. Com escudo ou arma simples/marcial, usa a reação para reduzir em 1d10 + proficiência o dano de um acerto contra criatura a até 1,5 m de você.','Estilo de Luta','feats#interception_xphb'],
-['Talento','Combate com Armas de Arremesso','Thrown Weapon Fighting','Estilo de Luta. +2 no dano ao acertar um ataque à distância com arma de arremesso.','Estilo de Luta','feats#thrown%20weapon%20fighting_xphb'],
-['Talento','Combate Desarmado','Unarmed Fighting','Estilo de Luta. Ataque desarmado causa 1d6 + Força (1d8 sem arma nem escudo nas mãos) e, no início do seu turno, 1d4 numa criatura agarrada por você.','Estilo de Luta','feats#unarmed%20fighting_xphb'],
-// --- Talentos: dádivas épicas que faltavam (19º nível+, +1 atributo até 30) ---
-['Talento','Dádiva da Proeza em Combate','Boon of Combat Prowess','Dádiva Épica (19º nível+). +1 em um atributo; uma vez por turno, ao errar um ataque, pode acertar em vez disso.','Dádiva Épica','feats#boon%20of%20combat%20prowess_xphb'],
-['Talento','Dádiva da Viagem Dimensional','Boon of Dimensional Travel','Dádiva Épica (19º nível+). +1 em um atributo; logo após a ação Atacar ou Magia, teletransporta até 9 m para espaço visível desocupado.','Dádiva Épica','feats#boon%20of%20dimensional%20travel_xphb'],
-['Talento','Dádiva da Resistência a Energia','Boon of Energy Resistance','Dádiva Épica (19º nível+). +1 em um atributo, resistência a dois tipos de energia escolhidos (trocáveis no descanso longo) e reação para redirecionar dano desse tipo a outra criatura próxima.','Dádiva Épica','feats#boon%20of%20energy%20resistance_xphb'],
-['Talento','Dádiva do Destino','Boon of Fate','Dádiva Épica (19º nível+). +1 em um atributo; quando você ou criatura a até 18 m passa ou falha num teste de d20, soma ou subtrai 2d4 do resultado (recarrega na iniciativa ou descanso).','Dádiva Épica','feats#boon%20of%20fate_xphb'],
-['Talento','Dádiva da Fortitude','Boon of Fortitude','Dádiva Épica (19º nível+). +1 em um atributo, PV máximo +40 e, uma vez por turno ao recuperar PV, recupera PV extras iguais ao modificador de Constituição.','Dádiva Épica','feats#boon%20of%20fortitude_xphb'],
-['Talento','Dádiva da Ofensa Irresistível','Boon of Irresistible Offense','Dádiva Épica (19º nível+). +1 Força ou Destreza; seu dano de concussão, cortante e perfurante ignora resistência e, ao rolar 20 num ataque, causa dano extra igual ao atributo aumentado.','Dádiva Épica','feats#boon%20of%20irresistible%20offense_xphb'],
-['Talento','Dádiva da Habilidade','Boon of Skill','Dádiva Épica (19º nível+). +1 em um atributo, proficiência em todas as perícias e expertise em uma perícia.','Dádiva Épica','feats#boon%20of%20skill_xphb'],
-['Talento','Dádiva da Recordação de Magia','Boon of Spell Recall','Dádiva Épica (19º nível+, conjurador). +1 Inteligência, Sabedoria ou Carisma; ao conjurar com espaço de 1º a 4º nível, rola 1d4 e, se igual ao nível do espaço, ele não é gasto.','Dádiva Épica','feats#boon%20of%20spell%20recall_xphb'],
-['Talento','Dádiva da Visão Verdadeira','Boon of Truesight','Dádiva Épica (19º nível+). +1 em um atributo e visão verdadeira com alcance de 18 m.','Dádiva Épica','feats#boon%20of%20truesight_xphb'],
 // --- Espécies: linhagens e variantes ---
 ['Espécie','Elfo Alto','High Elf','Linhagem élfica. Truque de Prestidigitação (trocável por outro truque de mago no descanso longo), Detectar Magia no 3º nível e Passo Nebuloso no 5º.','Linhagem','races#elf_xphb'],
 ['Espécie','Elfo da Floresta','Wood Elf','Linhagem élfica. Deslocamento de 10,5 m, truque Druidismo, Passos Longos no 3º nível e Passos sem Pegadas no 5º.','Linhagem','races#elf_xphb'],
