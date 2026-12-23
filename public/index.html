@@ -312,6 +312,32 @@ body.has-tray{padding-bottom:138px}
   #diceTray .free{order:4;flex:1}
   #diceTray .free input{flex:1;width:auto}
 }
+/* Mapa da campanha (tela cheia, dock de ferramentas para toque) */
+#mapOverlay{position:fixed;inset:0;z-index:200;background:#2b2b3a;display:flex;flex-direction:column}
+.map-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--yellow);
+  border-bottom:4px solid var(--ink)}
+.map-title{font-family:Bangers,"Arial Black",sans-serif;font-size:24px;letter-spacing:.04em}
+.map-status{font-size:13px;font-weight:700;background:#fff;border:2px solid var(--ink);border-radius:999px;padding:1px 10px}
+.map-status:empty{display:none}
+.map-top-btns{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+#mapCanvas{flex:1;width:100%;min-height:0;display:block;touch-action:none;cursor:grab}
+.map-panel{background:var(--panel);border-top:4px solid var(--ink);padding:10px 12px;max-height:38vh;overflow:auto}
+.map-panel-title{font-family:Bangers,"Arial Black",sans-serif;font-size:20px;letter-spacing:.04em;margin-bottom:6px}
+.map-swatch{width:38px;height:38px;padding:0;border-radius:50%;box-shadow:2px 2px 0 var(--ink)}
+.map-swatch.on{outline:3px dashed var(--ink);outline-offset:2px;transform:scale(1.12)}
+.map-dock{display:flex;background:var(--ink);padding:6px;gap:6px}
+.map-dock button{flex:1;background:var(--panel);color:var(--ink);box-shadow:none;border-radius:8px;
+  font-size:14px;padding:8px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:1px;min-height:56px}
+.map-dock button span{font-size:21px;line-height:1}
+.map-dock button.on{background:var(--yellow);transform:rotate(-1deg) scale(1.04)}
+.map-dock button:active{transform:translate(1px,1px);box-shadow:none}
+@media(max-width:640px){
+  .map-title{font-size:19px}
+  .map-top{gap:6px;padding:6px 8px}
+  .map-top-btns{margin-left:0}
+  .map-dock button{font-size:11px;min-height:54px;padding:6px 1px 4px}
+  .map-dock button span{font-size:19px}
+}
 @media(prefers-reduced-motion:reduce){
   #trayBurst.pop{animation:none}
   *{transition:none!important}
@@ -353,6 +379,9 @@ body.has-tray{padding-bottom:138px}
     <div class="card"><h2>Campanhas</h2>
       <div class="grid g2"><div><label>Nome</label><input id="campName"></div><div><label>Descrição</label><input id="campDesc"></div></div>
       <p><button id="campCreate">Criar campanha</button></p>
+      <div class="row"><input id="campJoinCode" placeholder="Código da campanha do mestre" style="flex:1;text-transform:uppercase">
+        <button id="campJoin" class="ghost">Entrar numa campanha</button></div>
+      <p class="muted">Quem entra com o código vê o mapa e o feed da campanha e move os tokens. O mestre compartilha o código que aparece na campanha dele.</p>
       <div id="campList"></div>
     </div>
     <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>
@@ -402,5 +431,6 @@ body.has-tray{padding-bottom:138px}
 </div>
 <script src="library.js"></script>
 <script src="app.js"></script>
+<script src="map.js"></script>
 </body>
 </html>
