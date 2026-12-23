@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
+let adminUsers = []; // aba ADM (só a conta admin recebe do servidor)
 let openCampaignId = null; // pasta de campanha aberta (sala); null = só as pastas
 let trueStrike = { armed: false, type: 'radiante', charId: null }; // Golpe Certeiro armado p/ próximo ataque+dano
 const mod = s => Math.floor((s - 10) / 2);
@@ -89,6 +90,8 @@ $('logoutBtn').onclick = async () => { await api('/api/logout', {}); location.re
 async function showApp() {
   $('authCard').classList.add('hidden'); $('app').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden');
   $('who').textContent = me.username + (me.isAdmin ? ' (admin)' : '');
+  // Aba ADM só existe na tela da conta admin.
+  if ($('adminTabBtn')) $('adminTabBtn').classList.toggle('hidden', !me.isAdmin);
   await refresh();
   renderLibrary('');
 }
@@ -109,12 +112,16 @@ async function refresh() {
   if (openCampaignId) renderCampRoom();
   if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; if (window.__sheetBody) renderSheet(); } }
   if (window.SheetWindows) SheetWindows.refreshChips();
+  if (me.isAdmin && $('tab-admin') && !$('tab-admin').classList.contains('hidden')) {
+    loadAdminUsers().catch(() => {});
+  }
 }
 window.delChar = async id => { if (confirm('Apagar este personagem? Isso libera espaço para outro.')) { await api('/api/characters/delete', { id }); if (window.SheetWindows) SheetWindows.close(id); if (current && current.id === id) { current = null; $('sheet').innerHTML = ''; showTray(false); } refresh(); } };
 
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on');
-  ['chars','campaigns','library','roller'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  ['chars','campaigns','library','roller','admin'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  if (b.dataset.tab === 'admin') loadAdminUsers().catch(e => alert(e.message));
 });
 
 // ---------- Criação (tela separada da lista) ----------
@@ -192,7 +199,7 @@ $('pdfInput').onchange = async e => {
 
 // ---------- Ficha ----------
 window.openSheet = id => { current = characters.find(c => c.id === id); showTray(!!current); restoreTray(); renderSheet(); $('sheet').scrollIntoView({ behavior: 'smooth' }); };
-async function saveCurrent() { await api('/api/characters/update', { id: current.id, data: current }); }
+async function saveCurrent() { if (!current || current.readonly) return; await api('/api/characters/update', { id: current.id, data: current }); }
 
 // ---------- Acordeão da ficha (estado por personagem, na sessão) ----------
 const SECTION_DEFAULTS_MOBILE = { atributos:false, pericias:true, combate:true, magias:false, inventario:false, talentos:false, notas:false };
@@ -577,7 +584,7 @@ function renderSheet() {
     ${accSection(sec, 'notas', 'Notas', '', `
     <textarea id="notes" rows="4">${esc(c.notes||'')}</textarea>
     <p><button class="small" onclick="saveNotes()">Salvar características e notas</button></p>`)}
-    ${me.isAdmin ? `<div class="card" style="background:#ffe45e"><h3>Admin</h3>
+    ${me.isAdmin && !c.readonly && characters.some(x => x.id === c.id) ? `<div class="card" style="background:#ffe45e"><h3>Admin</h3>
       <div class="row"><span class="muted">Próximo d20:</span><input id="rcValue" type="number" min="1" max="20" value="20" style="width:80px">
       <button class="small ghost" onclick="rollControl('exact')">exato</button>
       <button class="small ghost" onclick="rollControl('min')">mínimo</button>
@@ -837,7 +844,9 @@ window.rollControl = async kind => {
 
 // ---------- Rolagens ----------
 async function postRoll(payload, outEl) {
-  const r = await api('/api/roll', Object.assign({ campaignId: activeCampaign, characterName: current ? current.name : me.username }, payload));
+  // Acompanhando ficha alheia não se rola por ela.
+  if (current && current.readonly && !payload.freeRoller) return null;
+  const r = await api('/api/roll', Object.assign({ campaignId: activeCampaign, characterName: current && !current.readonly ? current.name : me.username }, payload));
   showTray(true); updateTray(r.roll, r.crit, r.fumble);
   if (outEl) outEl.innerHTML = `<div class="big">${r.roll.total}</div><p style="text-align:center">${esc(r.roll.label)} · ${esc(r.roll.detail)}</p>`;
   loadFeed();
@@ -859,7 +868,7 @@ window.doExpr = (expr, label) => postRoll({ label, expr }, null).catch(e => aler
   b.onclick = () => { $('expr').value = '1d' + d; $('exprRoll').click(); };
   $('diceBtns').appendChild(b);
 });
-$('exprRoll').onclick = () => postRoll({ label: 'Rolador livre', expr: $('expr').value.trim() }, $('rollOut')).catch(e => alert(e.message));
+$('exprRoll').onclick = () => postRoll({ label: 'Rolador livre', expr: $('expr').value.trim(), freeRoller: true }, $('rollOut')).catch(e => alert(e.message));
 
 // ---------- Campanhas: pastas fechadas + sala da campanha ----------
 // A aba mostra só as pastas. Entrar numa pasta abre a sala dela
@@ -949,6 +958,11 @@ function renderCampRoom() {
       <p class="muted">${linked.length ? 'Ligado(s): ' + linked.map(ch => esc(ch.name)).join(', ') + '. Personagem ligado aparece no mapa e rola pra esta campanha.' : 'Nenhum personagem seu ligado ainda — marque acima pra aparecer no mapa.'}</p>
     </div>
     ${c.isOwner ? `
+    <div class="card" aria-label="Fichas do grupo">
+      <h2>👁 Fichas do grupo — acompanhamento do mestre</h2>
+      <p class="muted">Fichas dos personagens ligados, em só leitura, com PV e estado atualizados. Quem edita é o dono de cada ficha.</p>
+      <div id="campSheets"><p class="muted">Carregando fichas do grupo...</p></div>
+    </div>
     <div class="master-login" aria-label="Login do mestre">
       <h2>🛡️ Login do mestre</h2>
       <p class="muted">Coloque a senha do mestre desta campanha pra liberar os seus arquivos: anotações, preparos, NPCs secretos, bestiário e o Escudo do mestre. Jogador não vê nada disso.</p>
@@ -965,6 +979,7 @@ function renderCampRoom() {
     <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
     <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>`;
   if (keepPanel) $('gmPanel').replaceWith(keepPanel);
+  if (c.isOwner) loadCampSheets(c.id).catch(() => {});
   if (oldPass && $('masterPass')) $('masterPass').value = oldPass;
   loadFeed().catch(() => {});
 }
@@ -993,6 +1008,64 @@ async function loadFeed() {
   fd.innerHTML = r.rolls.length ? r.rolls.map(x => `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
     : '<p class="muted">Nenhuma rolagem ainda.</p>';
 }
+
+// ---------- Fichas do grupo (mestre acompanhando, só leitura) ----------
+async function loadCampSheets(campId) {
+  const box = $('campSheets'); if (!box) return;
+  const d = await api('/api/campaign-sheets?campaignId=' + campId);
+  if (!$('campSheets')) return; // saiu da sala enquanto carregava
+  $('campSheets').innerHTML = d.characters.length ? d.characters.map(ch => `
+    <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
+      <span class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · jogador: ${esc(ch.ownerName)}</span><br>
+      <span class="muted">PV ${ch.hpCurrent}/${ch.hpMax}${ch.hpTemp ? ' (+' + ch.hpTemp + ' temp)' : ''} · CA ${ch.armorClass}${(ch.conditions || []).length ? ' · ' + esc(ch.conditions.join(', ')) : ''}${ch.concentration ? ' · concentrando: ' + esc(ch.concentration) : ''}</span></span>
+      <button class="small" onclick="viewCampSheet(${campId}, ${ch.id})">👁 Ver ficha</button></div>`).join('')
+    : '<p class="muted">Nenhum personagem ligado a esta campanha ainda.</p>';
+}
+window.viewCampSheet = async (campId, charId) => {
+  try {
+    const d = await api('/api/campaign-sheet?campaignId=' + campId + '&characterId=' + charId);
+    if (window.SheetWindows) SheetWindows.openData(d.character);
+  } catch (e) { alert(e.message); }
+};
+
+// ---------- Aba ADM: todos os usuários e suas fichas ----------
+window.loadAdminUsers = async () => {
+  if (!me || !me.isAdmin) return;
+  const d = await api('/api/admin/users');
+  adminUsers = d.users || [];
+  if ($('adminTotals')) $('adminTotals').textContent =
+    d.totals.users + ' usuário(s) · ' + d.totals.characters + ' ficha(s) · ' + d.totals.campaigns + ' campanha(s)';
+  renderAdminUsers();
+};
+window.renderAdminUsers = () => {
+  const box = $('adminUsers'); if (!box) return;
+  const q = (($('adminSearch') || {}).value || '').trim().toLowerCase();
+  const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const nq = norm(q);
+  const list = adminUsers.filter(u => !nq || norm(u.username).includes(nq) ||
+    u.characters.some(ch => norm(ch.name).includes(nq) || norm(ch.className).includes(nq)));
+  box.innerHTML = list.length ? list.map(u => `
+    <div class="card" style="margin:10px 0">
+      <div class="row"><h3 style="flex:1;margin:0">${esc(u.username)}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</h3>
+      <span class="muted">${u.characters.length} ficha(s)</span></div>
+      <p class="muted">${u.campaignsOwned.length ? 'Mestre de: ' + u.campaignsOwned.map(c => esc(c.name)).join(', ') + '. ' : ''}${u.campaignsJoined.length ? 'Jogando em: ' + u.campaignsJoined.map(c => esc(c.name)).join(', ') + '.' : ''}</p>
+      ${u.characters.length ? u.characters.map(ch => `
+      <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
+        <span class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · PV ${ch.hpCurrent}/${ch.hpMax} · CA ${ch.armorClass}</span></span>
+        <button class="small" onclick="adminOpenChar(${ch.id})">👁 Acompanhar ficha</button></div>`).join('')
+      : '<p class="muted">Nenhuma ficha ainda.</p>'}
+    </div>`).join('')
+    : '<p class="muted">Nenhum usuário encontrado.</p>';
+};
+window.adminOpenChar = async id => {
+  // Ficha própria abre normal (editável, com seus controles); a dos
+  // outros abre em acompanhamento, só leitura.
+  if (characters.some(c => c.id === id)) { openSheet(id); return; }
+  try {
+    const d = await api('/api/admin/character?id=' + id);
+    if (window.SheetWindows) SheetWindows.openData(d.character);
+  } catch (e) { alert(e.message); }
+};
 
 // ---------- Biblioteca (abas: Raças, Classes c/ subclasses, Itens, Talentos...) ----------
 // Dados grandes (magias/monstros/itens/extras) ficam em arquivos libdata-*.js
@@ -1154,7 +1227,7 @@ boot();
 function trayFreeRoll() {
   const expr = $('trayExpr').value.trim();
   if (!expr) { $('trayExpr').focus(); return; }
-  postRoll({ label: 'Rolador livre', expr }, null).catch(e => alert(e.message));
+  postRoll({ label: 'Rolador livre', expr, freeRoller: true }, null).catch(e => alert(e.message));
 }
 $('trayRoll').onclick = trayFreeRoll;
 $('trayExpr').addEventListener('keydown', e => { if (e.key === 'Enter') trayFreeRoll(); });
