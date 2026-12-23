@@ -68,6 +68,10 @@ async function initDb() {
     migrated += await migrateLegacyImages(camp);
   }
   if (migrated) { await save(); console.log('Imagens de mapa migradas para o armazenamento: ' + migrated); }
+  // Retratos antigos (base64 na ficha) migram para o mesmo armazenamento.
+  let portraits = 0;
+  for (const c of state.characters) if (await migratePortrait(c)) portraits++;
+  if (portraits) { await save(); console.log('Retratos migrados para o armazenamento: ' + portraits); }
   const existing = state.users.find(u => u.username.toLowerCase() === adminUsername().toLowerCase());
   if (existing && !existing.isAdmin && !hasAdmin()) {
     existing.isAdmin = true;
@@ -115,22 +119,45 @@ async function migrateLegacyImages(camp) {
   }
   return moved;
 }
+// Retrato em base64 (criação guiada antiga) -> imagem hospedada; a ficha
+// guarda só portraitId. Se falhar, mantém o base64 (nada se perde).
+async function migratePortrait(c) {
+  if (!c || !c.portrait) return false;
+  const decoded = decodeDataUrl(c.portrait);
+  if (!decoded) return false;
+  try {
+    const parsed = mapAi.parseImageSize(decoded.buffer) || {};
+    const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+      w: parsed.w || 256, h: parsed.h || 256, name: 'Retrato de ' + (c.name || 'personagem'),
+      ownerId: c.ownerId, source: 'portrait' });
+    c.portraitId = ref.id;
+    c.portrait = '';
+    return true;
+  } catch (e) { console.error('Migração de retrato falhou:', e.message); return false; }
+}
 function imageReferenced(imageId) {
-  return state.campaigns.some(camp =>
-    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === imageId));
+  return state.characters.some(c => c.portraitId === imageId) ||
+    state.campaigns.some(camp =>
+      mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === imageId));
 }
 // Apaga a imagem hospedada se nenhum canal a usa mais (troca/apagar canal).
 async function cleanupImage(imageId) {
   if (!imageId || imageReferenced(imageId)) return;
   try { await imageStore.remove(imageId); } catch (e) { console.error(e); }
 }
-// Quem pode ver uma imagem hospedada: quem enviou/gerou ou quem tem acesso
-// a uma campanha cujo canal a usa.
+// Quem pode ver uma imagem hospedada: quem enviou/gerou, quem tem acesso
+// a uma campanha cujo canal a usa, ou quem joga numa campanha em que o
+// personagem do retrato está ligado.
 function canSeeImage(meta, user) {
   if (!user) return false;
   if (meta.ownerId === user.id || user.isAdmin) return true;
-  return state.campaigns.some(camp => mapServer.canAccess(camp, user) &&
-    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === meta.id));
+  if (state.campaigns.some(camp => mapServer.canAccess(camp, user) &&
+    mapServer.ensureChannels(camp).some(ch => ch.image && ch.image.id === meta.id))) return true;
+  return state.characters.some(c => c.portraitId === meta.id &&
+    (c.campaignIds || []).some(id => {
+      const camp = state.campaigns.find(x => x.id === id);
+      return camp && mapServer.canAccess(camp, user);
+    }));
 }
 
 function hashPassword(pw) {
@@ -377,17 +404,52 @@ async function handle(req, res) {
     const d = body.data || {};
     if (!d.name) return send(res, 400, { error: 'Nome obrigatório.' });
     const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: body.campaignId ? [body.campaignId] : [] }, sanitizeChar(d));
-    state.characters.push(c); saveSoon();
-    return send(res, 200, { id: c.id });
+    state.characters.push(c);
+    await migratePortrait(c); // retrato da criação guiada vira imagem hospedada
+    saveSoon();
+    return send(res, 200, { id: c.id, portraitId: c.portraitId || '' });
   }
   if (p === '/api/characters/update' && req.method === 'POST') {
     const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
-    Object.assign(c, sanitizeChar(body.data || {})); saveSoon();
-    return send(res, 200, { ok: true });
+    const oldPortraitId = c.portraitId;
+    Object.assign(c, sanitizeChar(body.data || {}));
+    // Retrato novo em base64 (ex.: formulário antigo) hospeda e troca o antigo.
+    if (c.portrait && await migratePortrait(c) && oldPortraitId && oldPortraitId !== c.portraitId) {
+      cleanupImage(oldPortraitId);
+    }
+    saveSoon();
+    return send(res, 200, { ok: true, portraitId: c.portraitId || '' });
+  }
+  // Retrato do personagem: enviar/trocar (image) ou remover (image null).
+  // Bytes hospedados fora do estado, igual às imagens de mapa.
+  if (p === '/api/characters/portrait' && req.method === 'POST') {
+    const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
+    if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
+    const previousId = c.portraitId || '';
+    if (body.image) {
+      const decoded = decodeDataUrl(body.image.dataUrl);
+      if (!decoded) return send(res, 400, { error: 'Imagem inválida (use WebP, JPEG ou PNG).' });
+      if (String(body.image.dataUrl).length > 900000) {
+        return send(res, 413, { error: 'Retrato grande demais mesmo comprimido. Tente uma imagem menor.' });
+      }
+      const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+        w: body.image.w, h: body.image.h, name: body.image.name || ('Retrato de ' + c.name),
+        ownerId: me.id, source: 'portrait' });
+      c.portraitId = ref.id;
+    } else {
+      c.portraitId = '';
+    }
+    c.portrait = '';
+    saveSoon();
+    if (previousId && previousId !== c.portraitId) cleanupImage(previousId);
+    return send(res, 200, { ok: true, portraitId: c.portraitId,
+      portraitUrl: c.portraitId ? '/api/image/' + c.portraitId : '' });
   }
   if (p === '/api/characters/delete' && req.method === 'POST') {
+    const gone = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     state.characters = state.characters.filter(x => !(x.id === body.id && x.ownerId === me.id)); saveSoon();
+    if (gone && gone.portraitId) cleanupImage(gone.portraitId);
     return send(res, 200, { ok: true });
   }
   if (p === '/api/characters/levelup' && req.method === 'POST') {
@@ -572,8 +634,8 @@ async function handle(req, res) {
   }
   // Imagem hospedada do mapa: bytes fora do estado, cache forte no celular
   // (id único por upload => immutable) e ETag para revalidar barato.
-  if (p.startsWith('/api/map-image/') && (req.method === 'GET' || req.method === 'HEAD')) {
-    const imageId = decodeURIComponent(p.slice('/api/map-image/'.length));
+  if ((p.startsWith('/api/map-image/') || p.startsWith('/api/image/')) && (req.method === 'GET' || req.method === 'HEAD')) {
+    const imageId = decodeURIComponent(p.slice(p.lastIndexOf('/') + 1));
     const meta = await imageStore.get(imageId);
     if (!meta || !canSeeImage(Object.assign({ id: imageId }, meta), me)) {
       return send(res, 404, { error: 'Imagem não encontrada.' });
@@ -688,6 +750,7 @@ function sanitizeChar(d) {
     hpMode: d.hpMode === 'auto' ? 'auto' : 'manual',
     lineage: String(d.lineage || '').slice(0, 60),
     portrait: (typeof d.portrait === 'string' && d.portrait.startsWith('data:image/') && d.portrait.length < 400000) ? d.portrait : '',
+    portraitId: (typeof d.portraitId === 'string' && /^img_[a-zA-Z0-9_-]{6,64}$/.test(d.portraitId)) ? d.portraitId : '',
     gold: num(d.gold, 0, 0, 10000000),
     conditions: Array.isArray(d.conditions) ? d.conditions.map(x => String(x).slice(0, 40)).slice(0, 20) : [],
     exhaustion: num(d.exhaustion, 0, 0, 6),
