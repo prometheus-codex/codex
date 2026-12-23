@@ -4,6 +4,61 @@ let me = null, characters = [], campaigns = [], current = null, activeCampaign =
 let trueStrike = { armed: false, type: 'radiante', charId: null }; // Golpe Certeiro armado p/ próximo ataque+dano
 const mod = s => Math.floor((s - 10) / 2);
 const fmt = n => (n >= 0 ? '+' : '') + n;
+// Retrato: hospedado no servidor (portraitId) ou base64 antigo (portrait).
+window.portraitSrc = c => c && c.portraitId ? '/api/image/' + c.portraitId : (c && c.portrait) || '';
+window.portraitImg = (c, cls) => {
+  const src = portraitSrc(c);
+  return src ? `<img class="${cls || 'portrait-img'}" src="${esc(src)}" alt="Retrato de ${esc(c.name)}">`
+    : `<span class="${cls || 'portrait-img'} portrait-initial" aria-hidden="true">${esc((c.name || '?').slice(0, 1).toUpperCase())}</span>`;
+};
+// Comprime o retrato no aparelho: quadrado 512px, WebP (JPEG se não der).
+async function compressPortrait(file) {
+  let bmp = null, img = null, srcW, srcH, draw;
+  if (window.createImageBitmap) { try { bmp = await createImageBitmap(file); } catch (e) { bmp = null; } }
+  if (bmp) { srcW = bmp.width; srcH = bmp.height; draw = (ctx, sx, sy, s) => ctx.drawImage(bmp, sx, sy, s, s, 0, 0, 512, 512); }
+  else {
+    const url = URL.createObjectURL(file);
+    img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    srcW = img.naturalWidth || img.width; srcH = img.naturalHeight || img.height;
+    draw = (ctx, sx, sy, s) => ctx.drawImage(img, sx, sy, s, s, 0, 0, 512, 512);
+  }
+  const side = Math.min(srcW, srcH);
+  const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+  draw(cv.getContext('2d'), (srcW - side) / 2, (srcH - side) / 2, side);
+  let blob = await new Promise(res => cv.toBlob(res, 'image/webp', 0.82));
+  if (!blob || blob.type !== 'image/webp') blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.82));
+  if (img) URL.revokeObjectURL(img.src);
+  if (!blob) throw new Error('Não consegui preparar essa imagem.');
+  const dataUrl = await new Promise((res, rej) => {
+    const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob);
+  });
+  return { dataUrl, w: 512, h: 512, name: file.name };
+}
+window.portraitUpload = async (id, input) => {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const image = await compressPortrait(file);
+    const r = await api('/api/characters/portrait', { id, image });
+    const ch = characters.find(x => x.id === id);
+    if (ch) { ch.portraitId = r.portraitId; ch.portrait = ''; }
+    if (current && current.id === id) { current.portraitId = r.portraitId; current.portrait = ''; }
+    await refresh();
+    if (current && current.id === id && window.__sheetBody) renderSheet();
+  } catch (e) { alert(e.message); }
+};
+window.portraitRemove = async id => {
+  if (!confirm('Remover a foto deste personagem?')) return;
+  try {
+    await api('/api/characters/portrait', { id, image: null });
+    const ch = characters.find(x => x.id === id);
+    if (ch) { ch.portraitId = ''; ch.portrait = ''; }
+    if (current && current.id === id) { current.portraitId = ''; current.portrait = ''; }
+    await refresh();
+    if (current && current.id === id && window.__sheetBody) renderSheet();
+  } catch (e) { alert(e.message); }
+};
 
 async function api(path, body) {
   const r = await fetch(path, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {});
@@ -36,10 +91,13 @@ async function refresh() {
   const c = await api('/api/characters'); characters = c.characters;
   $('charCount').textContent = me.isAdmin ? `(${characters.length}, sem limite)` : `(${characters.length}/5)`;
   $('charList').innerHTML = characters.length ? characters.map(ch => `
-    <div class="card" style="margin:0"><h3>${esc(ch.name)}</h3>
+    <div class="card char-card" style="margin:0">${portraitImg(ch, 'portrait-img portrait-list')}
+    <div class="char-card-body"><h3>${esc(ch.name)}</h3>
     <p class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · CA ${ch.armorClass} · PV ${ch.hpCurrent}/${ch.hpMax}</p>
     <div class="row"><button class="small" onclick="openSheet(${ch.id})">Abrir ficha</button>
-    <button class="small ghost" onclick="delChar(${ch.id})">Apagar</button></div></div>`).join('')
+    <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(ch) ? 'Trocar foto' : 'Foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${ch.id}, this)"></label>
+    ${portraitSrc(ch) ? `<button class="small ghost" onclick="portraitRemove(${ch.id})">Remover foto</button>` : ''}
+    <button class="small ghost" onclick="delChar(${ch.id})">Apagar</button></div></div></div>`).join('')
     : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
   const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
   renderCampaigns();
@@ -89,7 +147,7 @@ function charForm(d, title) {
       feats: $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean),
       skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
       acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, acBonus: d.acBonus, hpMode: d.hpMode,
-      lineage: d.lineage, portrait: d.portrait, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
+      lineage: d.lineage, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
       concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration };
     try {
       const r = await api('/api/characters', { data, campaignId: activeCampaign });
@@ -398,8 +456,13 @@ function renderSheet() {
       <button class="small ghost" onclick="rest('long')">Descanso longo</button>
       <button class="small" onclick="levelUp()">Subir de nível</button>
       <button class="small ghost" onclick="editSheet()">Editar</button></div>
-    <p class="muted">${c.portrait ? `<img src="${c.portrait}" alt="" style="width:44px;height:44px;object-fit:cover;border:3px solid var(--ink);border-radius:8px;vertical-align:middle;margin-right:8px">` : ''}${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}
-      <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button></p>
+    <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
+      <div><p class="muted" style="margin:0">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}</p>
+      <div class="row" style="margin-top:6px">
+        <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(c) ? 'Trocar foto' : 'Enviar foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${c.id}, this)"></label>
+        ${portraitSrc(c) ? `<button class="small ghost" onclick="portraitRemove(${c.id})">Remover foto</button>` : ''}
+        <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
+      </div></div></div>
     <p class="muted">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
     <p><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
     <p class="muted" style="margin:4px 0">Campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'} · vantagem/desvantagem e rolador livre na bandeja de dados abaixo.</p>
