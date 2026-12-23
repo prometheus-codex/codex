@@ -50,6 +50,27 @@
       var badges = '';
       if (r.asNpc) badges += ' <span class="feat-badge">🎭 NPC</span>';
       if (r.whisper) badges += ' <span class="feat-badge on">' + esc(whisperLabel(r)) + '</span>';
+      if (r.spell) {
+        var sp = r.spell;
+        var level = sp.level === 0 ? 'truque' : 'magia de ' + sp.level + 'º nível';
+        var cost = sp.level === 0 ? 'sem gastar espaço'
+          : sp.freeUsed ? 'uso gratuito do talento'
+          : sp.slotUsed ? 'espaço de ' + sp.slotLevel + 'º nível gasto' : '';
+        var facts = [sp.damage,
+          sp.dc != null ? 'CD ' + sp.dc + (sp.save ? ' de ' + sp.save : '') : '',
+          sp.attackBonus != null ? 'ataque de magia ' + (sp.attackBonus >= 0 ? '+' : '') + sp.attackBonus : '',
+          sp.concentration ? 'concentração' : ''].filter(Boolean).join(' · ');
+        return '<div class="rh-item rh-chat rh-spell' + (fresh ? ' rh-new' : '') +
+          '" data-roll-id="' + r.id + '">' +
+          '<span class="rh-chat-icon" aria-hidden="true">✨</span>' +
+          '<span class="rh-body"><b>' + esc(who(r)) + '</b>' + badges +
+          ' conjurou <b>' + esc(sp.displayName || sp.name || 'magia') + '</b> ' +
+          '<span class="muted">(' + esc(level + (cost ? ' · ' + cost : '')) + ') · ' + when + '</span>' +
+          (sp.summary ? '<br>' + esc(sp.summary) : '') +
+          (facts ? '<br><b>' + esc(facts) + '</b>' : '') +
+          (sp.detail ? '<br><span class="muted">' + esc(sp.detail) + '</span>' : '') +
+          '</span></div>';
+      }
       return '<div class="rh-item rh-chat' + (fresh ? ' rh-new' : '') + '" data-roll-id="' + r.id + '"' +
         (r.whisper ? ' style="background:#e9e2ff;border-style:dashed"' : '') + '>' +
         '<span class="rh-chat-icon" aria-hidden="true">' +
@@ -281,7 +302,7 @@
     if (visible.length) {
       var top = visible[0];
       latestEl.textContent = top.kind === 'chat'
-        ? (top.whisper ? '🤫 ' : top.asNpc ? '🎭 ' : '💬 ') + who(top) + ': ' + top.text
+        ? (top.spell ? '✨ ' : top.whisper ? '🤫 ' : top.asNpc ? '🎭 ' : '💬 ') + who(top) + ': ' + top.text
         : top.total + ' · ' + top.characterName + ' · ' + top.label;
     } else latestEl.textContent = 'nenhuma ainda';
     var fresh = {}, now = Date.now();

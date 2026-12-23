@@ -2137,6 +2137,26 @@ details.hint>summary{cursor:pointer;font-weight:700;font-size:13px;opacity:.75;l
 details.hint>summary::-webkit-details-marker{display:none}
 details.hint p{margin:6px 0 2px;max-width:62ch}
 @media(max-width:640px){.gear-pop{width:min(220px,calc(100vw - 16px))}}
+
+/* Conjurar clicando na magia: linha tocável, confirmação simples e
+   cartão da magia no chat/feed. Só variáveis do tema — vale nos 4. */
+.spell-row.castable{cursor:pointer}
+.spell-row.castable:hover{background:var(--yellow-soft)}
+.spell-actions{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+.cast-overlay{z-index:520}
+.cast-card{width:min(94vw,520px)}
+.cast-card label{display:block;margin:12px 0}
+.cast-card select{width:100%;margin-top:5px}
+.cast-actions{justify-content:flex-end;margin-top:16px}
+.rh-spell,.spell-chat{background:var(--yellow-soft);color:var(--ink)}
+.spell-chat{display:flex;gap:9px;align-items:flex-start;border:3px solid var(--ink);
+  border-radius:5px;box-shadow:3px 3px 0 var(--ink);padding:8px 10px;margin:6px 0}
+.spell-chat-icon{flex:none;font-size:20px;line-height:1.2}
+.spell-chat-body{min-width:0;overflow-wrap:anywhere}
+@media(max-width:640px){
+  .spell-actions{justify-content:flex-start}
+  .cast-actions button{flex:1}
+}
 </style>
 </head>
 <body>

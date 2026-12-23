@@ -892,13 +892,14 @@ function renderSheet() {
     ${accSection(sec, 'magias', 'Magias e espaços', (c.spells||[]).length + ' magia(s)', `
     <div class="row compact-stat-row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat compact-stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
-    <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)${hasFeat(c,'Magic Initiate') ? ' · ★ magia do Iniciado em Magia, com 1 uso gratuito por descanso longo' : ''}</p>
+    <p class="muted">Clique numa magia pra conjurar e enviar ao chat da campanha. ● preparada · ○ conhecida, não preparada (truques estão sempre preparados)${hasFeat(c,'Magic Initiate') ? ' · ★ magia do Iniciado em Magia, com 1 uso gratuito por descanso longo' : ''}</p>
     ${hasFeat(c,'War Caster') ? `<div class="row"><button class="small" onclick="concentrationRoll()">Concentração (vantagem, Conjurador de Guerra)</button></div>` : ''}
-    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : ''; const disp = typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(disp)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
-      <span>${s.fromFeat && s.level===1 ? `<button class="small" ${s.freeUsed ? 'disabled' : ''} onclick="useFreeSpell(${i})">usar grátis</button>` : ''}
-      ${hasFeat(c,'Magic Initiate') ? `<button class="small ghost" onclick="toggleFeatSpell(${i})">${s.fromFeat ? 'tirar do talento' : '★ talento'}</button>` : ''}
-      ${s.level>0?`<button class="small ghost" onclick="togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
-      <button class="small ghost" onclick="delSpell(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhuma magia.</p>'}</div>
+    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : ''; const disp = typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name; const canCast = !c.readonly; return `<div class="skill spell-row${canCast ? ' castable' : ''}"${canCast ? ` onclick="castSpell(${i})" title="Conjurar e enviar ao chat da campanha"` : ''}><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(disp)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
+      <span class="spell-actions">${canCast ? `<button class="small" onclick="event.stopPropagation();castSpell(${i})">✨ Conjurar</button>` : ''}
+      ${s.fromFeat && s.level===1 ? `<button class="small" ${s.freeUsed ? 'disabled' : ''} onclick="event.stopPropagation();useFreeSpell(${i})">usar grátis</button>` : ''}
+      ${hasFeat(c,'Magic Initiate') ? `<button class="small ghost" onclick="event.stopPropagation();toggleFeatSpell(${i})">${s.fromFeat ? 'tirar do talento' : '★ talento'}</button>` : ''}
+      ${s.level>0?`<button class="small ghost" onclick="event.stopPropagation();togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
+      <button class="small ghost" onclick="event.stopPropagation();delSpell(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhuma magia.</p>'}</div>
     <div class="row"><input id="spellName" placeholder="Nome da magia" style="flex:2"><input id="spellLevel" type="number" min="0" max="9" value="1" style="flex:1">
       <label style="display:inline;font-weight:normal;margin:0"><input id="spellPrepared" type="checkbox" checked style="width:auto"> preparada</label>
       <button class="small" onclick="addSpell()">Adicionar magia</button></div>`)}
@@ -936,10 +937,114 @@ window.slotUse = async (i, d) => { const s = current.spellSlots[i]; s.used = Mat
 window.addAttack = async () => { current.attacks.push({ id: 'a' + Date.now(), name: $('atkName').value || 'Ataque', bonus: +$('atkBonus').value || 0, damage: $('atkDmg').value || '1d6', damageType: '', kind: $('atkKind').value }); await saveCurrent(); renderSheet(); };
 window.delAttack = async i => { current.attacks.splice(i, 1); await saveCurrent(); renderSheet(); };
 window.addSpell = async () => { const lvl = +$('spellLevel').value || 0; current.spells.push({ id: 's' + Date.now(), name: $('spellName').value || 'Magia', level: lvl, prepared: lvl === 0 ? true : $('spellPrepared').checked }); await saveCurrent(); renderSheet(); };
-window.useFreeSpell = async i => { const s = current.spells[i]; s.freeUsed = true; await saveCurrent(); renderSheet(); alert(s.name + ' conjurada com o uso gratuito do Iniciado em Magia (sem gastar espaço). Volta no descanso longo.'); };
+window.useFreeSpell = i => castSpell(i, { useFree: true });
 window.toggleFeatSpell = async i => { const s = current.spells[i]; if (s.fromFeat) { delete s.fromFeat; delete s.freeUsed; } else { s.fromFeat = 'Iniciado em Magia'; if (s.level === 1) s.freeUsed = false; } await saveCurrent(); renderSheet(); };
 window.togglePrepared = async i => { const s = current.spells[i]; s.prepared = s.prepared === false; await saveCurrent(); renderSheet(); };
 window.delSpell = async i => { current.spells.splice(i, 1); await saveCurrent(); renderSheet(); };
+
+// ---------- Conjurar magia clicando nela ----------
+// Confirmação simples (campanha + espaço/uso gratuito) e o servidor
+// gasta o espaço e posta o cartão da magia no chat da campanha na
+// mesma requisição. requestId + trava local impedem envio duplicado
+// por clique duplo; a ficha-janela e a ficha aberta pelo token no
+// mapa usam este mesmo renderSheet, então funciona nos dois lugares.
+let castBusy = false;
+function castCampaignsFor(c) {
+  if (c.npcSheet) {
+    const camp = campaigns.find(x => x.id === c.npcCampaignId);
+    return [{ id: c.npcCampaignId, name: camp ? camp.name : 'Campanha do NPC' }];
+  }
+  return campaigns.filter(x => (c.campaignIds || []).includes(x.id) &&
+    (x.status === 'member' || x.mine || x.isOwner));
+}
+window.castSpell = (i, opts) => {
+  opts = opts || {};
+  const c = current, s = c && (c.spells || [])[i];
+  if (!c || !s || c.readonly || castBusy) return;
+  const disp = typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name;
+  const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : '';
+  const prep = s.level === 0 || s.prepared !== false;
+  const camps = castCampaignsFor(c);
+  const slots = (c.spellSlots || []).map((slot, idx) => ({ slot, idx }))
+    .filter(x => s.level > 0 && x.slot.level >= s.level && (x.slot.used || 0) < (x.slot.max || 0));
+  const freeAvailable = !!(s.fromFeat && s.level === 1 && !s.freeUsed);
+  const overlay = document.createElement('div');
+  overlay.className = 'present-overlay cast-overlay';
+  const campOptions = camps.map(x =>
+    `<option value="${x.id}"${x.id === activeCampaign ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  const costOptions = s.level === 0
+    ? '<option value="cantrip">Truque — não gasta espaço</option>'
+    : (freeAvailable ? `<option value="free"${opts.useFree ? ' selected' : ''}>★ Uso gratuito do talento — não gasta espaço</option>` : '') +
+      slots.map(x => `<option value="slot:${x.idx}"${!opts.useFree && !freeAvailable && x === slots[0] ? ' selected' : ''}>Espaço de ${x.slot.level}º nível (${x.slot.max - x.slot.used}/${x.slot.max} disponíveis${x.slot.pact ? ' · pacto' : ''})</option>`).join('');
+  const blocked = !prep ? 'Esta magia não está preparada. Prepare antes de conjurar.'
+    : !camps.length ? (c.npcSheet ? 'Campanha do NPC não encontrada.'
+      : 'Ligue este personagem a uma campanha antes de conjurar no chat dela.')
+    : s.level > 0 && !freeAvailable && !slots.length
+      ? 'Sem espaço de magia disponível pra conjurar esta magia.'
+      : '';
+  overlay.innerHTML = `<div class="present-card cast-card" role="dialog" aria-modal="true" aria-label="Conjurar ${esc(disp)}">
+    <div class="present-head"><b>✨ Conjurar ${esc(disp)}</b><span style="flex:1"></span>
+      <button type="button" class="small ghost" data-cast-close>✕ Fechar</button></div>
+    <p class="muted">${esc(c.name)} · ${s.level === 0 ? 'truque' : 'magia de ' + s.level + 'º nível'}${det ? '<br>' + esc(det) : ''}</p>
+    ${c.concentration && /concentra/i.test(det) ? `<p class="muted">Concentração atual: <b>${esc(c.concentration)}</b> — conjurar esta magia troca a concentração.</p>` : ''}
+    <label>Campanha (chat da mesa)
+      <select data-cast-campaign ${camps.length ? '' : 'disabled'}>${campOptions || '<option value="">Nenhuma campanha ligada</option>'}</select></label>
+    <label>Como conjurar
+      <select data-cast-cost ${costOptions ? '' : 'disabled'}>${costOptions || '<option value="">Sem espaço disponível</option>'}</select></label>
+    ${blocked ? `<p class="err">${esc(blocked)}</p>` : ''}
+    <div class="row cast-actions">
+      <button type="button" class="small ghost" data-cast-close>Cancelar</button>
+      <button type="button" data-cast-confirm ${blocked ? 'disabled' : ''}>✨ Conjurar e enviar ao chat</button>
+    </div></div>`;
+  document.body.appendChild(overlay);
+  const close = () => { if (!castBusy) overlay.remove(); };
+  overlay.querySelectorAll('[data-cast-close]').forEach(b => b.onclick = close);
+  overlay.onclick = ev => { if (ev.target === overlay) close(); };
+  const confirmBtn = overlay.querySelector('[data-cast-confirm]');
+  confirmBtn.onclick = async () => {
+    if (castBusy) return;
+    castBusy = true;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Conjurando…';
+    const cost = overlay.querySelector('[data-cast-cost]').value;
+    const requestId = window.crypto && crypto.randomUUID ? crypto.randomUUID()
+      : 'cast-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    const payload = {
+      campaignId: Number(overlay.querySelector('[data-cast-campaign]').value),
+      spellId: s.id || '', spellIndex: i, requestId,
+      useFree: cost === 'free',
+      slotIndex: cost.startsWith('slot:') ? Number(cost.slice(5)) : undefined
+    };
+    if (c.npcSheet) {
+      payload.npcSheetId = c.id;
+      try { payload.gmToken = sessionStorage.getItem('gmToken:' + c.npcCampaignId) || ''; } catch (e) {}
+    } else payload.characterId = c.id;
+    try {
+      const r = await api('/api/characters/cast-spell', payload);
+      if (r.character) {
+        c.spellSlots = r.character.spellSlots;
+        c.spells = r.character.spells;
+        c.concentration = r.character.concentration;
+        const listed = characters.find(x => x.id === c.id);
+        if (listed && listed !== c) {
+          listed.spellSlots = r.character.spellSlots;
+          listed.spells = r.character.spells;
+          listed.concentration = r.character.concentration;
+        }
+      }
+      overlay.remove();
+      renderSheet();
+      if (window.RollHistory) RollHistory.refresh();
+      if (typeof loadFeed === 'function') loadFeed().catch(() => {});
+      campToast('✨ ' + disp + ' enviada ao chat da campanha.');
+    } catch (e) {
+      alert(e.message);
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '✨ Conjurar e enviar ao chat';
+    } finally { castBusy = false; }
+  };
+  confirmBtn.focus();
+};
 const fmtKg = n => (Math.round((Number(n)||0)*100)/100).toString().replace('.', ',') + ' kg';
 const inventoryWeight = c => Math.round((c.inventory||[]).reduce((sum,it)=>sum+(Number(it.weightKg!=null?it.weightKg:it.weight)||0)*(it.qty||1),0)*100)/100;
 const inventoryWeightText = c => fmtKg(inventoryWeight(c));
@@ -1665,13 +1770,33 @@ window.delCampaign = async id => { const c = campaigns.find(x => x.id === id); c
     if (openCampaignId === id) exitCampaign();
     refresh(); } };
 window.linkChar = async (charId, campId, link) => { await api('/api/link', { characterId: charId, campaignId: campId, link }); refresh(); };
+
+function spellChatHtml(x) {
+  const sp = x.spell || {};
+  const who = x.characterName ? x.characterName + (x.username && x.username !== x.characterName ? ' (' + x.username + ')' : '') : x.username;
+  const level = sp.level === 0 ? 'truque' : 'magia de ' + sp.level + 'º nível';
+  const cost = sp.level === 0 ? 'sem gastar espaço'
+    : sp.freeUsed ? 'uso gratuito do talento'
+    : sp.slotUsed ? 'espaço de ' + sp.slotLevel + 'º nível gasto' : '';
+  const facts = [sp.damage, sp.dc != null ? 'CD ' + sp.dc + (sp.save ? ' de ' + sp.save : '') : '',
+    sp.attackBonus != null ? 'ataque de magia ' + fmt(sp.attackBonus) : '',
+    sp.concentration ? 'concentração' : ''].filter(Boolean).join(' · ');
+  return `<div class="spell-chat"><span class="spell-chat-icon" aria-hidden="true">✨</span><span class="spell-chat-body">
+    <b>${esc(who)}</b> conjurou <b>${esc(sp.displayName || sp.name || 'magia')}</b>
+    <span class="muted">(${level}${cost ? ' · ' + cost : ''}) · ${new Date(x.at).toLocaleString('pt-BR')}</span>
+    ${sp.summary ? `<br>${esc(sp.summary)}` : ''}
+    ${facts ? `<br><b>${esc(facts)}</b>` : ''}
+    ${sp.detail ? `<br><span class="muted">${esc(sp.detail)}</span>` : ''}</span></div>`;
+}
 async function loadFeed() {
   if (!$('feed')) return; // feed mora dentro da sala da campanha
   const r = await api('/api/rolls' + (activeCampaign ? '?campaignId=' + activeCampaign : ''));
   const ft = $('feedTitle'), fd = $('feed');
   if (!fd) return;
   if (ft) ft.textContent = activeCampaign ? '— ' + ((campaigns.find(c => c.id === activeCampaign) || {}).name || '') : '— todas';
-  fd.innerHTML = r.rolls.length ? r.rolls.map(x => x.kind === 'chat'
+  fd.innerHTML = r.rolls.length ? r.rolls.map(x => x.kind === 'chat' && x.spell
+    ? spellChatHtml(x)
+    : x.kind === 'chat'
     ? `<div>💬 <b>${esc(x.characterName ? x.characterName + (x.username && x.username !== x.characterName ? ' (' + x.username + ')' : '') : x.username)}</b> <span class="muted">${new Date(x.at).toLocaleString('pt-BR')}</span><br>${esc(x.text)}</div>`
     : `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
     : '<p class="muted">Nenhuma rolagem ou mensagem ainda.</p>';
