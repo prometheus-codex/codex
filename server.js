@@ -597,6 +597,46 @@ async function handle(req, res) {
     }
     return send(res, 200, out);
   }
+  if (p === '/api/campaign-map/token-sheet' && req.method === 'GET') {
+    // Tocar no token abre a ficha — permissão conferida aqui, no servidor:
+    // jogador só a própria e as reveladas; mestre/admin qualquer uma.
+    const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    const channel = mapServer.visibleChannel(camp, me, url.searchParams.get('channelId'));
+    const token = (channel.tokens || []).find(t => t.id === url.searchParams.get('tokenId'));
+    const owner = mapServer.isOwner(camp, me);
+    if (!token || (token.hidden && !owner)) return send(res, 404, { error: 'Token não encontrado.' });
+    const summary = { kind: 'free', name: token.name, icon: token.icon || '',
+      hp: token.hp, hpMax: token.hpMax, revealed: !!token.revealed };
+    if (token.charId) {
+      const ch = state.characters.find(c => c.id === token.charId);
+      if (!ch) return send(res, 200, summary);
+      const o = state.users.find(u => u.id === ch.ownerId);
+      if (owner || ch.ownerId === me.id) {
+        return send(res, 200, { kind: 'character', mine: ch.ownerId === me.id,
+          character: Object.assign({}, ch, { ownerName: o ? o.username : '' }) });
+      }
+      return send(res, 200, Object.assign(summary, { kind: 'character',
+        ownerName: o ? o.username : '', className: ch.className, level: ch.level }));
+    }
+    if (token.npcId) {
+      gmServer.ensureGm(camp);
+      const npc = (camp.gmNpcs || []).find(n => n.id === token.npcId);
+      if (npc && owner) return send(res, 200, { kind: 'npc', npc });
+      if (npc && (npc.revealed || token.revealed)) {
+        return send(res, 200, { kind: 'npc-revealed', name: npc.name,
+          description: npc.publicNotes || '',
+          status: npc.hpCurrent <= 0 ? 'caído' : npc.hpCurrent < npc.hpMax ? 'ferido' : 'ileso',
+          hp: token.hp, hpMax: token.hpMax });
+      }
+      return send(res, 200, summary);
+    }
+    if (token.monsterEn && (owner || token.revealed)) {
+      return send(res, 200, { kind: 'monster', monsterEn: token.monsterEn,
+        name: token.name, hp: token.hp, hpMax: token.hpMax, revealed: !!token.revealed });
+    }
+    return send(res, 200, summary);
+  }
   if (p === '/api/campaign-map/ops' && req.method === 'POST') {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
@@ -778,6 +818,9 @@ async function handle(req, res) {
             size: [1, 2, 3].includes(Number(t.size)) ? Number(t.size) : 1,
             color: String(t.color || '#7b2d8b'), icon: String(t.icon || '').slice(0, 8),
             charId: null, hp: t.hp, hpMax: t.hpMax,
+            monsterEn: String(t.monsterEn || '').slice(0, 80),
+            npcId: String(t.npcId || '').slice(0, 40),
+            revealed: !!t.revealed,
             hidden: !!t.hidden, locked: false } });
         }
         const applied = mapServer.applyOps(camp, me, ops, state.characters, channel.id);
