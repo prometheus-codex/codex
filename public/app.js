@@ -44,7 +44,7 @@ async function refresh() {
   renderCampaigns();
   if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; renderSheet(); } }
 }
-window.delChar = async id => { if (confirm('Apagar este personagem? Isso libera espaço para outro.')) { await api('/api/characters/delete', { id }); if (current && current.id === id) { current = null; $('sheet').innerHTML = ''; } refresh(); } };
+window.delChar = async id => { if (confirm('Apagar este personagem? Isso libera espaço para outro.')) { await api('/api/characters/delete', { id }); if (current && current.id === id) { current = null; $('sheet').innerHTML = ''; showTray(false); } refresh(); } };
 
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on');
@@ -107,21 +107,71 @@ $('pdfInput').onchange = async e => {
 };
 
 // ---------- Ficha ----------
-window.openSheet = id => { current = characters.find(c => c.id === id); renderSheet(); $('sheet').scrollIntoView({ behavior: 'smooth' }); };
+window.openSheet = id => { current = characters.find(c => c.id === id); showTray(!!current); restoreTray(); renderSheet(); $('sheet').scrollIntoView({ behavior: 'smooth' }); };
 async function saveCurrent() { await api('/api/characters/update', { id: current.id, data: current }); }
+
+// ---------- Acordeão da ficha (estado por personagem, na sessão) ----------
+const SECTION_DEFAULTS_MOBILE = { atributos:false, pericias:true, combate:true, magias:false, inventario:false, talentos:false, notas:false };
+function sectionState(charId) {
+  try { const raw = sessionStorage.getItem('codex-sections-' + charId); if (raw) return JSON.parse(raw); } catch (e) {}
+  const mobile = window.matchMedia('(max-width:640px)').matches;
+  return mobile ? { ...SECTION_DEFAULTS_MOBILE }
+    : { atributos:true, pericias:true, combate:true, magias:true, inventario:true, talentos:true, notas:true };
+}
+function accSection(state, id, title, hint, bodyHtml) {
+  const open = !!state[id];
+  return `<div class="acc${open ? ' open' : ''}" data-section="${id}">
+    <button type="button" class="acc-head" aria-expanded="${open}" onclick="toggleSection('${id}')">
+      <span class="chev">▸</span><span>${title}</span>${hint ? `<span class="hint">${hint}</span>` : ''}
+    </button>
+    <div class="acc-body">${bodyHtml}</div></div>`;
+}
+window.toggleSection = id => {
+  const el = document.querySelector(`.acc[data-section="${id}"]`);
+  if (!el || !current) return;
+  const open = el.classList.toggle('open');
+  el.querySelector('.acc-head').setAttribute('aria-expanded', open);
+  const state = sectionState(current.id); state[id] = open;
+  try { sessionStorage.setItem('codex-sections-' + current.id, JSON.stringify(state)); } catch (e) {}
+};
+// ---------- Bandeja de dados fixa ----------
+window.setRollMode = m => {
+  rollMode = m;
+  document.querySelectorAll('#trayModes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+};
+function showTray(show) {
+  $('diceTray').classList.toggle('hidden', !show);
+  document.body.classList.toggle('has-tray', !!show);
+}
+function updateTray(roll, crit, fumble) {
+  const t = $('trayTotal');
+  t.textContent = roll.total;
+  const burst = $('trayBurst');
+  burst.className = crit ? 'crit' : fumble ? 'fumble' : '';
+  $('trayPow').textContent = crit ? 'POW!' : 'OPS!';
+  burst.classList.remove('pop'); void burst.offsetWidth; burst.classList.add('pop');
+  $('trayLabel').textContent = roll.label + (current ? ' · ' + current.name : '');
+  $('trayDetail').textContent = roll.detail + ' = ' + roll.total;
+  try { sessionStorage.setItem('codex-last-roll', JSON.stringify({ roll, crit: !!crit, fumble: !!fumble })); } catch (e) {}
+}
+function restoreTray() {
+  try {
+    const raw = sessionStorage.getItem('codex-last-roll');
+    if (raw) { const d = JSON.parse(raw); updateTray(d.roll, d.crit, d.fumble); }
+  } catch (e) {}
+}
+
 function renderSheet() {
   const c = current; if (!c) return;
   const prof = c.proficiencyBonus;
+  const sec = sectionState(c.id);
   $('sheet').innerHTML = `<div class="card">
     <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}</h2>
       <button class="small" onclick="levelUp()">Subir de nível</button>
       <button class="small ghost" onclick="editSheet()">Editar</button></div>
     <p class="muted">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)} · ${esc(c.background)} · ${esc(c.alignment)}</p>
     <p><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
-    <div class="row"><span>Rolagem:</span>
-      ${[['normal','Normal'],['adv','Vantagem'],['dis','Desvantagem']].map(([m,n])=>`<button class="small ${rollMode===m?'':'ghost'}" onclick="rollMode='${m}';renderSheet()">${n}</button>`).join('')}
-      <span class="muted">campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'}</span></div>
-    <div id="sheetRoll"></div>
+    <p class="muted" style="margin:4px 0">Campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'} · vantagem/desvantagem e rolador livre na bandeja de dados abaixo.</p>
     <div class="grid g3" style="margin-top:10px">
       <div class="stat"><span>CA</span><b>${c.armorClass}</b></div>
       <div class="stat"><span>PV</span><b>${c.hpCurrent}/${c.hpMax}</b>
@@ -138,22 +188,22 @@ function renderSheet() {
         <button class="small ghost" onclick="saveSpellStats()">salvar</button>
         <button class="small ghost" onclick="autoSpellStats()">automático</button></div>
     </div>
-    <h3>Atributos e resistências (clique para rolar)</h3>
+    ${accSection(sec, 'atributos', 'Atributos e resistências', 'clique para rolar', `
     <div class="grid g3">${ABILITIES.map(([k,n]) => {
       const saveBonus = mod(c.abilities[k]) + (c.saveProficiencies[k] ? prof : 0);
       return `<div class="stat" onclick="doRoll('${n}', ${mod(c.abilities[k])})"><span>${n}</span><b>${c.abilities[k]} (${fmt(mod(c.abilities[k]))})</b>
         <button class="small ghost" onclick="event.stopPropagation();doRoll('Resistência de ${n}', ${saveBonus})">Resist. ${fmt(saveBonus)}${c.saveProficiencies[k]?' ●':''}</button>
         <button class="small ghost" onclick="event.stopPropagation();toggleSave('${k}')">${c.saveProficiencies[k]?'tirar prof.':'prof.'}</button></div>`;
-    }).join('')}</div>
-    <h3>Perícias (clique para rolar; ● proficiente, ●● expertise)</h3>
-    <div class="grid g2"><div>${SKILLS.slice(0,9).map(skillRow).join('')}</div><div>${SKILLS.slice(9).map(skillRow).join('')}</div></div>
-    <h3>Ataques</h3>
+    }).join('')}</div>`)}
+    ${accSection(sec, 'pericias', 'Perícias', '● proficiente · ●● expertise', `
+    <div class="grid g2"><div>${SKILLS.slice(0,9).map(skillRow).join('')}</div><div>${SKILLS.slice(9).map(skillRow).join('')}</div></div>`)}
+    ${accSection(sec, 'combate', 'Combate e ataques', (c.attacks||[]).length + ' ataque(s)', `
     <div>${(c.attacks||[]).map((a,i)=>`<div class="skill"><span><b>${esc(a.name)}</b> ${fmt(a.bonus)} · ${esc(a.damage)} ${esc(a.damageType||'')}</span>
       <span><button class="small" onclick="doRoll('Ataque: ${esc(a.name)}', ${a.bonus})">Atacar</button>
       <button class="small ghost" onclick="doExpr('${esc(a.damage)}','Dano: ${esc(a.name)}')">Dano</button>
       <button class="small ghost" onclick="delAttack(${i})">×</button></span></div>`).join('') || '<p class="muted">Nenhum ataque.</p>'}</div>
-    <div class="row"><input id="atkName" placeholder="Nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><button class="small" onclick="addAttack()">Adicionar ataque</button></div>
-    <h3>Magias e espaços</h3>
+    <div class="row"><input id="atkName" placeholder="Nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><button class="small" onclick="addAttack()">Adicionar ataque</button></div>`)}
+    ${accSection(sec, 'magias', 'Magias e espaços', (c.spells||[]).length + ' magia(s)', `
     <div class="row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
     <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)</p>
@@ -162,18 +212,19 @@ function renderSheet() {
       <button class="small ghost" onclick="delSpell(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhuma magia.</p>'}</div>
     <div class="row"><input id="spellName" placeholder="Nome da magia" style="flex:2"><input id="spellLevel" type="number" min="0" max="9" value="1" style="flex:1">
       <label style="display:inline;font-weight:normal;margin:0"><input id="spellPrepared" type="checkbox" checked style="width:auto"> preparada</label>
-      <button class="small" onclick="addSpell()">Adicionar magia</button></div>
-    <h3>Talentos e características</h3>
+      <button class="small" onclick="addSpell()">Adicionar magia</button></div>`)}
+    ${accSection(sec, 'talentos', 'Talentos e características', (c.feats||[]).length + ' talento(s)', `
     <label>Talentos (separados por vírgula)</label>
     <input id="featsIn" value="${esc((c.feats||[]).join(', '))}" placeholder="Alerta, Iniciado em Magia">
     <label>Características</label>
-    <textarea id="features" rows="3" placeholder="Características da classe...">${esc(c.features||'')}</textarea>
-    <h3>Inventário</h3>
+    <textarea id="features" rows="3" placeholder="Características da classe...">${esc(c.features||'')}</textarea>`)}
+    ${accSection(sec, 'inventario', 'Inventário', (c.inventory||[]).length + ' item(ns)', `
     <div>${(c.inventory||[]).map((it,i)=>`<div class="skill"><span>${esc(it.name)} ×${it.qty||1}</span><button class="small ghost" onclick="delItem(${i})">×</button></div>`).join('') || '<p class="muted">Vazio.</p>'}</div>
-    <div class="row"><input id="itemName" placeholder="Item" style="flex:2"><button class="small" onclick="addItem()">Adicionar item</button></div>
-    <h3>Notas</h3><textarea id="notes" rows="4">${esc(c.notes||'')}</textarea>
-    <p><button class="small" onclick="saveNotes()">Salvar características e notas</button></p>
-    ${me.isAdmin ? `<div class="card" style="background:#efe0bd"><h3>Admin</h3>
+    <div class="row"><input id="itemName" placeholder="Item" style="flex:2"><button class="small" onclick="addItem()">Adicionar item</button></div>`)}
+    ${accSection(sec, 'notas', 'Notas', '', `
+    <textarea id="notes" rows="4">${esc(c.notes||'')}</textarea>
+    <p><button class="small" onclick="saveNotes()">Salvar características e notas</button></p>`)}
+    ${me.isAdmin ? `<div class="card" style="background:#ffe45e"><h3>Admin</h3>
       <div class="row"><span class="muted">Próximo d20:</span><input id="rcValue" type="number" min="1" max="20" value="20" style="width:80px">
       <button class="small ghost" onclick="rollControl('exact')">exato</button>
       <button class="small ghost" onclick="rollControl('min')">mínimo</button>
@@ -227,12 +278,13 @@ window.rollControl = async kind => {
 // ---------- Rolagens ----------
 async function postRoll(payload, outEl) {
   const r = await api('/api/roll', Object.assign({ campaignId: activeCampaign, characterName: current ? current.name : me.username }, payload));
-  outEl.innerHTML = `<div class="big">${r.roll.total}</div><p style="text-align:center">${esc(r.roll.label)} · ${esc(r.roll.detail)}</p>`;
+  showTray(true); updateTray(r.roll, r.crit, r.fumble);
+  if (outEl) outEl.innerHTML = `<div class="big">${r.roll.total}</div><p style="text-align:center">${esc(r.roll.label)} · ${esc(r.roll.detail)}</p>`;
   loadFeed();
   return r;
 }
-window.doRoll = (label, bonus) => postRoll({ label, bonus, mode: rollMode }, $('sheetRoll')).catch(e => alert(e.message));
-window.doExpr = (expr, label) => postRoll({ label, expr }, $('sheetRoll')).catch(e => alert(e.message));
+window.doRoll = (label, bonus) => postRoll({ label, bonus, mode: rollMode }, null).catch(e => alert(e.message));
+window.doExpr = (expr, label) => postRoll({ label, expr }, null).catch(e => alert(e.message));
 [4,6,8,10,12,20,100].forEach(d => {
   const b = document.createElement('button'); b.className = 'ghost'; b.textContent = 'd' + d;
   b.onclick = () => { $('expr').value = '1d' + d; $('exprRoll').click(); };
@@ -283,3 +335,13 @@ $('libSearch').oninput = e => renderLibrary(e.target.value.trim());
 $('libCat').onchange = () => renderLibrary($('libSearch').value.trim());
 
 boot();
+
+
+// Bandeja: rolador livre sempre visível
+function trayFreeRoll() {
+  const expr = $('trayExpr').value.trim();
+  if (!expr) { $('trayExpr').focus(); return; }
+  postRoll({ label: 'Rolador livre', expr }, null).catch(e => alert(e.message));
+}
+$('trayRoll').onclick = trayFreeRoll;
+$('trayExpr').addEventListener('keydown', e => { if (e.key === 'Enter') trayFreeRoll(); });
