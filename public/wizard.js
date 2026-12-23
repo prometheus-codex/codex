@@ -303,7 +303,7 @@
       </div></div>`;
   }
   window.Wizard = {
-    open(opts) { d = fresh(); step = 0; npcCampaignId = opts && opts.npcCampaignId || null; render(); },
+    open(opts) { if (window.loadClassDetails) loadClassDetails(); d = fresh(); step = 0; npcCampaignId = opts && opts.npcCampaignId || null; render(); },
     close() { const ov = document.getElementById('wizardOverlay'); if (ov) ov.remove(); },
     go(i) { step = Math.max(0, Math.min(STEPS.length-1, i)); render(); },
     pick(key, value, silent) {
@@ -400,6 +400,7 @@
       img.src = URL.createObjectURL(file);
     },
     async create() {
+      if (window.loadClassDetails) await loadClassDetails();
       const c = draftChar();
       try {
         if (npcCampaignId && window.GmPanel) {
