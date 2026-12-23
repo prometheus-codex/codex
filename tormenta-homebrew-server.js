@@ -68,7 +68,7 @@ const FIELDS = {
     ['restriction', 's', 200]       // restrição/condição da origem, se houver
   ],
   power: [
-    ['type', 's', 40],              // geral, combate, magia, destino...
+    ['type', 's', 40],              // combate, destino, tormenta, arcanismo, geral, concedido
     ['prerequisite', 's', 200],
     ['pmCost', 'n', 0, 0, 99],
     ['action', 's', 60]             // ação/reação/livre, quando importa
@@ -155,6 +155,18 @@ function createTormentaHomebrew(ctx) {
       const [key, type] = field;
       if (type === 'n') data[key] = int(src[key], field[2], field[3], field[4]);
       else data[key] = str(src[key], field[2]).trim();
+    }
+    if (kind === 'power') {
+      const key = String(data.type || '').toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      data.type = ['combate', 'destino', 'tormenta', 'arcanismo', 'geral',
+        'concedido'].includes(key) ? key
+        : (['magia', 'arcano', 'arcana', 'conjuracao'].includes(key) ||
+           key.includes('arcan') || key.includes('magia')) ? 'arcanismo'
+        : key.includes('tormenta') ? 'tormenta'
+        : key.includes('destino') ? 'destino'
+        : key.includes('combate') ? 'combate'
+        : key.includes('conced') ? 'concedido' : 'geral';
     }
     return data;
   }
