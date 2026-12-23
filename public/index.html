@@ -1984,6 +1984,46 @@ html[data-theme="neon"] .camp-toast,html[data-theme="neon"] .camp-folder .folder
   .soc-frame.frame-prometeu,.frame-prometeu::after,
   .prometeu-flames i,.prometeu-sparks i{animation:none}
   .prometeu-sparks i{opacity:.72}}
+/* Letras de Fogo de Prometeu — nick exclusivo do ADM/Prometheus:
+   as letras viram fogo (gradiente incandescente subindo, brilho
+   pulsante e uma cópia borrada tremulando atrás, como labareda).
+   Só ele vê a opção nas Configurações e o servidor recusa pros
+   outros (nickStyle 'fogo-prometeu'). */
+.nick-fire{position:relative;display:inline-block;font-weight:800;
+  background:linear-gradient(180deg,#fffde7 0%,#fff176 16%,#ffd54f 32%,
+    #ff9100 52%,#ff3d00 74%,#bf360c 92%,#7f1000 100%);
+  background-size:100% 220%;
+  -webkit-background-clip:text;background-clip:text;
+  color:transparent;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 0 3px rgba(255,145,0,.85))
+    drop-shadow(0 1px 6px rgba(255,61,0,.55));
+  animation:nick-fire-rise 1.6s ease-in-out infinite alternate,
+    nick-fire-flicker .9s ease-in-out infinite alternate}
+.nick-fire::after{content:attr(data-text);position:absolute;inset:0;
+  z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,241,118,.0) 30%,
+    rgba(255,145,0,.75) 68%,rgba(255,61,0,.9) 100%);
+  -webkit-background-clip:text;background-clip:text;
+  color:transparent;-webkit-text-fill-color:transparent;
+  filter:blur(3px);
+  animation:nick-fire-lick 1.15s ease-in-out infinite alternate}
+@keyframes nick-fire-rise{
+  from{background-position:50% 0%}
+  to{background-position:50% 100%}}
+@keyframes nick-fire-flicker{
+  from{filter:drop-shadow(0 0 2px rgba(255,145,0,.7))
+    drop-shadow(0 1px 4px rgba(255,61,0,.45)) brightness(1)}
+  to{filter:drop-shadow(0 0 5px rgba(255,171,0,1))
+    drop-shadow(0 2px 9px rgba(255,61,0,.75)) brightness(1.14)}}
+@keyframes nick-fire-lick{
+  from{transform:translateY(0) scaleY(1) skewX(-1.5deg);opacity:.55}
+  to{transform:translateY(-.14em) scaleY(1.16) skewX(2deg);opacity:.95}}
+.soc-nick-pick-epic{background:linear-gradient(155deg,#2b0500,#7f1000 55%,#bf360c);
+  color:#fff3e0;border-color:#ff6d00;
+  box-shadow:0 0 16px 3px rgba(255,87,34,.75),var(--shadow-sm)}
+.soc-nick-pick-epic .muted{color:#ffccbc}
+@media (prefers-reduced-motion:reduce){
+  .nick-fire,.nick-fire::after{animation:none}}
 .soc-frames{margin-top:14px}
 .soc-frames h4,.soc-discord-box h4{margin:0 0 6px}
 .soc-frame-grid{display:flex;flex-wrap:wrap;gap:8px}

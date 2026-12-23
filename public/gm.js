@@ -233,7 +233,7 @@
         '<input type="checkbox" class="gm-party-check" value="' + p.id + '" checked style="width:auto"> ' +
         (window.portraitImg ? portraitImg(p, 'portrait-img portrait-chip') + ' ' : '') +
         '<b>' + esc(p.name) + '</b></label> <span class="muted">' + esc(p.className || '') + ' nível ' + p.level +
-        ' · ' + esc(p.ownerName) + '</span><br><span class="muted">PV ' + p.hpCurrent + '/' + p.hpMax +
+        ' · ' + (window.nickHtml ? nickHtml(p.ownerName, p.ownerNickStyle) : esc(p.ownerName)) + '</span><br><span class="muted">PV ' + p.hpCurrent + '/' + p.hpMax +
         (p.hpTemp ? ' (+' + p.hpTemp + ' temp)' : '') + ' · CA ' + p.armorClass +
         (p.conditions.length ? ' · ' + esc(p.conditions.join(', ')) : '') +
         (p.concentration ? ' · concentrando: ' + esc(p.concentration) : '') + '</span></span>' +

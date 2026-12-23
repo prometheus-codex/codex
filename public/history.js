@@ -45,12 +45,30 @@
       ? '🤫 sussurro pra você'
       : '🤫 sussurro pra ' + (r.whisperToNick || r.whisperToName || 'alguém');
   }
+  // Autor em HTML: nick de fogo do ADM acende também no chat.
+  function whoHtml(r) {
+    if (r.asNpc) return esc((r.npcName || r.characterName || 'NPC') + ' (NPC)');
+    var author = r.nick || r.username;
+    var authorHtml = window.nickHtml ? nickHtml(author, r.nickStyle) : esc(author || '');
+    return r.characterName
+      ? esc(r.characterName) + (author && author !== r.characterName ? ' (' + authorHtml + ')' : '')
+      : (authorHtml || 'alguém');
+  }
+  function whisperBadgeHtml(r) {
+    if (!r.whisper) return '';
+    var inner = (r.whisperToName && r.whisperToName === myName())
+      ? '🤫 sussurro pra você'
+      : '🤫 sussurro pra ' + (window.nickHtml
+          ? nickHtml(r.whisperToNick || r.whisperToName || 'alguém', r.whisperToNickStyle)
+          : esc(r.whisperToNick || r.whisperToName || 'alguém'));
+    return ' <span class="feat-badge on">' + inner + '</span>';
+  }
   function itemHtml(r, fresh) {
     var when = new Date(r.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     if (r.kind === 'chat') {
       var badges = '';
       if (r.asNpc) badges += ' <span class="feat-badge">🎭 NPC</span>';
-      if (r.whisper) badges += ' <span class="feat-badge on">' + esc(whisperLabel(r)) + '</span>';
+      if (r.whisper) badges += whisperBadgeHtml(r);
       if (r.spell) {
         var sp = r.spell;
         var level = sp.level === 0 ? 'truque' : 'magia de ' + sp.level + 'º nível';
@@ -64,7 +82,7 @@
         return '<div class="rh-item rh-chat rh-spell' + (fresh ? ' rh-new' : '') +
           '" data-roll-id="' + r.id + '">' +
           '<span class="rh-chat-icon" aria-hidden="true">✨</span>' +
-          '<span class="rh-body"><b>' + esc(who(r)) + '</b>' + badges +
+          '<span class="rh-body"><b>' + whoHtml(r) + '</b>' + badges +
           ' conjurou <b>' + esc(sp.displayName || sp.name || 'magia') + '</b> ' +
           '<span class="muted">(' + esc(level + (cost ? ' · ' + cost : '')) + ') · ' + when + '</span>' +
           (sp.summary ? '<br>' + esc(sp.summary) : '') +
@@ -76,7 +94,7 @@
         (r.whisper ? ' style="background:#e9e2ff;border-style:dashed"' : '') + '>' +
         '<span class="rh-chat-icon" aria-hidden="true">' +
         (r.whisper ? '🤫' : r.asNpc ? '🎭' : '💬') + '</span>' +
-        '<span class="rh-body"><b>' + esc(who(r)) + '</b>' + badges + ' ' +
+        '<span class="rh-body"><b>' + whoHtml(r) + '</b>' + badges + ' ' +
         '<span class="muted">' + when + '</span><br>' + esc(r.text) + '</span></div>';
     }
     return '<div class="rh-item' + (fresh ? ' rh-new' : '') + '" data-roll-id="' + r.id + '">' +

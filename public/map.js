@@ -1423,7 +1423,7 @@
       }
     } else if (M.panel === 'add') {
       const chars = M.characters.length
-        ? M.characters.map(ch => `<button class="small ghost" onclick="mapAddCharToken(${ch.id})">${esc(ch.name)}${ch.mine ? '' : ' (' + esc(ch.ownerName || '') + ')'}</button>`).join(' ')
+        ? M.characters.map(ch => `<button class="small ghost" onclick="mapAddCharToken(${ch.id})">${esc(ch.name)}${ch.mine ? '' : ' (' + nickHtml(ch.ownerName || '', ch.ownerNickStyle) + ')'}</button>`).join(' ')
         : '<span class="muted">Nenhum personagem ligado a esta campanha.</span>';
       html = `<div class="map-panel-title">Adicionar token</div>
         <div class="row">${chars}</div>
@@ -2091,7 +2091,7 @@
     if (d.kind === 'character') {
       showTokenSheet(d.name, `<div class="ts-stats">
         ${d.className ? `<span>${esc(d.className)} nível ${d.level}</span>` : ''}
-        ${d.ownerName ? `<span>jogador: ${esc(d.ownerName)}</span>` : ''}
+        ${d.ownerName ? `<span>jogador: ${nickHtml(d.ownerName, d.ownerNickStyle)}</span>` : ''}
         ${d.hpMax != null ? `<span>PV ${d.hp == null ? '?' : d.hp}/${d.hpMax}</span>` : ''}</div>
         <p class="muted">A ficha completa é do jogador e do mestre.</p>` + tokenSheetFooter(t));
       return;

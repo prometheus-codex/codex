@@ -485,7 +485,9 @@
     var ul = document.createElement('ul');
     S.knownPeers.forEach(function (peer) {
       var li = document.createElement('li');
-      li.textContent = peer.name || 'Jogador';
+      li.innerHTML = window.nickHtml
+        ? nickHtml(peer.name || 'Jogador', peer.nickStyle)
+        : (peer.name || 'Jogador');
       ul.appendChild(li);
     });
     els.who.appendChild(ul);
@@ -542,7 +544,7 @@
   }
 
   // ---------- Tiles de vídeo ----------
-  function makeTile(name, isLocal) {
+  function makeTile(name, isLocal, nickStyle) {
     var tile = document.createElement('div');
     tile.className = 'codex-call-tile' + (isLocal ? ' codex-call-local' : '');
     var avatar = document.createElement('div');
@@ -558,7 +560,7 @@
     state.hidden = true;
     var label = document.createElement('span');
     label.className = 'codex-call-name';
-    label.textContent = name;
+    label.innerHTML = window.nickHtml ? nickHtml(name, nickStyle) : name;
     tile.appendChild(video);
     tile.appendChild(avatar);
     tile.appendChild(state);
@@ -585,10 +587,13 @@
   var localTile = null;
   function showLocalTile() {
     if (!localTile) {
-      localTile = makeTile(myName() + ' (você)', true);
+      localTile = makeTile(myName() + ' (você)', true,
+        me && me.profile && me.profile.nickStyle);
       els.grid.insertBefore(localTile.tile, els.grid.firstChild);
     }
-    localTile.label.textContent = myName() + ' (você)' +
+    localTile.label.innerHTML = (window.nickHtml
+      ? nickHtml(myName(), me && me.profile && me.profile.nickStyle)
+      : myName()) + ' (você)' +
       (S.micOn ? '' : ' · mudo') + (S.voiceOnly ? ' · só voz' : '');
     updateTileVideo(localTile, S.localStream);
   }
@@ -770,12 +775,18 @@
   function createPeer(info, initiator) {
     var existing = S.peers[info.peerId];
     if (existing) {
-      if (info.name) { existing.name = info.name; existing.parts.label.textContent = info.name; }
+      if (info.name) {
+        existing.name = info.name;
+        if (info.nickStyle !== undefined) existing.nickStyle = info.nickStyle;
+        existing.parts.label.innerHTML = window.nickHtml
+          ? nickHtml(info.name, existing.nickStyle) : info.name;
+      }
       return existing;
     }
     var pc = new RTCPeerConnection({ iceServers: S.iceServers });
     var peer = {
       peerId: info.peerId, userId: info.userId, name: info.name || 'Jogador',
+      nickStyle: info.nickStyle || '',
       pc: pc, state: 'new', remoteStream: new MediaStream(),
       // Educado (polite) = menor peerId: é quem faz rollback no glare.
       polite: String(S.peerId) < String(info.peerId),
@@ -784,7 +795,7 @@
       pendingIce: [], signalChain: Promise.resolve(),
       absentPolls: 0, restartTries: 0, fallbackTimer: null, parts: null
     };
-    peer.parts = makeTile(peer.name, false);
+    peer.parts = makeTile(peer.name, false, peer.nickStyle);
     peer.parts.state.textContent = 'conectando…';
     peer.parts.state.hidden = false;
     els.grid.appendChild(peer.parts.tile);
@@ -952,7 +963,7 @@
       // join/offer de quem eu ainda não conhecia: quem já estava
       // (eu) oferece; se veio oferta, só respondo.
       peer = createPeer({ peerId: msg.fromPeerId, userId: msg.fromUserId,
-        name: msg.fromName }, msg.kind === 'join');
+        name: msg.fromName, nickStyle: msg.fromNickStyle }, msg.kind === 'join');
       if (msg.kind === 'join') return; // onnegotiationneeded oferece
     }
     var pc = peer.pc;

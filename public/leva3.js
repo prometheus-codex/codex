@@ -383,9 +383,9 @@
       return '<div class="l3-card"><h3>' + E(it.name) + '</h3>' +
         '<span class="l3-badge">' + E(HB_KINDS[it.kind] || it.kind) + '</span>' +
         (it.mine ? '<span class="l3-badge mine">meu</span>'
-          : '<span class="l3-badge">de ' + E(it.ownerName || 'outro jogador') + '</span>') +
+          : '<span class="l3-badge">de ' + (window.nickHtml ? nickHtml(it.ownerName || 'outro jogador', it.ownerNickStyle) : E(it.ownerName || 'outro jogador')) + '</span>') +
         (it.published ? '<span class="l3-badge community">🌐 na comunidade</span>' : '') +
-        (it.creditName ? '<span class="l3-badge">crédito: ' + E(it.creditName) + '</span>' : '') +
+        (it.creditName ? '<span class="l3-badge">crédito: ' + (window.nickHtml ? nickHtml(it.creditName, it.creditNickStyle) : E(it.creditName)) + '</span>' : '') +
         (shared.length ? '<span class="l3-badge">📁 ' + E(shared.join(', ')) + '</span>' : '') +
         (hbSummary(it) ? '<div><b>' + E(hbSummary(it)) + '</b></div>' : '') +
         (it.description ? '<p class="l3-desc">' + E(it.description) + '</p>' : '') +
@@ -447,7 +447,7 @@
         '<span class="l3-badge">' + E(HB_KINDS[it.kind] || it.kind) + '</span>' +
         '<span class="l3-badge community">🌐 comunidade</span>' +
         (it.mine ? '<span class="l3-badge mine">meu · publicado por você</span>'
-          : '<span class="l3-badge">por ' + E(it.ownerName || 'outro jogador') + '</span>') +
+          : '<span class="l3-badge">por ' + (window.nickHtml ? nickHtml(it.ownerName || 'outro jogador', it.ownerNickStyle) : E(it.ownerName || 'outro jogador')) + '</span>') +
         (already ? '<span class="l3-badge mine">✓ já na sua Oficina</span>' : '') +
         (hbSummary(it) ? '<div><b>' + E(hbSummary(it)) + '</b></div>' : '') +
         (it.description ? '<p class="l3-desc">' + E(it.description) + '</p>' : '') +
@@ -543,7 +543,7 @@
       'logado pode encontrar pela busca, pegar uma cópia ou usar na criação guiada, ' +
       'sempre com crédito a você. Desmarcar despublica (o homebrew continua seu).</p>' +
       (d.creditName ? '<p class="muted">Cópia da comunidade · crédito ao criador original: <b>' +
-        E(d.creditName) + '</b></p>' : '') +
+        (window.nickHtml ? nickHtml(d.creditName, d.creditNickStyle) : E(d.creditName)) + '</b></p>' : '') +
       '<div class="l3-row" style="margin-top:10px"><button type="button" data-l3="hb-save"' +
       (blocked ? ' disabled title="' + E(hbLimitMsg(d.kind)) + '"' : '') + '>Salvar homebrew</button>' +
       '<button type="button" class="ghost" data-l3="hb-cancel">Cancelar</button></div></div>';

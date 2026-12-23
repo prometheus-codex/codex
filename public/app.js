@@ -1,5 +1,11 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// Nick com efeito: 'fogo-prometeu' (exclusivo do ADM/Prometheus)
+// desenha as letras em fogo animado onde o nick aparece; qualquer
+// outro valor sai como texto comum escapado.
+window.nickHtml = (name, style) => (style === 'fogo-prometeu' && name)
+  ? `<span class="nick-fire" data-text="${esc(name)}">${esc(name)}</span>`
+  : esc(name || '');
 let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
 let adminUsers = []; // aba ADM (só a conta admin recebe do servidor)
 let adminCampaigns = []; // todas as campanhas do site (só ADM)
@@ -349,8 +355,9 @@ window.banCampaignMember = async (campId, userId) => {
 
 async function showApp() {
   $('authCard').classList.add('hidden'); $('app').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden');
-  $('who').textContent = ((me.profile && (me.profile.nick || me.profile.displayName)) || me.username) +
-    (me.isAdmin ? ' (admin)' : '');
+  $('who').innerHTML = nickHtml(
+    (me.profile && (me.profile.nick || me.profile.displayName)) || me.username,
+    me.profile && me.profile.nickStyle) + (me.isAdmin ? ' (admin)' : '');
   // Tema salvo pra esta conta neste aparelho (theme.js).
   if (window.CodexTheme) CodexTheme.applyForAccount(me.username);
   // Aba ADM só existe na tela da conta admin.
@@ -1510,7 +1517,7 @@ function renderCampaigns() {
       const pending = c.status === 'pending';
       return `<div class="camp-folder ${c.status}" aria-label="Campanha ${esc(c.name)}">
       <b>${esc(c.name)}</b>
-      <span class="folder-meta">Mestre: ${esc(c.ownerName || '')}${c.description ? '<br>' + esc(c.description) : ''}</span>
+      <span class="folder-meta">Mestre: ${nickHtml(c.ownerName || '', c.ownerNickStyle)}${c.description ? '<br>' + esc(c.description) : ''}</span>
       <span class="folder-wait">${pending ? '⏳ Aguardando aprovação do mestre' : '🚫 Pedido recusado pelo mestre'}</span>
       <p class="muted">${pending
         ? 'O mestre foi notificado; você entra quando ele permitir.'
@@ -1521,7 +1528,7 @@ function renderCampaigns() {
     return `<button type="button" class="camp-folder" onclick="enterCampaign(${c.id})" aria-label="Entrar na campanha ${esc(c.name)}">
       ${activeCampaign === c.id ? '<span class="folder-active">ativa</span>' : ''}
       <b>${esc(c.name)}</b>
-      <span class="folder-meta">${c.isOwner ? 'Você é o mestre' : 'Mestre: ' + esc(c.ownerName || '')}
+      <span class="folder-meta">${c.isOwner ? 'Você é o mestre' : 'Mestre: ' + nickHtml(c.ownerName || '', c.ownerNickStyle)}
         · ${c.memberCount || 0} jogador(es)${c.description ? '<br>' + esc(c.description) : ''}</span>
       ${c.isOwner && c.pendingCount ? `<span class="folder-pending-count">🔔 ${c.pendingCount} pedido(s) de entrada aguardando</span><br>` : ''}
       <span class="folder-open">Entrar direto no mapa →</span>
@@ -1595,10 +1602,10 @@ function renderCampRoom() {
     <div class="card" id="campRoomCard">
       ${c.description ? `<p style="margin-top:0">${esc(c.description)}</p>` : ''}
       <p class="muted">${c.isOwner && c.mine === false
-        ? 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro · 👑 você está acompanhando como ADM (só você vê isso)'
+        ? 'Mestre: ' + nickHtml(c.ownerName || '', c.ownerNickStyle) + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro · 👑 você está acompanhando como ADM (só você vê isso)'
         : c.isOwner
         ? 'Você é o mestre desta campanha. Código dos jogadores: <b>' + esc(c.code || '') + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro'
-        : 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro'}</p>
+        : 'Mestre: ' + nickHtml(c.ownerName || '', c.ownerNickStyle) + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro'}</p>
       <div class="row">
         <button onclick="setCampaignDrawer(false)">🗺 Voltar ao mapa</button>
         <details class="gear-menu"><summary aria-label="Opções da campanha" title="Revelado, backup e sair/apagar">⚙️</summary><div class="gear-pop">
@@ -1621,17 +1628,17 @@ function renderCampRoom() {
       <h2>👥 Jogadores da mesa</h2>
       ${(c.pendingRequests || []).length ? `<h3>🔔 Pedidos de entrada</h3>
       ${c.pendingRequests.map(r => `<div class="member-row">
-        <span class="who"><b>${esc(r.nick || r.username)}</b>${r.nick && r.nick !== r.username ? ' <span class="muted">@' + esc(r.username) + '</span>' : ''} pediu pra entrar${r.requestedAt ? ' <span class="muted">em ' + new Date(r.requestedAt).toLocaleString('pt-BR') + '</span>' : ''}</span>
+        <span class="who"><b>${nickHtml(r.nick || r.username, r.nickStyle)}</b>${r.nick && r.nick !== r.username ? ' <span class="muted">@' + esc(r.username) + '</span>' : ''} pediu pra entrar${r.requestedAt ? ' <span class="muted">em ' + new Date(r.requestedAt).toLocaleString('pt-BR') + '</span>' : ''}</span>
         <button class="small" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'approve')">✅ Permitir</button>
         <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'deny')">Recusar</button>
       </div>`).join('')}` : '<p class="muted">Nenhum pedido aguardando. Quem usar o código da mesa aparece aqui.</p>'}
       <h3>Na mesa</h3>
       ${(c.members || []).length ? c.members.map(m =>
-        `<div class="member-row"><span class="who">🎲 <b>${esc(m.nick || m.username)}</b>${m.nick && m.nick !== m.username ? ' <span class="muted">@' + esc(m.username) + '</span>' : ''}</span></div>`).join('')
+        `<div class="member-row"><span class="who">🎲 <b>${nickHtml(m.nick || m.username, m.nickStyle)}</b>${m.nick && m.nick !== m.username ? ' <span class="muted">@' + esc(m.username) + '</span>' : ''}</span></div>`).join('')
         : '<p class="muted">Nenhum jogador dentro ainda.</p>'}
       ${(c.bannedMembers || []).length ? `<h3>Banidos</h3>
       ${c.bannedMembers.map(b => `<div class="member-row">
-        <span class="who">🚫 <b>${esc(b.nick || b.username)}</b>${b.nick && b.nick !== b.username ? ' <span class="muted">@' + esc(b.username) + '</span>' : ''}</span>
+        <span class="who">🚫 <b>${nickHtml(b.nick || b.username, b.nickStyle)}</b>${b.nick && b.nick !== b.username ? ' <span class="muted">@' + esc(b.username) + '</span>' : ''}</span>
         <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${b.userId}, 'unban')">Desbanir</button>
       </div>`).join('')}
       <p class="muted">Desbanir só libera pedir de novo pelo código.</p>` : ''}
@@ -1639,7 +1646,7 @@ function renderCampRoom() {
         <summary>···</summary>
         <p class="muted" style="font-size:12px">Opções avançadas: banir tira o jogador da mesa na hora e impede ele de pedir entrada de novo pelo código.</p>
         ${c.members.map(m => `<div class="member-row">
-          <span class="who" style="font-size:13px">${esc(m.nick || m.username)}</span>
+          <span class="who" style="font-size:13px">${nickHtml(m.nick || m.username, m.nickStyle)}</span>
           <button type="button" class="ghost ban-tiny" onclick="banCampaignMember(${c.id}, ${m.userId})">banir</button>
         </div>`).join('')}
       </details>` : ''}
@@ -1776,7 +1783,10 @@ window.linkChar = async (charId, campId, link) => { await api('/api/link', { cha
 function spellChatHtml(x) {
   const sp = x.spell || {};
   const author = x.nick || x.username;
-  const who = x.characterName ? x.characterName + (author && author !== x.characterName ? ' (' + author + ')' : '') : author;
+  const authorHtml = nickHtml(author, x.nickStyle);
+  const who = x.characterName
+    ? esc(x.characterName) + (author && author !== x.characterName ? ' (' + authorHtml + ')' : '')
+    : authorHtml;
   const level = sp.level === 0 ? 'truque' : 'magia de ' + sp.level + 'º nível';
   const cost = sp.level === 0 ? 'sem gastar espaço'
     : sp.freeUsed ? 'uso gratuito do talento'
@@ -1785,7 +1795,7 @@ function spellChatHtml(x) {
     sp.attackBonus != null ? 'ataque de magia ' + fmt(sp.attackBonus) : '',
     sp.concentration ? 'concentração' : ''].filter(Boolean).join(' · ');
   return `<div class="spell-chat"><span class="spell-chat-icon" aria-hidden="true">✨</span><span class="spell-chat-body">
-    <b>${esc(who)}</b> conjurou <b>${esc(sp.displayName || sp.name || 'magia')}</b>
+    <b>${who}</b> conjurou <b>${esc(sp.displayName || sp.name || 'magia')}</b>
     <span class="muted">(${level}${cost ? ' · ' + cost : ''}) · ${new Date(x.at).toLocaleString('pt-BR')}</span>
     ${sp.summary ? `<br>${esc(sp.summary)}` : ''}
     ${facts ? `<br><b>${esc(facts)}</b>` : ''}
@@ -1800,7 +1810,7 @@ async function loadFeed() {
   fd.innerHTML = r.rolls.length ? r.rolls.map(x => x.kind === 'chat' && x.spell
     ? spellChatHtml(x)
     : x.kind === 'chat'
-    ? `<div>💬 <b>${esc(x.characterName ? x.characterName + ((x.nick || x.username) && (x.nick || x.username) !== x.characterName ? ' (' + (x.nick || x.username) + ')' : '') : (x.nick || x.username))}</b> <span class="muted">${new Date(x.at).toLocaleString('pt-BR')}</span><br>${esc(x.text)}</div>`
+    ? `<div>💬 <b>${x.characterName ? esc(x.characterName) + ((x.nick || x.username) && (x.nick || x.username) !== x.characterName ? ' (' + nickHtml(x.nick || x.username, x.nickStyle) + ')' : '') : nickHtml(x.nick || x.username, x.nickStyle)}</b> <span class="muted">${new Date(x.at).toLocaleString('pt-BR')}</span><br>${esc(x.text)}</div>`
     : `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
     : '<p class="muted">Nenhuma rolagem ou mensagem ainda.</p>';
 }
@@ -1821,7 +1831,7 @@ async function loadCampSheets(campId) {
   if (!$('campSheets')) return; // saiu da sala enquanto carregava
   $('campSheets').innerHTML = d.characters.length ? d.characters.map(ch => `
     <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
-      <span class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · jogador: ${esc(ch.ownerName)}</span><br>
+      <span class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · jogador: ${nickHtml(ch.ownerName, ch.ownerNickStyle)}</span><br>
       <span class="muted">PV ${ch.hpCurrent}/${ch.hpMax}${ch.hpTemp ? ' (+' + ch.hpTemp + ' temp)' : ''} · CA ${ch.armorClass}${(ch.conditions || []).length ? ' · ' + esc(ch.conditions.join(', ')) : ''}${ch.concentration ? ' · concentrando: ' + esc(ch.concentration) : ''}</span></span>
       <span class="row" style="margin:0">${portraitSrc(ch) ? presentButtonHtml({
         campaignId: campId, characterId: ch.id, title: ch.name,
@@ -1943,7 +1953,7 @@ window.renderAdminCampaigns = () => {
     <div class="card" style="margin:10px 0">
       <div class="row"><h3 style="flex:1;margin:0">📁 ${esc(c.name)}${c.mine ? ' <span class="feat-badge on">sua</span>' : ''}</h3>
       <button class="small" onclick="adminOpenCampaign(${c.id})">Entrar na campanha →</button></div>
-      <p class="muted">Mestre: ${esc(c.ownerName)} · ${c.memberCount} jogador(es)${c.memberNames.length ? ' (' + c.memberNames.map(esc).join(', ') + ')' : ''}
+      <p class="muted">Mestre: ${nickHtml(c.ownerName, c.ownerNickStyle)} · ${c.memberCount} jogador(es)${c.memberNames.length ? ' (' + c.memberNames.map((n, i) => nickHtml(n, (c.memberNickStyles || [])[i])).join(', ') + ')' : ''}
         · ${c.characterCount} ficha(s) ligada(s)
         · 🌍 ${c.worldPublished} tópico(s) publicado(s)${c.worldHidden ? ' + ' + c.worldHidden + ' oculto(s)' : ''}
         ${c.gmPasswordSet ? ' · 🛡️ escudo com senha' : ''}${c.presented ? ' · 📣 imagem apresentada no ar' : ''}
@@ -2039,7 +2049,7 @@ window.renderAdminUsers = () => {
         onclick="adminToggleFolder(${u.id})" title="Abrir/fechar a pasta desta conta">
         <span class="admin-folder-icon" aria-hidden="true">${open ? '📂' : '📁'}</span>
         ${u.profile && window.avatarFrameHtml ? window.avatarFrameHtml(u.profile, 'soc-avatar-mini') : ''}
-        <span class="admin-folder-name">${esc((u.profile && (u.profile.nick || u.profile.displayName)) || u.username)}${u.profile && u.profile.nick && u.profile.nick !== u.username ? ' <span class="muted" style="font-size:13px">@' + esc(u.username) + '</span>' : ''}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</span>
+        <span class="admin-folder-name">${nickHtml((u.profile && (u.profile.nick || u.profile.displayName)) || u.username, u.profile && u.profile.nickStyle)}${u.profile && u.profile.nick && u.profile.nick !== u.username ? ' <span class="muted" style="font-size:13px">@' + esc(u.username) + '</span>' : ''}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</span>
         <span data-presence="${u.id}">${presenceHtml(u)}</span>
         <span class="admin-folder-counts">${u.characters.length} ficha(s) · ${campCount} campanha(s)</span>
         <span class="admin-folder-arrow" aria-hidden="true">▸</span>
