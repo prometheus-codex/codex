@@ -314,6 +314,16 @@ body.has-tray{padding-bottom:138px}
 }
 /* Mapa da campanha (tela cheia, dock de ferramentas para toque) */
 #mapOverlay{position:fixed;inset:0;z-index:200;background:#2b2b3a;display:flex;flex-direction:column}
+/* Mapa nunca fica atrás do histórico: a área do mapa encolhe pra fora
+   da faixa/painel de rolagens (celular: faixa embaixo; desktop: lateral).
+   Com a gaveta do histórico aberta, o mapa sobe junto — dock visível. */
+@media(max-width:1100px){
+  body.has-history #mapOverlay{bottom:52px}
+  body.has-history.history-open #mapOverlay{bottom:46dvh}
+}
+@media(min-width:1101px){
+  body.has-history #mapOverlay{right:308px}
+}
 .map-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--yellow);
   border-bottom:4px solid var(--ink)}
 .map-title{font-family:Bangers,"Arial Black",sans-serif;font-size:24px;letter-spacing:.04em}
@@ -325,7 +335,19 @@ body.has-tray{padding-bottom:138px}
 .map-ai-preview img{display:block;max-width:100%;max-height:34vh;margin-top:10px;border:3px solid var(--ink);border-radius:8px;box-shadow:3px 3px 0 var(--ink)}
 .map-ai-error{color:#b00020;font-weight:700;margin:8px 0 0}
 #mapCanvas{flex:1;width:100%;min-height:0;display:block;touch-action:none;cursor:grab}
-.map-panel{background:var(--panel);border-top:4px solid var(--ink);padding:10px 12px;max-height:38vh;overflow:auto}
+.map-panel{position:absolute;z-index:30;left:10px;right:10px;bottom:78px;
+  width:min(540px,calc(100% - 20px));max-height:min(52dvh,560px);overflow:auto;
+  background:var(--panel);border:4px solid var(--ink);border-radius:10px;
+  box-shadow:8px 8px 0 rgba(20,20,20,.55);padding:0 12px 12px}
+.map-panel-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;
+  background:var(--yellow);border-bottom:3px solid var(--ink);margin:0 -12px 10px;
+  padding:6px 10px;cursor:grab;touch-action:none;user-select:none}
+.map-panel-head:active{cursor:grabbing}
+.map-panel-head .map-panel-title{flex:1;margin:0}
+.map-panel-close{flex:none;padding:2px 10px 0;font-size:16px;background:#fff;color:var(--ink);box-shadow:2px 2px 0 var(--ink)}
+.map-dock{flex:none}
+.token-sheet .ts-stats{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.token-sheet .ts-stats span{background:var(--yellow-soft);border:2px solid var(--ink);border-radius:999px;padding:2px 10px;font-weight:700;font-size:13px}
 .map-panel-title{font-family:Bangers,"Arial Black",sans-serif;font-size:20px;letter-spacing:.04em;margin-bottom:6px}
 .map-swatch{width:38px;height:38px;padding:0;border-radius:50%;box-shadow:2px 2px 0 var(--ink)}
 .map-swatch.on{outline:3px dashed var(--ink);outline-offset:2px;transform:scale(1.12)}
@@ -348,7 +370,20 @@ body.has-tray{padding-bottom:138px}
 }
 
 /* Janela flutuante da ficha */
-#sheetLayer{position:fixed;inset:0;z-index:280;pointer-events:none}
+#sheetLayer{position:fixed;inset:0;z-index:320;pointer-events:none}
+.sheet-win.readonly .win-body button:not(.acc-head),
+.sheet-win.readonly .win-body input,.sheet-win.readonly .win-body select,
+.sheet-win.readonly .win-body textarea,.sheet-win.readonly .win-body a{pointer-events:none;opacity:.75}
+.sheet-win .readonly-note{background:var(--purple);color:#fff;font-weight:700;
+  border-bottom:3px solid var(--ink);padding:4px 10px;font-size:13px}
+/* Com o mapa aberto, a bandeja sobe acima do dock (e da faixa do histórico
+   no celular) em vez de cobrir as ferramentas do mapa. */
+body.map-open #diceTray{z-index:330;bottom:68px}
+@media(max-width:1100px){body.map-open.has-history #diceTray{bottom:120px}}
+@media(max-width:1100px){body.map-open.history-open #diceTray{bottom:calc(46dvh + 68px)}}
+@media(min-width:1101px){body.map-open.has-history #diceTray{right:308px}}
+body.map-open .win-body{padding-bottom:210px}
+@media(max-width:1100px){body.map-open .win-body{padding-bottom:320px}}
 .sheet-win{position:absolute;pointer-events:auto;display:flex;flex-direction:column;background:var(--paper);
   border:4px solid var(--ink);border-radius:10px;box-shadow:10px 10px 0 rgba(20,20,20,.55);
   resize:both;overflow:hidden;min-width:320px;min-height:300px;max-width:100vw;max-height:100dvh}
