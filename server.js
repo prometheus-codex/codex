@@ -34,6 +34,25 @@ async function initDb() {
   // e conta recriada com uma senha de ambiente que ninguém conhece).
   // Se a conta com esse nome já existir sem ser admin e ainda não houver
   // nenhum admin, ela é promovida sem trocar a senha dela.
+  // ADMIN_RESET=1: apaga a conta admin (ex.: criada com senha aleatória
+  // desconhecida) e os personagens/campanhas dela, para o dono se cadastrar
+  // de novo e nascer admin com a própria senha. Remova a variável depois.
+  if (process.env.ADMIN_RESET === '1') {
+    const target = state.users.find(u => u.username.toLowerCase() === adminUsername().toLowerCase());
+    if (target) {
+      const chars = state.characters.filter(c => c.ownerId === target.id).length;
+      const camps = state.campaigns.filter(c => c.ownerId === target.id).length;
+      state.users = state.users.filter(u => u.id !== target.id);
+      state.characters = state.characters.filter(c => c.ownerId !== target.id);
+      state.campaigns = state.campaigns.filter(c => c.ownerId !== target.id);
+      state.sessions = state.sessions.filter(s => s.userId !== target.id);
+      state.rolls = state.rolls.filter(r => r.ownerId !== target.id);
+      await save();
+      console.log('ADMIN_RESET: conta ' + target.username + ' apagada (' + chars + ' personagens, ' + camps + ' campanhas). Cadastre-se de novo para nascer admin e remova ADMIN_RESET.');
+    } else {
+      console.log('ADMIN_RESET: nenhuma conta ' + adminUsername() + ' encontrada, nada apagado.');
+    }
+  }
   const existing = state.users.find(u => u.username.toLowerCase() === adminUsername().toLowerCase());
   if (existing && !existing.isAdmin && !hasAdmin()) {
     existing.isAdmin = true;
