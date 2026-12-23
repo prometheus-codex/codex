@@ -145,10 +145,19 @@ separadas das listas. Entrar numa pasta abre a sala da campanha
 (personagens ligados, mapa, feed, revelado) e, pro dono/admin, o
 **login do mestre**: colocar a senha libera os arquivos dele
 (anotações, preparos, NPCs, bestiário e o Escudo do mestre).
-O escudo é protegido por **senha que o mestre define** nas
-configurações do escudo (hash
-scrypt no servidor; abrir pede a senha e o desbloqueio vale 30 minutos,
-renovando a cada uso; trocar/remover nas configurações). Dentro: notas
+Na sala também fica a **📝 aba de Anotações** pra todo mundo da
+campanha: **anotação privada** (cada um só vê/edita a sua — nem outro
+jogador, nem o mestre, nem o ADM recebe a privada de outra pessoa do
+servidor) e **anotação em conjunto** (todos veem/editam, com autor e
+horário da última edição, atualizando sozinha com a sala aberta).
+O escudo é protegido pela **senha de mestre que o mestre define já na
+criação da campanha** (a tela de nova campanha explica que o login de
+mestre é o usuário dele no site e pede a senha, com confirmação; pode
+ser a mesma senha do login no site ou outra, e dá pra trocar/remover
+depois nas configurações do escudo — hash scrypt no servidor; abrir
+pede a senha e o desbloqueio vale 30 minutos, renovando a cada uso).
+Campanhas antigas sem senha continuam abrindo e podem definir uma nas
+configurações. Dentro: notas
 secretas em tópicos, a **📁 Pasta de fichas de NPC**, rolagens
 secretas do mestre e atalhos no grupo ligado (dano/cura em grupo
 respeitando PV temporário e avisando concentração, condição em massa).
