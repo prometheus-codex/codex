@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const mapServer = require('./map-server');
 const gmServer = require('./gm-server');
+const worldServer = require('./world-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 
@@ -164,6 +165,8 @@ function imageReferenced(imageId) {
       gmServer.ensureGm(camp);
       return Object.values(camp.gmMonsterImages).includes(imageId) ||
         (camp.gmNpcSheets || []).some(x => x.portraitId === imageId) ||
+        worldServer.ensureWorld(camp).worldTopics.some(t => t.imageId === imageId) ||
+        (camp.presented && camp.presented.imageId === imageId) ||
         mapServer.ensureChannels(camp).some(ch =>
           (ch.image && ch.image.id === imageId) ||
           (ch.tokens || []).some(t => t.imageId === imageId));
@@ -187,6 +190,12 @@ function canSeeImage(meta, user) {
       return (ch.image && ch.image.id === meta.id) ||
         (ch.tokens || []).some(t => t.imageId === meta.id && (owner || !t.hidden));
     }))) return true;
+  // Imagem apresentada pelo mestre e imagem de tópico publicado do
+  // World Building: quem está na campanha vê. Tópico oculto, só o mestre.
+  if (state.campaigns.some(camp => mapServer.canAccess(camp, user) &&
+      ((camp.presented && camp.presented.imageId === meta.id) ||
+       worldServer.ensureWorld(camp).worldTopics.some(t => t.imageId === meta.id &&
+         (!t.hidden || mapServer.isOwner(camp, user)))))) return true;
   // Retrato de ficha de NPC da pasta: só o mestre/admin da campanha.
   if (state.campaigns.some(camp => mapServer.isOwner(camp, user) &&
       (gmServer.ensureGm(camp), camp.gmNpcSheets.some(x => x.portraitId === meta.id)))) return true;
@@ -266,7 +275,14 @@ function charSummary(c) {
 // Rolagem como sai no feed/histórico: sem ownerId e sem qualquer marca
 // do controle discreto (a conta da rolagem é a mesma de uma comum).
 function publicRoll(r) {
-  return { id: r.id, campaignId: r.campaignId, characterName: r.characterName,
+  // Mensagem de chat mora no mesmo fluxo das rolagens (intercalada por
+  // horário/id), marcada com kind:'chat' e sem total.
+  if (r.kind === 'chat') {
+    return { id: r.id, campaignId: r.campaignId, kind: 'chat',
+      characterName: r.characterName || '', username: r.username || '',
+      text: r.text || '', at: r.at };
+  }
+  return { id: r.id, campaignId: r.campaignId, kind: 'roll', characterName: r.characterName,
     label: r.label, detail: r.detail, total: r.total, at: r.at };
 }
 const mod = s => Math.floor((s - 10) / 2);
@@ -480,6 +496,42 @@ async function handle(req, res) {
       totals: { users: users.length, characters: state.characters.length,
         campaigns: state.campaigns.length } });
   }
+  // Todas as campanhas do site, separadas na aba ADM: ele entra e lê
+  // tudo (sala, escudo, anotação em conjunto, world building, mapas)
+  // sem virar membro e sem nenhuma marca pros outros. A anotação
+  // privada de cada jogador continua só do dono (ver campaign-notes).
+  if (p === '/api/admin/campaigns' && req.method === 'GET') {
+    if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
+    const campaigns = state.campaigns.map(c => {
+      const owner = state.users.find(u => u.id === c.ownerId);
+      const topics = worldServer.ensureWorld(c).worldTopics;
+      return { id: c.id, name: c.name, description: c.description || '',
+        ownerName: owner ? owner.username : '', mine: c.ownerId === me.id,
+        memberCount: (c.memberIds || []).length,
+        memberNames: (c.memberIds || []).map(id => {
+          const u = state.users.find(x => x.id === id); return u ? u.username : '?';
+        }),
+        characterCount: state.characters.filter(ch => (ch.campaignIds || []).includes(c.id)).length,
+        worldPublished: topics.filter(t => !t.hidden).length,
+        worldHidden: topics.filter(t => t.hidden).length,
+        gmPasswordSet: !!c.gmPasswordHash,
+        presented: !!(c.presented && c.presented.imageId) };
+    }).sort((a, b) => (b.mine - a.mine) || a.name.localeCompare(b.name, 'pt-BR'));
+    return send(res, 200, { campaigns });
+  }
+  if (p === '/api/admin/campaign' && req.method === 'GET') {
+    if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
+    const c = state.campaigns.find(x => x.id === parseInt(url.searchParams.get('id') || '0', 10));
+    if (!c) return send(res, 404, { error: 'Campanha não encontrada.' });
+    mapServer.ensureCode(c);
+    const owner = state.users.find(u => u.id === c.ownerId);
+    // Mesmo formato da lista de campanhas: a sala abre igual, sem o ADM
+    // entrar como membro (nada muda pros outros jogadores).
+    return send(res, 200, { campaign: { id: c.id, name: c.name, description: c.description,
+      ownerName: owner ? owner.username : '', isOwner: true, mine: c.ownerId === me.id,
+      code: c.code, gmPasswordSet: !!c.gmPasswordHash,
+      memberCount: (c.memberIds || []).length } });
+  }
   if (p === '/api/admin/character' && req.method === 'GET') {
     if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
     const c = state.characters.find(x => x.id === parseInt(url.searchParams.get('id') || '0', 10));
@@ -569,8 +621,10 @@ async function handle(req, res) {
     return send(res, 200, r);
   }
   if (p === '/api/campaigns' && req.method === 'GET') {
-    // Campanhas próprias + as que o jogador entrou com código (mapa/feed compartilhados).
-    const list = state.campaigns.filter(c => mapServer.canAccess(c, me));
+    // Campanhas próprias + as que o jogador entrou com código (mapa/feed
+    // compartilhados). Pro ADM também é só isso aqui: as campanhas dos
+    // outros ficam separadas na aba ADM (/api/admin/campaigns).
+    const list = state.campaigns.filter(c => c.ownerId === me.id || (c.memberIds || []).includes(me.id));
     let changed = false;
     const campaigns = list.map(c => {
       if (!c.code) changed = true;
@@ -578,6 +632,7 @@ async function handle(req, res) {
       const owner = state.users.find(u => u.id === c.ownerId);
       return { id: c.id, name: c.name, description: c.description,
         ownerName: owner ? owner.username : '', isOwner: mapServer.isOwner(c, me),
+        mine: c.ownerId === me.id,
         code: mapServer.isOwner(c, me) ? c.code : undefined,
         // Só o mestre/admin sabe se o escudo tem senha (tela de login dele).
         gmPasswordSet: mapServer.isOwner(c, me) ? !!c.gmPasswordHash : undefined,
@@ -635,6 +690,95 @@ async function handle(req, res) {
       return send(res, 200, { ok: true, kind: 'shared', updatedAt: at, updatedByName: me.username });
     }
     return send(res, 400, { error: 'Tipo de anotação inválido.' });
+  }
+  // ---------- World Building da campanha ----------
+  // Mundo, deuses, lugares e personagens conhecidos. Jogador lê o
+  // publicado; só o dono/admin cria/modifica/apaga, e tópico oculto
+  // (rascunho) nunca sai do servidor pra jogador.
+  if (p === '/api/world' && req.method === 'GET') {
+    const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    return send(res, 200, worldServer.view(camp, me));
+  }
+  if (p === '/api/world' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    if (!worldServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre modifica o World Building.' });
+    const previousImageIds = worldServer.ensureWorld(camp).worldTopics.map(t => t.imageId).filter(Boolean);
+    const r = worldServer.action(camp, body);
+    if (r.error) return send(res, r.code || 400, { error: r.error });
+    saveSoon();
+    for (const imageId of previousImageIds) cleanupImage(imageId);
+    return send(res, 200, r);
+  }
+  if (p === '/api/world-image' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    if (!worldServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre coloca imagem no World Building.' });
+    const decoded = body.image && decodeDataUrl(body.image.dataUrl);
+    if (!decoded || String(body.image.dataUrl).length > 2500000) {
+      return send(res, 400, { error: 'Imagem inválida ou grande demais.' });
+    }
+    const parsed = mapAi.parseImageSize(decoded.buffer) || {};
+    const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+      w: body.image.w || parsed.w || 1200, h: body.image.h || parsed.h || 800,
+      name: body.image.name || 'World Building', ownerId: me.id, source: 'world' });
+    return send(res, 200, { imageId: ref.id });
+  }
+  // ---------- Apresentar imagem pra mesa (pop-up) ----------
+  // Só o mestre envia (upload ou imagem já hospedada que ele pode ver);
+  // todo jogador da campanha recebe e pode fechar/minimizar na própria
+  // tela (isso é local, não afeta os outros). Tirar do ar é do mestre.
+  if (p === '/api/present' && req.method === 'GET') {
+    const presentations = state.campaigns
+      .filter(camp => camp.presented && mapServer.canAccess(camp, me))
+      .map(camp => ({ id: camp.presented.id, campaignId: camp.id, campaignName: camp.name,
+        isOwner: mapServer.isOwner(camp, me), imageId: camp.presented.imageId,
+        title: camp.presented.title || '', caption: camp.presented.caption || '',
+        at: camp.presented.at }));
+    return send(res, 200, { presentations });
+  }
+  if (p === '/api/present' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre apresenta imagem pra mesa.' });
+    const previous = camp.presented || null;
+    if (body.action === 'clear') {
+      camp.presented = null;
+      saveSoon();
+      if (previous && previous.uploaded) cleanupImage(previous.imageId);
+      return send(res, 200, { ok: true, cleared: true });
+    }
+    let imageId = '', uploaded = false;
+    if (body.image && body.image.dataUrl) {
+      const decoded = decodeDataUrl(body.image.dataUrl);
+      if (!decoded || String(body.image.dataUrl).length > 2500000) {
+        return send(res, 400, { error: 'Imagem inválida ou grande demais.' });
+      }
+      const parsed = mapAi.parseImageSize(decoded.buffer) || {};
+      const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+        w: body.image.w || parsed.w || 1400, h: body.image.h || parsed.h || 900,
+        name: body.image.name || 'Imagem apresentada', ownerId: me.id, source: 'present' });
+      imageId = ref.id; uploaded = true;
+    } else if (/^img_[a-zA-Z0-9_-]{6,64}$/.test(String(body.imageId || ''))) {
+      const meta = await imageStore.get(body.imageId);
+      if (!meta || !canSeeImage(Object.assign({ id: body.imageId }, meta), me)) {
+        return send(res, 404, { error: 'Imagem não encontrada.' });
+      }
+      imageId = body.imageId;
+    } else {
+      return send(res, 400, { error: 'Envie uma imagem ou escolha uma já hospedada.' });
+    }
+    camp.presented = {
+      id: 'pr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      imageId, uploaded,
+      title: String(body.title || '').slice(0, 120),
+      caption: String(body.caption || '').slice(0, 500),
+      byName: me.username, at: new Date().toISOString()
+    };
+    saveSoon();
+    if (previous && previous.uploaded && previous.imageId !== imageId) cleanupImage(previous.imageId);
+    return send(res, 200, { ok: true, presentation: camp.presented });
   }
   if (p === '/api/campaigns/join' && req.method === 'POST') {
     const code = String(body.code || '').trim().toUpperCase();
@@ -1141,12 +1285,36 @@ async function handle(req, res) {
   if (p === '/api/rolls' && req.method === 'GET') {
     const campId = parseInt(url.searchParams.get('campaignId') || '0', 10);
     const camp = campId ? state.campaigns.find(c => c.id === campId) : null;
-    // Feed da campanha é compartilhado entre mestre e jogadores que entraram.
-    const rolls = (camp && mapServer.canAccess(camp, me)
+    // Feed da campanha é compartilhado entre mestre e jogadores que
+    // entraram: rolagens e mensagens de chat intercaladas por horário.
+    // ?limit= maior abre o histórico completo (painel usa 100).
+    const limit = Math.max(1, Math.min(1000,
+      parseInt(url.searchParams.get('limit') || '100', 10) || 100));
+    const all = camp && mapServer.canAccess(camp, me)
       ? state.rolls.filter(r => r.campaignId === campId && !r.secret)
-      : state.rolls.filter(r => r.ownerId === me.id && !r.secret && (!campId || r.campaignId === campId)))
-      .slice(-100).reverse().map(publicRoll);
-    return send(res, 200, { rolls });
+      : state.rolls.filter(r => r.ownerId === me.id && !r.secret && (!campId || r.campaignId === campId));
+    const rolls = all.slice(-limit).reverse().map(publicRoll);
+    return send(res, 200, { rolls, total: all.length });
+  }
+  // Chat da campanha: só quem está na campanha lê/escreve. A mensagem
+  // entra no mesmo fluxo das rolagens, com personagem + usuário.
+  if (p === '/api/chat' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) {
+      return send(res, 403, { error: 'Só quem está na campanha escreve no chat dela.' });
+    }
+    const text = String(body.text || '').trim().slice(0, 1000);
+    if (!text) return send(res, 400, { error: 'Escreva uma mensagem.' });
+    const linked = state.characters.filter(ch => ch.ownerId === me.id &&
+      (ch.campaignIds || []).includes(camp.id));
+    const named = linked.find(ch => ch.name === body.characterName);
+    const characterName = named ? named.name : (linked[0] ? linked[0].name : '');
+    const msg = { id: state.seq++, kind: 'chat', ownerId: me.id, campaignId: camp.id,
+      characterName, username: me.username, text, at: new Date().toISOString() };
+    state.rolls.push(msg);
+    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+    saveSoon();
+    return send(res, 200, { message: publicRoll(msg) });
   }
   if (p === '/api/rollcontrol' && req.method === 'POST') {
     if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
