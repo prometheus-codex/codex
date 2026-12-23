@@ -589,36 +589,36 @@ function renderSheet() {
         ${presentBtn}
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
       </div></div></div>
-    <p class="muted">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
-    <p><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
-    <p class="muted" style="margin:4px 0">Campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'} · vantagem/desvantagem e rolador livre na bandeja de dados abaixo.</p>
-    <div class="grid g3" style="margin-top:10px">
-      <div class="stat" style="cursor:default"><span>CA ${c.acMode==='auto'?'(automática)':'(manual)'}</span><b>${c.armorClass}</b>
-        <span class="muted" style="text-transform:none;letter-spacing:0">${c.acMode==='auto'?esc(der.ac.why):'edite em Combate p/ automatizar'}</span></div>
-      <div class="stat" style="cursor:default"><span>PV${hasFeat(c,'Tough') ? ' (+' + toughBonusFor(c) + ' Robustez)' : ''}${c.hpTemp ? ' · temp ' + c.hpTemp : ''}</span><b>${c.hpCurrent}/${c.hpMax}</b>
-        <div class="row" style="justify-content:center"><input id="hpAmt" type="number" value="1" min="0" style="width:62px;text-align:center">
+    <p class="muted sheet-meta">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
+    <p class="sheet-meta"><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
+    <p class="muted sheet-meta">Campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'} · vantagem/desvantagem e rolador livre na bandeja de dados abaixo.</p>
+    <div class="sheet-stats">
+      <div class="stat stat-ca" style="cursor:default"><span>CA ${c.acMode==='auto'?'(automática)':'(manual)'}</span><b>${c.armorClass}</b>
+        <span class="muted stat-detail">${c.acMode==='auto'?esc(der.ac.why):'edite em Combate p/ automatizar'}</span></div>
+      <div class="stat stat-hp" style="cursor:default"><span>PV${hasFeat(c,'Tough') ? ' (+' + toughBonusFor(c) + ' Robustez)' : ''}${c.hpTemp ? ' · temp ' + c.hpTemp : ''}</span><b>${c.hpCurrent}/${c.hpMax}</b>
+        <div class="stat-controls"><input id="hpAmt" type="number" value="1" min="0" aria-label="Quantidade de PV">
         <button class="small" onclick="hpApply(-1)">dano</button><button class="small ghost" onclick="hpApply(1)">cura</button>
         <button class="small ghost" onclick="hpTemp()">temp</button></div></div>
-      <div class="stat" onclick="doRoll('Iniciativa', ${initiativeFor(c).total})"><span>Iniciativa</span><b>${fmt(initiativeFor(c).total)}</b>
-        <span class="muted" style="text-transform:none;letter-spacing:0">Des ${fmt(initiativeFor(c).dex)}${initiativeFor(c).alert ? ' + Alerta ' + fmt(initiativeFor(c).alert) : ''}</span>
-        ${hasFeat(c,'Alert') ? `<button class="small ghost" onclick="event.stopPropagation();alertSwap()">trocar iniciativa</button>` : ''}</div>
-      <div class="stat"><span>Proficiência</span><b>${fmt(prof)}</b></div>
-      <div class="stat"><span>Deslocamento</span><b style="font-size:18px">${esc(c.speed)}</b></div>
-      <div class="stat" style="cursor:default"><span>Magia atk / CD ${c.spellStatsManual?'(manual)':'(automático)'}</span>
-        <div class="row" style="justify-content:center">
-          <input id="spellAtkIn" type="number" value="${c.spellAttackBonus==null?'':c.spellAttackBonus}" placeholder="atk" style="width:64px;text-align:center">
+      <div class="stat stat-initiative" onclick="doRoll('Iniciativa', ${initiativeFor(c).total})"><span>Iniciativa</span><b>${fmt(initiativeFor(c).total)}</b>
+        <span class="muted stat-detail">Des ${fmt(initiativeFor(c).dex)}${initiativeFor(c).alert ? ' + Alerta ' + fmt(initiativeFor(c).alert) : ''}</span>
+        ${hasFeat(c,'Alert') ? `<div class="stat-controls"><button class="small ghost" onclick="event.stopPropagation();alertSwap()">trocar iniciativa</button></div>` : ''}</div>
+      <div class="stat stat-proficiency"><span>Proficiência</span><b>${fmt(prof)}</b></div>
+      <div class="stat stat-speed"><span>Deslocamento</span><b>${esc(c.speed)}</b></div>
+      <div class="stat stat-magic" style="cursor:default"><span>Magia atk / CD ${c.spellStatsManual?'(manual)':'(automático)'}</span>
+        <div class="stat-controls">
+          <input id="spellAtkIn" type="number" value="${c.spellAttackBonus==null?'':c.spellAttackBonus}" placeholder="atk" aria-label="Ataque de magia">
           <span>/</span>
-          <input id="spellDcIn" type="number" value="${c.spellSaveDc==null?'':c.spellSaveDc}" placeholder="CD" style="width:64px;text-align:center">
-        </div>
-        <button class="small ghost" onclick="saveSpellStats()">salvar</button>
-        <button class="small ghost" onclick="autoSpellStats()">automático</button></div>
+          <input id="spellDcIn" type="number" value="${c.spellSaveDc==null?'':c.spellSaveDc}" placeholder="CD" aria-label="CD de magia">
+          <button class="small ghost" onclick="saveSpellStats()">salvar</button>
+          <button class="small ghost" onclick="autoSpellStats()">automático</button>
+        </div></div>
     </div>
     ${accSection(sec, 'atributos', 'Atributos e resistências', 'clique para rolar', `
-    <div class="grid g3">${ABILITIES.map(([k,n]) => {
+    <div class="ability-grid">${ABILITIES.map(([k,n]) => {
       const saveBonus = mod(c.abilities[k]) + (c.saveProficiencies[k] ? prof : 0);
-      return `<div class="stat" onclick="doRoll('${n}', ${mod(c.abilities[k])})"><span>${n}</span><b>${c.abilities[k]} (${fmt(mod(c.abilities[k]))})</b>
-        <button class="small ghost" onclick="event.stopPropagation();doRoll('Resistência de ${n}', ${saveBonus})">Resist. ${fmt(saveBonus)}${c.saveProficiencies[k]?' ●':''}${featState(c).resilientAbility === k ? ' (Resiliente)' : ''}</button>
-        <button class="small ghost" onclick="event.stopPropagation();toggleSave('${k}')">${c.saveProficiencies[k]?'tirar prof.':'prof.'}</button></div>`;
+      return `<div class="stat ability-stat" onclick="doRoll('${n}', ${mod(c.abilities[k])})"><span>${n}</span><b>${c.abilities[k]} (${fmt(mod(c.abilities[k]))})</b>
+        <div class="stat-controls ability-controls"><button class="small ghost" onclick="event.stopPropagation();doRoll('Resistência de ${n}', ${saveBonus})">Resist. ${fmt(saveBonus)}${c.saveProficiencies[k]?' ●':''}${featState(c).resilientAbility === k ? ' (Resiliente)' : ''}</button>
+        <button class="small ghost" onclick="event.stopPropagation();toggleSave('${k}')">${c.saveProficiencies[k]?'tirar prof.':'prof.'}</button></div></div>`;
     }).join('')}</div>`)}
     ${accSection(sec, 'pericias', 'Perícias', '● proficiente · ●● expertise', `
     <div class="grid g2"><div>${SKILLS.slice(0,9).map(skillRow).join('')}</div><div>${SKILLS.slice(9).map(skillRow).join('')}</div></div>`)}
@@ -637,7 +637,7 @@ function renderSheet() {
       <label style="display:inline;margin:0">Concentração <input id="concIn" value="${esc(c.concentration||'')}" placeholder="magia concentrada" style="width:170px;padding:5px"></label>
       <button class="small ghost" onclick="setConcentration()">salvar</button>
       ${c.concentration?`<button class="small" onclick="concentrationCheck()">teste de concentração</button>`:''}
-      ${der.resources.map(r=>{const used=(c.resourceState||{})[r.key]||0;return `<span class="stat" style="cursor:default;padding:4px 10px"><span>${esc(r.name)}</span><b style="font-size:20px">${r.max-used}/${r.max}</b>
+      ${der.resources.map(r=>{const used=(c.resourceState||{})[r.key]||0;return `<span class="stat compact-stat" style="cursor:default"><span>${esc(r.name)}</span><b>${r.max-used}/${r.max}</b>
         <button class="small ghost" onclick="resourceUse('${r.key}',1)">usar</button><button class="small ghost" onclick="resourceUse('${r.key}',-1)">devolver</button></span>`;}).join('')}
     </div>
     ${c.hpCurrent<=0?`<div class="card" style="background:#fee2e2;margin:8px 0"><h3>Testes de resistência contra morte</h3>
@@ -657,7 +657,7 @@ function renderSheet() {
       <button class="small" onclick="addWeapon()">Equipar arma</button></div>
     <div class="row"><input id="atkName" placeholder="Ataque manual — nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><select id="atkKind" style="flex:1"><option value="melee">corpo a corpo</option><option value="ranged">distância</option></select><button class="small" onclick="addAttack()">Adicionar ataque</button></div>`)}
     ${accSection(sec, 'magias', 'Magias e espaços', (c.spells||[]).length + ' magia(s)', `
-    <div class="row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
+    <div class="row compact-stat-row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat compact-stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
     <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)${hasFeat(c,'Magic Initiate') ? ' · ★ magia do Iniciado em Magia, com 1 uso gratuito por descanso longo' : ''}</p>
     ${hasFeat(c,'War Caster') ? `<div class="row"><button class="small" onclick="concentrationRoll()">Concentração (vantagem, Conjurador de Guerra)</button></div>` : ''}
