@@ -54,6 +54,24 @@
     const squares = dist / cell;
     return { squares, meters: squares * 1.5, label: squares.toFixed(1).replace('.', ',') + ' quadrados · ' + (squares * 1.5).toFixed(1).replace('.', ',') + ' m' };
   }
+  // Régua com caminho: soma os trechos (waypoints). Trecho em terreno
+  // difícil custa o dobro de movimento. 1 quadrado = 1,5 m.
+  function measurePathInfo(points, cell) {
+    const pts = (points || []).filter(Boolean);
+    let squares = 0, costSquares = 0;
+    const segments = [];
+    for (let i = 1; i < pts.length; i++) {
+      const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) / cell;
+      const difficult = !!pts[i].difficult;
+      segments.push({ squares: d, meters: d * 1.5, difficult,
+        costMeters: d * 1.5 * (difficult ? 2 : 1) });
+      squares += d; costSquares += d * (difficult ? 2 : 1);
+    }
+    const fmt = n => (Math.round(n * 10) / 10).toString().replace('.', ',');
+    return { squares, meters: squares * 1.5, costSquares, costMeters: costSquares * 1.5,
+      segments, label: fmt(squares) + ' quadrados · ' + fmt(squares * 1.5) + ' m' +
+        (costSquares !== squares ? ' · custo ' + fmt(costSquares * 1.5) + ' m (terreno difícil)' : '') };
+  }
   function strokeBBox(points) {
     let x = Infinity, y = Infinity, x2 = -Infinity, y2 = -Infinity;
     for (const p of points) { if (p[0] < x) x = p[0]; if (p[1] < y) y = p[1]; if (p[0] > x2) x2 = p[0]; if (p[1] > y2) y2 = p[1]; }
@@ -344,22 +362,67 @@
       ctx.strokeRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
     }
 
-    // Medição
+    // Alvos: mira colorida + nome de quem está mirando, sobre a névoa
+    // (o servidor só manda alvo de token visível pra este usuário).
+    for (const tg of scene.targets || []) {
+      const t = scene.tokens.find(x => x.id === tg.tokenId);
+      if (!t || !inView(t.x, t.y, cell * 2)) continue;
+      const cx = sx(t.x), cy = sy(t.y);
+      const rr = Math.max(12, cell * t.size / 2 * 0.92 * s) + 10;
+      ctx.strokeStyle = tg.color || '#d62828'; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([ux, uy]) => {
+        ctx.moveTo(cx + ux * (rr - 7), cy + uy * (rr - 7));
+        ctx.lineTo(cx + ux * (rr + 8), cy + uy * (rr + 8));
+      });
+      ctx.stroke();
+      const label = '🎯 ' + (tg.username || '');
+      ctx.font = '700 12px "Comic Neue", sans-serif';
+      const tw = ctx.measureText(label).width + 12;
+      ctx.fillStyle = tg.color || '#d62828';
+      ctx.fillRect(cx - tw / 2, cy - rr - 24, tw, 18);
+      ctx.strokeStyle = '#141414'; ctx.lineWidth = 2;
+      ctx.strokeRect(cx - tw / 2, cy - rr - 24, tw, 18);
+      ctx.fillStyle = '#fff'; ctx.fillText(label, cx, cy - rr - 15);
+    }
+
+    // Medição com caminho (waypoints) e custo de movimento
     if (opts.measure) {
-      const a = opts.measure.a, b = opts.measure.b;
-      ctx.strokeStyle = '#d62828'; ctx.lineWidth = 3; ctx.setLineDash([8, 5]);
-      ctx.beginPath(); ctx.moveTo(sx(a.x), sy(a.y)); ctx.lineTo(sx(b.x), sy(b.y)); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#d62828';
-      ctx.beginPath(); ctx.arc(sx(a.x), sy(a.y), 5, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(sx(b.x), sy(b.y), 5, 0, Math.PI * 2); ctx.fill();
-      const info = measureInfo(a, b, cell);
-      ctx.font = '700 15px "Comic Neue", sans-serif';
-      const w = ctx.measureText(info.label).width + 16;
-      const mx = (sx(a.x) + sx(b.x)) / 2, my = (sy(a.y) + sy(b.y)) / 2 - 20;
-      ctx.fillStyle = '#fff6d8'; ctx.fillRect(mx - w / 2, my - 13, w, 26);
-      ctx.strokeStyle = '#141414'; ctx.lineWidth = 2; ctx.strokeRect(mx - w / 2, my - 13, w, 26);
-      ctx.fillStyle = '#141414'; ctx.fillText(info.label, mx, my);
+      const pts = (opts.measure.points && opts.measure.points.length)
+        ? opts.measure.points.concat(opts.measure.current ? [Object.assign({}, opts.measure.current,
+            { difficult: opts.measure.difficult })] : [])
+        : [opts.measure.a, opts.measure.b].filter(Boolean);
+      if (pts.length) {
+        ctx.lineWidth = 3.5;
+        for (let i = 1; i < pts.length; i++) {
+          ctx.strokeStyle = pts[i].difficult ? '#7b2cbf' : '#d62828';
+          ctx.setLineDash(pts[i].difficult ? [3, 5] : [8, 5]);
+          ctx.beginPath(); ctx.moveTo(sx(pts[i - 1].x), sy(pts[i - 1].y));
+          ctx.lineTo(sx(pts[i].x), sy(pts[i].y)); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        pts.forEach((pt, i) => {
+          ctx.fillStyle = i === 0 ? '#2a9d3f' : pt.difficult ? '#7b2cbf' : '#d62828';
+          ctx.beginPath(); ctx.arc(sx(pt.x), sy(pt.y), i === 0 ? 6 : 5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+        });
+        if (pts.length > 1) {
+          const info = measurePathInfo(pts, cell);
+          const speed = opts.measure.speed || 9;
+          const label = info.label + (info.costMeters > speed
+            ? ' · passa de ' + speed.toString().replace('.', ',') + ' m' : '');
+          ctx.font = '700 15px "Comic Neue", sans-serif';
+          const w = ctx.measureText(label).width + 16;
+          const last = pts[pts.length - 1];
+          const mx = clamp(sx(last.x), w / 2 + 4, Math.max(w / 2 + 4, W - w / 2 - 4));
+          const my = clamp(sy(last.y) - 24, 18, H - 18);
+          ctx.fillStyle = info.costMeters > speed ? '#ffd6d6' : '#fff6d8';
+          ctx.fillRect(mx - w / 2, my - 13, w, 26);
+          ctx.strokeStyle = '#141414'; ctx.lineWidth = 2; ctx.strokeRect(mx - w / 2, my - 13, w, 26);
+          ctx.fillStyle = '#141414'; ctx.fillText(label, mx, my);
+        }
+      }
     }
 
     // Pings (anel expandindo, somem em ~3s)
@@ -380,7 +443,7 @@
     }
   }
 
-  const api_ = { clamp, planCompression, simplifyPoints, subtractRect, measureInfo, strokeBBox, renderScene,
+  const api_ = { clamp, planCompression, simplifyPoints, subtractRect, measureInfo, measurePathInfo, strokeBBox, renderScene,
     TEMPLATE_DEFS, CONDITION_ICONS, templateLabel, pointInTemplate, templateHandlePos, conditionIcons };
   if (typeof module !== 'undefined' && module.exports) module.exports = api_;
   if (typeof document === 'undefined') return;
@@ -394,14 +457,14 @@
     channelId: null, channelName: '', channels: [], activeChannelId: null,
     channelsVersion: 0, following: true, queueChannelId: null,
     ai: { style: 'masmorra', description: '', busy: false, preview: null, error: '' },
-    grid: { cell: 70, on: true }, tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [],
+    grid: { cell: 70, on: true }, tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [], targets: [],
     image: null, imageEl: null, characters: [],
     view: { x: 0, y: 0, scale: 1, w: 300, h: 300 },
     tool: 'token', color: COLORS[1], fogMode: 'cover', snap: true,
     tplKind: 'sphere', tplSize: 4, tplWidth: 1, tplHeight: 8, tplLabel: '', tplAngle: 0,
     selectedId: null, selectedTemplateId: null, queue: [], flushing: false, flushTimer: null,
     pollTimer: null, dirty: true, raf: 0, pointers: new Map(),
-    gesture: null, measure: null, fogPreview: null, draftStroke: null,
+    gesture: null, measure: null, measureDifficult: false, measureSpeed: 9, fogPreview: null, draftStroke: null,
     pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null
   };
   let overlay, canvas, ctx, statusEl, panelEl, titleEl, sheetEl;
@@ -453,6 +516,7 @@
         <button data-tool="draw"><span>✏️</span>Desenhar</button>
         <button data-tool="measure"><span>📏</span>Medir</button>
         <button data-tool="area"><span>📐</span>Área</button>
+        <button data-tool="target"><span>🎯</span>Alvo</button>
         <button data-tool="ping"><span>📍</span>Ponteiro</button>
         <button data-tool="text"><span>💬</span>Texto</button>
       </div>`;
@@ -496,7 +560,7 @@
   function scene() {
     return {
       grid: M.grid, tokens: M.tokens, fog: M.fog, strokes: M.strokes,
-      texts: M.texts, pings: M.pings, templates: M.templates,
+      texts: M.texts, pings: M.pings, templates: M.templates, targets: M.targets,
       image: M.image ? { w: M.image.w, h: M.image.h, el: M.imageEl } : null
     };
   }
@@ -646,7 +710,7 @@
     M.channelId = d.channelId; M.channelName = d.channelName || ''; M.channelHidden = !!d.channelHidden;
     updateChannels(d);
     M.grid = d.grid; M.tokens = d.tokens; M.fog = d.fog;
-    M.strokes = d.strokes; M.texts = d.texts; M.templates = d.templates || [];
+    M.strokes = d.strokes; M.texts = d.texts; M.templates = d.templates || []; M.targets = d.targets || [];
     const known = new Set(M.pings.map(p => p.id));
     for (const p of d.pings || []) if (!known.has(p.id)) { p.at = Date.now(); M.pings.push(p); } // anima a partir da chegada (polling atrasa)
     if (d.characters) M.characters = d.characters;
@@ -677,7 +741,7 @@
     M.version = 0; M.imageVersion = -1; M.queue = []; M.selectedId = null; M.selectedTemplateId = null;
     M.channelId = null; M.channelName = ''; M.channels = []; M.activeChannelId = null;
     M.channelsVersion = 0; M.following = true; M.ai.preview = null; M.ai.error = ''; M.ai.busy = false;
-    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.image = null; M.imageEl = null;
+    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = []; M.image = null; M.imageEl = null;
     titleEl.textContent = 'Mapa · ' + M.campaignName;
     overlay.classList.remove('hidden');
     document.body.classList.add('map-open');
@@ -723,7 +787,7 @@
     }
     M.channelId = channelId;
     M.version = 0; M.imageVersion = -1; M.selectedId = null; M.selectedTemplateId = null; M.panel = '';
-    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = [];
+    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = [];
     M.image = null; M.imageEl = null; M.ai.preview = null; M.ai.error = '';
     setStatus('carregando canal…');
     try {
@@ -831,7 +895,8 @@
     if (tool === 'fog' && !M.isOwner) { setStatus('névoa é só do mestre'); }
     M.tool = tool;
     overlay.querySelectorAll('#mapDock button').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
-    M.measure = null; M.fogPreview = null;
+    if (tool !== 'measure') M.measure = null;
+    M.fogPreview = null;
     renderPanel(); requestDraw();
   }
   function togglePanel(name) {
@@ -1009,6 +1074,7 @@
         </div>
         <div class="row" style="margin-top:8px">${colorSwatches(sel.color, 'mapTokenColor')}
           <button class="small" onclick="mapOpenTokenSheet('${sel.id}')">📋 Abrir ficha</button>
+          <button class="small ghost" onclick="mapSetTarget('${sel.id}')">🎯 Mirar neste</button>
           <button class="small" onclick="mapSaveToken()">Salvar</button>
           ${M.isOwner && (sel.monsterEn || sel.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${sel.id}')">${sel.revealed ? '🙈 Esconder ficha' : '👁 Revelar ficha'}</button>` : ''}
           ${M.isOwner ? `<button class="small ghost" onclick="mapToggleTokenFlag('locked')">${sel.locked ? 'Destravar' : 'Travar'}</button>
@@ -1031,7 +1097,32 @@
         <button class="small ghost" onclick="mapClearStrokes(false)">Apagar meus desenhos</button>
         ${M.isOwner ? '<button class="small ghost" onclick="mapClearStrokes(true)">Apagar todos</button>' : ''}</div>`;
     } else if (M.tool === 'measure') {
-      html = '<p class="muted" style="margin:0">Arraste para medir: 1 quadrado = 1,5 m.</p>';
+      const pts = M.measure && M.measure.points ? M.measure.points : [];
+      const info = pts.length > 1 ? measurePathInfo(pts, M.grid.cell) : null;
+      html = `<p class="muted" style="margin:0">Toque ou arraste pra marcar o caminho, ponto a ponto (curva em L conta certo). 1 quadrado = 1,5 m.</p>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap">
+          <label style="margin:0;font-weight:normal"><input type="checkbox" style="width:auto" ${M.measureDifficult ? 'checked' : ''}
+            onchange="mapMeasureDifficult(this.checked)"> próximo trecho em terreno difícil (custa o dobro)</label>
+          <label style="margin:0">Deslocamento <input type="number" min="1" max="60" step="1.5" value="${M.measureSpeed}"
+            style="width:70px" onchange="mapMeasureSpeed(this.value)"> m</label>
+          <button class="small ghost" onclick="mapMeasureUndo()" ${pts.length ? '' : 'disabled'}>Desfazer ponto</button>
+          <button class="small ghost" onclick="mapMeasureFinish()" ${pts.length > 1 ? '' : 'disabled'}>Terminar caminho</button>
+          <button class="small ghost" onclick="mapMeasureClear()" ${pts.length ? '' : 'disabled'}>Limpar</button>
+        </div>
+        ${info ? `<p style="margin:8px 0 0"><b>${esc(info.label)}</b>${info.costMeters > M.measureSpeed ? ' · <b>passa do deslocamento</b>' : ' · dentro do deslocamento'}</p>` : ''}`;
+    } else if (M.tool === 'target') {
+      const mine = M.targets.find(tg => tg.userId === myId());
+      const mineToken = mine && M.tokens.find(t => t.id === mine.tokenId);
+      html = `<p class="muted" style="margin:0">Toque num token pra marcar seu alvo 🎯 — todo mundo vê quem está mirando em quem. Toque em área vazia pra tirar.</p>
+        ${mineToken ? `<p style="margin:8px 0 0">Seu alvo: <b>${esc(mineToken.name)}</b></p>` : ''}
+        <div class="row" style="margin-top:8px;flex-wrap:wrap">${colorSwatches(M.color, 'mapSetColor')}
+          <button class="small ghost" onclick="mapClearTarget(false)">Tirar meu alvo</button>
+          ${M.isOwner ? '<button class="small ghost" onclick="mapClearTarget(true)">Tirar todos os alvos</button>' : ''}
+        </div>
+        ${M.targets.length ? '<p class="muted" style="margin:8px 0 0">' + M.targets.map(tg => {
+          const t = M.tokens.find(x => x.id === tg.tokenId);
+          return esc(tg.username) + ' → ' + esc(t ? t.name : '?');
+        }).join(' · ') + '</p>' : ''}`;
     } else if (M.tool === 'ping') {
       html = '<p class="muted" style="margin:0">Toque no mapa para apontar — todo mundo vê.</p>';
     } else if (M.tool === 'text') {
@@ -1041,7 +1132,7 @@
     if (html) {
       const titles = { ai: '✨ Mapa IA', add: '♟ Novo token', settings: '⚙️ Grade e mapa',
         fog: '🌫 Névoa', draw: '✏️ Desenhar', measure: '📏 Medir', area: '📐 Modelo de área',
-        ping: '📍 Ponteiro', text: '💬 Texto' };
+        ping: '📍 Ponteiro', text: '💬 Texto', target: '🎯 Alvo' };
       const selTpl = M.tool === 'area' && M.templates.find(t => t.id === M.selectedTemplateId);
       const title = M.panel ? (titles[M.panel] || 'Mapa')
         : selTpl ? '📐 ' + templateLabel(selTpl)
@@ -1125,6 +1216,7 @@
     const t = M.tokens.find(x => x.id === M.selectedId);
     if (!t || !confirm('Apagar o token ' + t.name + '?')) return;
     M.tokens = M.tokens.filter(x => x.id !== t.id);
+    M.targets = M.targets.filter(tg => tg.tokenId !== t.id);
     M.selectedId = null;
     queueOp({ type: 'token.remove', id: t.id });
     renderPanel(); requestDraw();
@@ -1145,6 +1237,36 @@
     queueOp({ type: 'token.update', id: t.id, patch: { conditions: conds } });
     renderPanel(); requestDraw();
   };
+  // ---------- alvo + régua com caminho ----------
+  window.mapSetTarget = tokenId => {
+    const t = M.tokens.find(x => x.id === tokenId);
+    if (!t) return;
+    M.targets = M.targets.filter(tg => tg.userId !== myId());
+    M.targets.push({ id: uid('tg'), userId: myId(),
+      username: (typeof me !== 'undefined' && me) ? me.username : '',
+      tokenId, color: M.color, at: Date.now() });
+    queueOp({ type: 'target.set', tokenId, color: M.color });
+    setStatus('alvo marcado: ' + t.name);
+    renderPanel(); requestDraw();
+  };
+  window.mapClearTarget = all => {
+    M.targets = all && M.isOwner ? [] : M.targets.filter(tg => tg.userId !== myId());
+    queueOp({ type: 'target.clear', all: !!all });
+    renderPanel(); requestDraw();
+  };
+  window.mapMeasureDifficult = v => { M.measureDifficult = !!v; renderPanel(); requestDraw(); };
+  window.mapMeasureSpeed = v => { M.measureSpeed = clamp(Number(v) || 9, 1, 60); renderPanel(); requestDraw(); };
+  window.mapMeasureUndo = () => {
+    if (M.measure && M.measure.points.length) M.measure.points.pop();
+    if (M.measure && !M.measure.points.length) M.measure = null;
+    else if (M.measure) M.measure.done = false;
+    renderPanel(); requestDraw();
+  };
+  window.mapMeasureFinish = () => {
+    if (M.measure) { M.measure.done = true; M.measure.current = null; }
+    renderPanel(); requestDraw();
+  };
+  window.mapMeasureClear = () => { M.measure = null; renderPanel(); requestDraw(); };
   // ---------- modelos de área: criar/editar ----------
   function placeTemplate(w) {
     const p = snapPos(w, 1);
@@ -1526,10 +1648,25 @@
       M.gesture = { kind: 'draw' };
       return;
     }
+    if (tool === 'target') {
+      const t = tokenAt(w);
+      if (t) window.mapSetTarget(t.id);
+      else window.mapClearTarget(false);
+      M.gesture = { kind: 'none' };
+      return;
+    }
     if (tool === 'measure') {
-      M.measure = { a: w, b: w };
-      M.gesture = { kind: 'measure' };
-      requestDraw();
+      if (!M.measure || M.measure.done) {
+        M.measure = { points: [{ x: w.x, y: w.y }], current: null,
+          difficult: M.measureDifficult, speed: M.measureSpeed, done: false };
+        M.gesture = { kind: 'measure', start: w, px, py, fresh: true };
+      } else {
+        M.measure.current = { x: w.x, y: w.y };
+        M.measure.difficult = M.measureDifficult;
+        M.measure.speed = M.measureSpeed;
+        M.gesture = { kind: 'measure', start: w, px, py, fresh: false };
+      }
+      renderPanel(); requestDraw();
       return;
     }
     if (tool === 'area') {
@@ -1632,7 +1769,9 @@
         requestDraw();
       }
     } else if (g.kind === 'measure' && M.measure) {
-      M.measure.b = w;
+      M.measure.current = { x: w.x, y: w.y };
+      M.measure.difficult = M.measureDifficult;
+      M.measure.speed = M.measureSpeed;
       requestDraw();
     } else if (g.kind === 'fog') {
       M.fogPreview = {
@@ -1706,8 +1845,18 @@
           queueOp({ type: 'fog.set', rects: M.fog });
         }
         M.fogPreview = null;
-      } else if (g.kind === 'measure') {
-        // mantém a medição na tela até trocar de ferramenta
+      } else if (g.kind === 'measure' && M.measure) {
+        const moved = Math.hypot(e.clientX - (canvas.getBoundingClientRect().left + g.px),
+          e.clientY - (canvas.getBoundingClientRect().top + g.py)) > 8;
+        const end = M.measure.current || g.start;
+        if (moved || !g.fresh) {
+          const last = M.measure.points[M.measure.points.length - 1];
+          if (!last || Math.hypot(end.x - last.x, end.y - last.y) > M.grid.cell * 0.2) {
+            M.measure.points.push({ x: end.x, y: end.y, difficult: M.measureDifficult });
+          }
+        }
+        M.measure.current = null;
+        renderPanel();
       } else if (g.kind === 'template' && g.moved) {
         const tpl = M.templates.find(x => x.id === g.id);
         if (tpl && canEditTemplate(tpl)) {

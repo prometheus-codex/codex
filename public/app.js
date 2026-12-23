@@ -652,10 +652,11 @@ function renderSheet() {
     <input id="featsIn" value="${esc((c.feats||[]).join(', '))}" placeholder="Alerta, Iniciado em Magia">
     <label>Características</label>
     <textarea id="features" rows="3" placeholder="Características da classe...">${esc(c.features||'')}</textarea>`)}
-    ${accSection(sec, 'inventario', 'Inventário', (c.inventory||[]).length + ' item(ns)', `
-    <div>${(c.inventory||[]).map((it,i)=>`<div class="skill"><span>${esc(it.name)} ×${it.qty||1}</span><button class="small ghost" onclick="delItem(${i})">×</button></div>`).join('') || '<p class="muted">Vazio.</p>'}</div>
+    ${accSection(sec, 'inventario', 'Inventário', (c.inventory||[]).length + ' item(ns) · ' + inventoryWeightText(c), `
+    <div>${(c.inventory||[]).map((it,i)=>`<div class="skill"><span>${esc(it.name)} ×${it.qty||1}${Number(it.weightKg||it.weight||0) ? ' <span class="muted">· ' + fmtKg((Number(it.weightKg||it.weight)||0)*(it.qty||1)) + '</span>' : ''}${it.description ? '<br><span class="muted">' + esc(it.description) + '</span>' : ''}</span><span><button class="small ghost" onclick="itemQty(${i},-1)">−</button> <button class="small ghost" onclick="itemQty(${i},1)">+</button> <button class="small ghost" onclick="delItem(${i})">×</button></span></div>`).join('') || '<p class="muted">Vazio.</p>'}</div>
+    <p class="muted">Carga: <b>${inventoryWeightText(c)}</b> de ${fmtKg((c.abilities.str||10)*7.5)} (Força × 7,5 kg)${inventoryWeight(c) > (c.abilities.str||10)*7.5 ? ' · <b>acima da capacidade</b>' : ''}</p>
     <div class="row"><span><b>Ouro:</b> ${c.gold||0} PO</span><input id="goldAmt" type="number" value="0" style="width:90px"><button class="small ghost" onclick="goldChange()">somar/subtrair</button></div>
-    <div class="row"><input id="itemName" placeholder="Item" style="flex:2"><button class="small" onclick="addItem()">Adicionar item</button></div>`)}
+    <div class="row"><input id="itemName" placeholder="Item" style="flex:2"><input id="itemQty" type="number" min="1" value="1" style="width:64px" aria-label="Quantidade"><input id="itemWeight" type="number" min="0" step="0.1" value="0" style="width:84px" aria-label="Peso em kg" title="Peso em kg"><button class="small" onclick="addItem()">Adicionar item</button></div>`)}
     ${accSection(sec, 'notas', 'Notas', '', `
     <textarea id="notes" rows="4">${esc(c.notes||'')}</textarea>
     <p><button class="small" onclick="saveNotes()">Salvar características e notas</button></p>`)}
@@ -683,7 +684,11 @@ window.useFreeSpell = async i => { const s = current.spells[i]; s.freeUsed = tru
 window.toggleFeatSpell = async i => { const s = current.spells[i]; if (s.fromFeat) { delete s.fromFeat; delete s.freeUsed; } else { s.fromFeat = 'Iniciado em Magia'; if (s.level === 1) s.freeUsed = false; } await saveCurrent(); renderSheet(); };
 window.togglePrepared = async i => { const s = current.spells[i]; s.prepared = s.prepared === false; await saveCurrent(); renderSheet(); };
 window.delSpell = async i => { current.spells.splice(i, 1); await saveCurrent(); renderSheet(); };
-window.addItem = async () => { current.inventory.push({ id: 'i' + Date.now(), name: $('itemName').value || 'Item', qty: 1 }); await saveCurrent(); renderSheet(); };
+const fmtKg = n => (Math.round((Number(n)||0)*100)/100).toString().replace('.', ',') + ' kg';
+const inventoryWeight = c => Math.round((c.inventory||[]).reduce((sum,it)=>sum+(Number(it.weightKg!=null?it.weightKg:it.weight)||0)*(it.qty||1),0)*100)/100;
+const inventoryWeightText = c => fmtKg(inventoryWeight(c));
+window.addItem = async () => { current.inventory.push({ id: 'i' + Date.now(), name: $('itemName').value || 'Item', qty: Math.max(1, parseInt($('itemQty').value||'1',10)||1), weightKg: Math.max(0, Number($('itemWeight').value)||0) }); await saveCurrent(); renderSheet(); };
+window.itemQty = async (i,d) => { const it=current.inventory[i]; if(!it) return; it.qty=Math.max(0,(it.qty||1)+d); if(!it.qty) current.inventory.splice(i,1); await saveCurrent(); renderSheet(); };
 window.delItem = async i => { current.inventory.splice(i, 1); await saveCurrent(); renderSheet(); };
 const CAST_ABILITY = { Bardo:'cha', Bruxo:'cha', 'Clérigo':'wis', Druida:'wis', Feiticeiro:'cha', Mago:'int', Paladino:'cha', Patrulheiro:'wis', 'Artífice':'int' };
 window.saveSpellStats = async () => {
@@ -1023,6 +1028,7 @@ window.exitCampaign = () => {
   clearTimeout(campNoteTimer);
   if (window.GmPanel) GmPanel.close();
   if (window.WorldPanel) WorldPanel.close();
+  if (window.Leva2) Leva2.close();
   $('campRoom').classList.add('hidden');
   $('campRoom').innerHTML = '';
   $('campHome').classList.remove('hidden');
@@ -1096,6 +1102,7 @@ function renderCampRoom() {
       <p class="err" id="campNoteErr"></p>
     </div>
     <div class="card" id="worldPanel" aria-label="World Building"></div>
+    <div id="leva2Panel" aria-label="Mesa viva"></div>
     ${c.isOwner && window.PresentPanel ? PresentPanel.senderHtml(c.id) : ''}
     <div class="card"><h2>🎲 Rolagens e chat <span class="muted" id="feedTitle"></span></h2>
       <form class="row" onsubmit="return sendFeedChat(event)">
@@ -1110,6 +1117,7 @@ function renderCampRoom() {
   if (oldPass && $('masterPass')) $('masterPass').value = oldPass;
   renderCampNote();
   if (window.WorldPanel) WorldPanel.mount(c.id, c.isOwner);
+  if (window.Leva2) Leva2.mount(c.id, c.isOwner);
   if (window.syncFeedChatHint) syncFeedChatHint();
   loadCampNotes().catch(() => {});
   loadFeed().catch(() => {});

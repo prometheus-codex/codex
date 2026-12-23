@@ -774,6 +774,23 @@ body.map-open .present-chip,body.map-open #encounterBanner{
   .ps-text{white-space:pre-wrap}
   .ps-foot{margin-top:8mm;font-size:9.5pt;color:#555;text-align:center}
 }
+
+/* Leva 2: mesa viva (música, tabelas, loja, handout, sessões) */
+.leva2-next{background:var(--yellow-soft,#fff3bf);border:3px solid var(--ink);border-radius:10px;
+  padding:10px 12px;margin:8px 0;box-shadow:var(--shadow-sm)}
+.leva2-result{background:#e7f5e9;border:3px solid var(--ink);border-radius:10px;
+  padding:10px 12px;margin:8px 0;overflow-wrap:anywhere}
+.leva2-handout-img{display:block;max-width:100%;max-height:240px;object-fit:contain;
+  border:3px solid var(--ink);border-radius:8px;margin-top:6px}
+.leva2-music-mini{position:fixed;left:12px;z-index:390;display:flex;align-items:center;gap:8px;
+  flex-wrap:wrap;max-width:min(94vw,560px);background:var(--paper,#fff8e7);color:var(--ink);
+  border:3px solid var(--ink);border-radius:12px;padding:8px 10px;box-shadow:var(--shadow-sm);
+  bottom:calc(var(--reserve-bottom,0px) + 12px)}
+body.map-open .leva2-music-mini{bottom:calc(var(--reserve-bottom,0px) + var(--map-dock-h,68px) + 12px)}
+.leva2-music-mini input[type=range]{width:96px}
+.leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + 76px)}
+.map-dock button{min-width:0}
+body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--map-dock-h,68px) + 76px)}
 </style>
 </head>
 <body>
@@ -950,5 +967,6 @@ body.map-open .present-chip,body.map-open #encounterBanner{
 <script src="gm.js"></script>
 <script src="world.js"></script>
 <script src="present.js"></script>
+<script src="leva2.js"></script>
 </body>
 </html>
