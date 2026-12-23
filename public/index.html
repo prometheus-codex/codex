@@ -1886,6 +1886,88 @@ html[data-theme="neon"] .camp-toast,html[data-theme="neon"] .camp-folder .folder
 .frame-arcana::before{background:conic-gradient(#4a148c,#ab47bc,#ffd54f,#7b1fa2,#4a148c);
   animation-duration:4.5s}
 .frame-arcana{box-shadow:0 0 14px 3px rgba(171,71,188,.8)}
+/* Chamas de Prometeu — moldura épica exclusiva do ADM/Prometheus:
+   coroa de fogo em camadas (anel incandescente + línguas de chama
+   tremulando ao redor + faíscas subindo), bem mais intensa e com
+   movimento fluido que a moldura de fogo comum. */
+.soc-frame.frame-prometeu{padding:7px;isolation:isolate;
+  animation:prometeu-glow 1.7s ease-in-out infinite alternate}
+.soc-frame.frame-prometeu.soc-avatar-big{padding:11px}
+.soc-frame.frame-prometeu.soc-avatar-mini{padding:4px}
+.frame-prometeu::before{background:conic-gradient(#2b0500,#7f1000,#ff3d00,
+  #ff9100,#ffd600,#fff8e1,#ffd600,#ff9100,#ff3d00,#7f1000,#2b0500);
+  animation:soc-frame-spin 3.1s linear infinite reverse;
+  filter:saturate(1.35) contrast(1.12);
+  box-shadow:inset 0 0 10px 3px rgba(255,213,79,.95),
+    inset 0 0 22px 7px rgba(255,61,0,.75)}
+.frame-prometeu::after{content:"";position:absolute;inset:-17%;z-index:0;
+  border-radius:50%;pointer-events:none;
+  background:repeating-conic-gradient(from 0deg,
+    rgba(255,241,118,.98) 0 4deg,rgba(255,145,0,.92) 6deg 11deg,
+    rgba(255,61,0,.78) 13deg 17deg,transparent 20deg 30deg);
+  -webkit-mask:radial-gradient(circle,transparent 57%,#000 60%,#000 76%,transparent 80%);
+  mask:radial-gradient(circle,transparent 57%,#000 60%,#000 76%,transparent 80%);
+  filter:blur(1.4px) drop-shadow(0 0 7px rgba(255,109,0,.95));
+  animation:prometeu-crown 2.3s ease-in-out infinite alternate}
+.prometeu-flames,.prometeu-sparks{position:absolute;inset:0;pointer-events:none}
+.prometeu-flames{z-index:0}
+.prometeu-sparks{z-index:2}
+.prometeu-flames i{position:absolute;left:50%;bottom:50%;width:25%;height:60%;
+  transform-origin:50% 100%;
+  clip-path:polygon(50% 0,87% 40%,78% 80%,50% 100%,22% 80%,13% 40%);
+  background:radial-gradient(ellipse at 50% 84%,#fffde7 0 11%,#ffd54f 27%,
+    #ff9100 52%,#ff3d00 76%,rgba(183,28,28,0) 100%);
+  filter:blur(.35px) drop-shadow(0 0 6px rgba(255,109,0,.95));
+  opacity:.94;animation:prometeu-tongue 1.15s ease-in-out infinite alternate}
+.prometeu-flames i:nth-child(1){--r:0deg;--s:1.16;animation-delay:-.1s}
+.prometeu-flames i:nth-child(2){--r:30deg;--s:.86;animation-delay:-.55s}
+.prometeu-flames i:nth-child(3){--r:60deg;--s:1.05;animation-delay:-.25s}
+.prometeu-flames i:nth-child(4){--r:90deg;--s:.8;animation-delay:-.8s}
+.prometeu-flames i:nth-child(5){--r:120deg;--s:1.1;animation-delay:-.4s}
+.prometeu-flames i:nth-child(6){--r:150deg;--s:.88;animation-delay:-.95s}
+.prometeu-flames i:nth-child(7){--r:180deg;--s:1.02;animation-delay:-.3s}
+.prometeu-flames i:nth-child(8){--r:210deg;--s:.82;animation-delay:-.7s}
+.prometeu-flames i:nth-child(9){--r:240deg;--s:1.12;animation-delay:-.15s}
+.prometeu-flames i:nth-child(10){--r:270deg;--s:.84;animation-delay:-.6s}
+.prometeu-flames i:nth-child(11){--r:300deg;--s:1.06;animation-delay:-.45s}
+.prometeu-flames i:nth-child(12){--r:330deg;--s:.9;animation-delay:-.85s}
+.prometeu-sparks i{position:absolute;width:max(3px,7%);aspect-ratio:1;
+  border-radius:50%;opacity:0;
+  background:radial-gradient(circle,#fffde7 0 25%,#ffd54f 48%,rgba(255,109,0,0) 78%);
+  filter:drop-shadow(0 0 5px rgba(255,171,0,1));
+  animation:prometeu-spark 1.65s ease-out infinite}
+.prometeu-sparks i:nth-child(1){left:47%;top:-8%;--x:-7px;--y:-15px;animation-delay:0s}
+.prometeu-sparks i:nth-child(2){left:78%;top:8%;--x:12px;--y:-12px;animation-delay:-.35s}
+.prometeu-sparks i:nth-child(3){left:94%;top:42%;--x:15px;--y:-5px;animation-delay:-.8s}
+.prometeu-sparks i:nth-child(4){left:80%;top:80%;--x:11px;--y:9px;animation-delay:-.2s}
+.prometeu-sparks i:nth-child(5){left:48%;top:96%;--x:5px;--y:14px;animation-delay:-1.05s}
+.prometeu-sparks i:nth-child(6){left:12%;top:82%;--x:-12px;--y:8px;animation-delay:-.55s}
+.prometeu-sparks i:nth-child(7){left:-3%;top:44%;--x:-15px;--y:-6px;animation-delay:-1.25s}
+.prometeu-sparks i:nth-child(8){left:14%;top:9%;--x:-11px;--y:-13px;animation-delay:-.95s}
+@keyframes prometeu-tongue{
+  from{transform:translateX(-50%) rotate(var(--r)) translateY(-21%)
+    scale(.9,calc(var(--s)*.9)) skewX(-3.5deg)}
+  to{transform:translateX(-50%) rotate(var(--r)) translateY(-27%)
+    scale(1.07,calc(var(--s)*1.18)) skewX(4deg)}}
+@keyframes prometeu-crown{
+  from{transform:rotate(-7deg) scale(.96);opacity:.78}
+  to{transform:rotate(8deg) scale(1.05);opacity:1}}
+@keyframes prometeu-spark{
+  0%{transform:translate(0,0) scale(.45);opacity:0}
+  24%{opacity:1}
+  100%{transform:translate(var(--x),var(--y)) scale(1.25);opacity:0}}
+@keyframes prometeu-glow{
+  from{box-shadow:0 0 16px 4px rgba(255,87,34,.82),
+    0 0 34px 9px rgba(255,61,0,.42),0 0 58px 16px rgba(255,145,0,.2)}
+  to{box-shadow:0 0 22px 7px rgba(255,145,0,.95),
+    0 0 46px 14px rgba(255,61,0,.58),0 0 78px 24px rgba(255,193,7,.3)}}
+.soc-frame-pick-epic{background:linear-gradient(155deg,#2b0500,#7f1000 55%,#bf360c);
+  color:#fff3e0;border-color:#ff6d00;
+  box-shadow:0 0 16px 3px rgba(255,87,34,.75),var(--shadow-sm)}
+@media (prefers-reduced-motion:reduce){
+  .soc-frame.frame-prometeu,.frame-prometeu::after,
+  .prometeu-flames i,.prometeu-sparks i{animation:none}
+  .prometeu-sparks i{opacity:.72}}
 .soc-frames{margin-top:14px}
 .soc-frames h4,.soc-discord-box h4{margin:0 0 6px}
 .soc-frame-grid{display:flex;flex-wrap:wrap;gap:8px}
