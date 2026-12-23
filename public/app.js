@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
 let adminUsers = []; // aba ADM (só a conta admin recebe do servidor)
+let adminCampaigns = []; // todas as campanhas do site (só ADM)
 let openCampaignId = null; // pasta de campanha aberta (sala); null = só as pastas
 let campNotes = null, campNoteKind = 'private', campNoteDrafts = {}, campNoteTimer = null;
 let trueStrike = { armed: false, type: 'radiante', charId: null }; // Golpe Certeiro armado p/ próximo ataque+dano
@@ -969,6 +970,7 @@ window.exitCampaign = () => {
   openCampaignId = null; campNotes = null;
   clearTimeout(campNoteTimer);
   if (window.GmPanel) GmPanel.close();
+  if (window.WorldPanel) WorldPanel.close();
   $('campRoom').classList.add('hidden');
   $('campRoom').innerHTML = '';
   $('campHome').classList.remove('hidden');
@@ -990,13 +992,15 @@ function renderCampRoom() {
       <h2>📁 ${esc(c.name)}</h2></div>
     <div class="card">
       ${c.description ? `<p style="margin-top:0">${esc(c.description)}</p>` : ''}
-      <p class="muted">${c.isOwner
+      <p class="muted">${c.isOwner && c.mine === false
+        ? 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro · 👑 você está acompanhando como ADM (só você vê isso)'
+        : c.isOwner
         ? 'Você é o mestre desta campanha. Código dos jogadores: <b>' + esc(c.code || '') + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro'
         : 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro'}</p>
       <div class="row">
         <button onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
         <button class="ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
-        <button class="ghost" onclick="delCampaign(${c.id})">${c.code ? 'Apagar campanha' : 'Sair da campanha'}</button>
+        ${c.isOwner && c.mine === false ? '' : `<button class="ghost" onclick="delCampaign(${c.id})">${c.mine ? 'Apagar campanha' : 'Sair da campanha'}</button>`}
       </div>
       <h3>Meus personagens nesta campanha</h3>
       <p>${characters.length ? characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ')
@@ -1038,11 +1042,20 @@ function renderCampRoom() {
       </div>
       <p class="err" id="campNoteErr"></p>
     </div>
-    <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>`;
+    <div class="card" id="worldPanel" aria-label="World Building"></div>
+    ${c.isOwner && window.PresentPanel ? PresentPanel.senderHtml(c.id) : ''}
+    <div class="card"><h2>🎲 Rolagens e chat <span class="muted" id="feedTitle"></span></h2>
+      <form class="row" onsubmit="return sendFeedChat(event)">
+        <input id="feedChatInput" maxlength="1000" autocomplete="off" placeholder="Escrever pra mesa..." style="flex:1;min-width:180px">
+        <button type="submit">Enviar</button>
+        <button type="button" class="ghost" onclick="if(window.RollHistory)RollHistory.openFull()">Histórico completo</button>
+      </form>
+      <div id="feed" class="feed" style="margin-top:10px"></div></div>`;
   if (keepPanel) $('gmPanel').replaceWith(keepPanel);
   if (c.isOwner) loadCampSheets(c.id).catch(() => {});
   if (oldPass && $('masterPass')) $('masterPass').value = oldPass;
   renderCampNote();
+  if (window.WorldPanel) WorldPanel.mount(c.id, c.isOwner);
   loadCampNotes().catch(() => {});
   loadFeed().catch(() => {});
 }
@@ -1122,9 +1135,20 @@ async function loadFeed() {
   const ft = $('feedTitle'), fd = $('feed');
   if (!fd) return;
   if (ft) ft.textContent = activeCampaign ? '— ' + ((campaigns.find(c => c.id === activeCampaign) || {}).name || '') : '— todas';
-  fd.innerHTML = r.rolls.length ? r.rolls.map(x => `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
-    : '<p class="muted">Nenhuma rolagem ainda.</p>';
+  fd.innerHTML = r.rolls.length ? r.rolls.map(x => x.kind === 'chat'
+    ? `<div>💬 <b>${esc(x.characterName ? x.characterName + (x.username && x.username !== x.characterName ? ' (' + x.username + ')' : '') : x.username)}</b> <span class="muted">${new Date(x.at).toLocaleString('pt-BR')}</span><br>${esc(x.text)}</div>`
+    : `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
+    : '<p class="muted">Nenhuma rolagem ou mensagem ainda.</p>';
 }
+window.sendFeedChat = ev => {
+  ev.preventDefault();
+  const input = $('feedChatInput');
+  if (!input || !window.RollHistory) return false;
+  RollHistory.sendChat(input.value)
+    .then(() => { input.value = ''; loadFeed().catch(() => {}); })
+    .catch(e => alert(e.message));
+  return false;
+};
 
 // ---------- Fichas do grupo (mestre acompanhando, só leitura) ----------
 async function loadCampSheets(campId) {
@@ -1153,6 +1177,42 @@ window.loadAdminUsers = async () => {
   if ($('adminTotals')) $('adminTotals').textContent =
     d.totals.users + ' usuário(s) · ' + d.totals.characters + ' ficha(s) · ' + d.totals.campaigns + ' campanha(s)';
   renderAdminUsers();
+  const c = await api('/api/admin/campaigns');
+  adminCampaigns = c.campaigns || [];
+  renderAdminCampaigns();
+};
+// Todas as campanhas do site, separadas aqui na aba ADM. Entrar numa
+// campanha alheia não adiciona o ADM como membro nem deixa marca:
+// a sala abre igual pra ele ler tudo (escudo, anotação em conjunto,
+// world building, mapas). Anotação privada continua só do dono.
+window.renderAdminCampaigns = () => {
+  const box = $('adminCampaigns'); if (!box) return;
+  const q = (($('adminCampSearch') || {}).value || '').trim().toLowerCase();
+  const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const nq = norm(q);
+  const list = adminCampaigns.filter(c => !nq || norm(c.name).includes(nq) ||
+    norm(c.ownerName).includes(nq) || (c.memberNames || []).some(n => norm(n).includes(nq)));
+  box.innerHTML = list.length ? list.map(c => `
+    <div class="card" style="margin:10px 0">
+      <div class="row"><h3 style="flex:1;margin:0">📁 ${esc(c.name)}${c.mine ? ' <span class="feat-badge on">sua</span>' : ''}</h3>
+      <button class="small" onclick="adminOpenCampaign(${c.id})">Entrar na campanha →</button></div>
+      <p class="muted">Mestre: ${esc(c.ownerName)} · ${c.memberCount} jogador(es)${c.memberNames.length ? ' (' + c.memberNames.map(esc).join(', ') + ')' : ''}
+        · ${c.characterCount} ficha(s) ligada(s)
+        · 🌍 ${c.worldPublished} tópico(s) publicado(s)${c.worldHidden ? ' + ' + c.worldHidden + ' oculto(s)' : ''}
+        ${c.gmPasswordSet ? ' · 🛡️ escudo com senha' : ''}${c.presented ? ' · 📣 imagem apresentada no ar' : ''}
+        ${c.description ? '<br>' + esc(c.description) : ''}</p>
+    </div>`).join('')
+    : '<p class="muted">Nenhuma campanha encontrada.</p>';
+};
+window.adminOpenCampaign = async id => {
+  try {
+    const d = await api('/api/admin/campaign?id=' + id);
+    const i = campaigns.findIndex(c => c.id === id);
+    if (i >= 0) campaigns[i] = d.campaign; else campaigns.push(d.campaign);
+    const tabBtn = document.querySelector('.tabs button[data-tab="campaigns"]');
+    if (tabBtn) tabBtn.click();
+    enterCampaign(id);
+  } catch (e) { alert(e.message); }
 };
 window.renderAdminUsers = () => {
   const box = $('adminUsers'); if (!box) return;
