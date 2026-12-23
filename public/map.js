@@ -237,6 +237,9 @@
   const M = {
     open: false, campaignId: null, campaignName: '', isOwner: false,
     version: 0, imageVersion: -1,
+    channelId: null, channelName: '', channels: [], activeChannelId: null,
+    channelsVersion: 0, following: true, queueChannelId: null,
+    ai: { style: 'masmorra', description: '', busy: false, preview: null, error: '' },
     grid: { cell: 70, on: true }, tokens: [], fog: [], strokes: [], texts: [], pings: [],
     image: null, imageEl: null, characters: [],
     view: { x: 0, y: 0, scale: 1, w: 300, h: 300 },
@@ -256,7 +259,15 @@
         <button class="small ghost" id="mapBack">← Voltar</button>
         <span class="map-title" id="mapTitle">Mapa</span>
         <span class="map-status" id="mapStatus"></span>
+        <span class="map-channel-box">
+          <select id="mapChannelSel" aria-label="Canal do mapa"></select>
+          <button class="small ghost hidden" id="mapFollow">Seguir mestre</button>
+          <button class="small ghost" id="mapChannelAdd" title="Novo canal">+ Canal</button>
+          <button class="small ghost" id="mapChannelRename" title="Renomear canal">✎</button>
+          <button class="small ghost" id="mapChannelDelete" title="Apagar canal">🗑</button>
+        </span>
         <span class="map-top-btns">
+          <button class="small ghost" data-mappanel="ai">✨ Mapa IA</button>
           <button class="small ghost" data-mappanel="add">+ Token</button>
           <button class="small ghost" data-mappanel="settings">Grade</button>
           <button class="small ghost" id="mapFit">Ajustar</button>
@@ -286,6 +297,11 @@
     overlay.querySelector('#mapZoomIn').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1.3);
     overlay.querySelector('#mapZoomOut').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1 / 1.3);
     overlay.querySelectorAll('[data-mappanel]').forEach(b => b.onclick = () => togglePanel(b.dataset.mappanel));
+    overlay.querySelector('#mapChannelSel').onchange = e => switchChannel(e.target.value);
+    overlay.querySelector('#mapFollow').onclick = () => switchChannel(M.activeChannelId, true);
+    overlay.querySelector('#mapChannelAdd').onclick = channelCreate;
+    overlay.querySelector('#mapChannelRename').onclick = channelRename;
+    overlay.querySelector('#mapChannelDelete').onclick = channelDelete;
     overlay.querySelectorAll('#mapDock button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
@@ -373,6 +389,7 @@
 
   // ---------- sincronização: ops com debounce + polling leve ----------
   function queueOp(op) {
+    if (!M.queue.length) M.queueChannelId = M.channelId;
     M.queue.push(op);
     setStatus('salvando…');
     clearTimeout(M.flushTimer);
@@ -383,8 +400,8 @@
     const ops = M.queue.splice(0, M.queue.length);
     M.flushing = true;
     try {
-      const r = await api('/api/campaign-map/ops', { campaignId: M.campaignId, ops });
-      M.version = r.version;
+      const r = await api('/api/campaign-map/ops', { campaignId: M.campaignId, channelId: M.queueChannelId, ops });
+      if (r.channelId === M.channelId) M.version = r.version;
       setStatus(r.rejected && r.rejected.length ? r.rejected[0] : 'sincronizado');
       if (r.rejected && r.rejected.length) poll(true); // realinha com o servidor
     } catch (e) {
@@ -400,28 +417,59 @@
     if (!M.open || document.hidden) return;
     try {
       const q = '/api/campaign-map?campaignId=' + M.campaignId +
-        (force ? '' : '&since=' + M.version) + '&imageVersion=' + M.imageVersion;
+        '&channelId=' + encodeURIComponent(M.channelId || '') +
+        (force ? '' : '&since=' + M.version + '&channelsVersion=' + M.channelsVersion);
       const d = await api(q);
-      if (d.unchanged) { if (!M.queue.length) setStatus('sincronizado'); return; }
+      if (d.unchanged) {
+        updateChannels(d);
+        if (!M.queue.length) setStatus('sincronizado');
+        maybeFollowMaster(d);
+        return;
+      }
       if (M.gesture || M.queue.length) { M.pendingRemote = d; return; } // não puxa o tapete de quem está arrastando
       applyRemote(d);
     } catch (e) { setStatus('sem conexão'); }
   }
+  function updateChannels(d) {
+    if (d.channels) M.channels = d.channels;
+    if (d.activeChannelId) M.activeChannelId = d.activeChannelId;
+    if (d.channelsVersion) M.channelsVersion = d.channelsVersion;
+    const sel = overlay && overlay.querySelector('#mapChannelSel');
+    if (sel) {
+      const current = M.channelId;
+      sel.innerHTML = M.channels.map(c =>
+        `<option value="${esc(c.id)}">${esc(c.name)}${c.id === M.activeChannelId ? ' ★' : ''}</option>`).join('');
+      sel.value = current;
+    }
+    const followBtn = overlay && overlay.querySelector('#mapFollow');
+    if (followBtn) followBtn.classList.toggle('hidden', M.following || M.channelId === M.activeChannelId);
+    const ownerOnly = ['#mapChannelAdd', '#mapChannelRename', '#mapChannelDelete'];
+    ownerOnly.forEach(q => { const b = overlay && overlay.querySelector(q); if (b) b.classList.toggle('hidden', !M.isOwner); });
+    titleEl.textContent = 'Mapa · ' + M.campaignName + (M.channelName ? ' · ' + M.channelName : '');
+  }
+  function maybeFollowMaster(d) {
+    if (M.following && !M.isOwner && d.activeChannelId && d.activeChannelId !== M.channelId) {
+      switchChannel(d.activeChannelId, true);
+    }
+  }
   function applyRemote(d) {
     M.version = d.version; M.isOwner = d.isOwner;
+    M.channelId = d.channelId; M.channelName = d.channelName || '';
+    updateChannels(d);
     M.grid = d.grid; M.tokens = d.tokens; M.fog = d.fog;
     M.strokes = d.strokes; M.texts = d.texts;
     const known = new Set(M.pings.map(p => p.id));
     for (const p of d.pings || []) if (!known.has(p.id)) { p.at = Date.now(); M.pings.push(p); } // anima a partir da chegada (polling atrasa)
     if (d.characters) M.characters = d.characters;
-    if (d.imageVersion !== M.imageVersion) {
+    if (d.imageVersion !== M.imageVersion || (d.image && (!M.image || d.image.id !== M.image.id))) {
       M.imageVersion = d.imageVersion;
       M.image = d.image || null;
       M.imageEl = null;
-      if (d.imageDataUrl) {
+      if (M.image && M.image.url) {
         const img = new Image();
-        img.onload = () => { M.imageEl = img; requestDraw(); };
-        img.src = d.imageDataUrl;
+        img.onload = () => { if (M.image && img.src.endsWith(M.image.url)) { M.imageEl = img; requestDraw(); } };
+        img.onerror = () => setStatus('não consegui baixar a imagem do mapa');
+        img.src = M.image.url; // hospedada no servidor, cache forte no aparelho
       }
     } else if (d.image) M.image = d.image;
     if (M.selectedId && !M.tokens.find(t => t.id === M.selectedId)) M.selectedId = null;
@@ -437,6 +485,8 @@
     M.campaignId = campaignId;
     M.campaignName = camp ? camp.name : 'Campanha';
     M.version = 0; M.imageVersion = -1; M.queue = []; M.selectedId = null;
+    M.channelId = null; M.channelName = ''; M.channels = []; M.activeChannelId = null;
+    M.channelsVersion = 0; M.following = true; M.ai.preview = null; M.ai.error = ''; M.ai.busy = false;
     M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.image = null; M.imageEl = null;
     titleEl.textContent = 'Mapa · ' + M.campaignName;
     overlay.classList.remove('hidden');
@@ -445,7 +495,7 @@
     resizeCanvas();
     setStatus('carregando…');
     try {
-      const d = await api('/api/campaign-map?campaignId=' + campaignId + '&imageVersion=-1');
+      const d = await api('/api/campaign-map?campaignId=' + campaignId); // canal ativo
       applyRemote(d);
       fitView(); requestDraw();
     } catch (e) { setStatus(e.message); }
@@ -461,6 +511,109 @@
   }
   window.openCampaignMap = openMap;
   window.closeCampaignMap = closeMap;
+
+  // ---------- canais/cenas ----------
+  async function switchChannel(channelId, follow) {
+    if (!channelId || channelId === M.channelId) { updateChannels({}); return; }
+    await flushOps(); // ops pendentes pertencem ao canal atual
+    M.following = follow !== false && (follow === true || M.isOwner);
+    if (M.isOwner) {
+      // Mestre trocando de canal torna ele o ativo: o grupo segue.
+      try {
+        const r = await api('/api/campaign-map/channels',
+          { campaignId: M.campaignId, action: 'activate', channelId });
+        M.activeChannelId = r.activeChannelId; M.channelsVersion = r.channelsVersion; M.channels = r.channels;
+      } catch (e) { setStatus(e.message); }
+    }
+    M.channelId = channelId;
+    M.version = 0; M.imageVersion = -1; M.selectedId = null; M.panel = '';
+    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = [];
+    M.image = null; M.imageEl = null; M.ai.preview = null; M.ai.error = '';
+    setStatus('carregando canal…');
+    try {
+      const d = await api('/api/campaign-map?campaignId=' + M.campaignId +
+        '&channelId=' + encodeURIComponent(channelId));
+      applyRemote(d);
+      fitView(); renderPanel(); requestDraw();
+    } catch (e) { setStatus(e.message); }
+  }
+  window.mapSwitchChannel = switchChannel;
+  async function channelCreate() {
+    const name = prompt('Nome do novo canal (ex.: Masmorra, Taverna, Floresta):');
+    if (!name || !name.trim()) return;
+    try {
+      const r = await api('/api/campaign-map/channels',
+        { campaignId: M.campaignId, action: 'create', name: name.trim() });
+      M.channels = r.channels; M.channelsVersion = r.channelsVersion; M.activeChannelId = r.activeChannelId;
+      await switchChannel(r.channel.id, true);
+    } catch (e) { setStatus(e.message); }
+  }
+  async function channelRename() {
+    const name = prompt('Novo nome do canal:', M.channelName);
+    if (!name || !name.trim()) return;
+    try {
+      const r = await api('/api/campaign-map/channels',
+        { campaignId: M.campaignId, action: 'rename', channelId: M.channelId, name: name.trim() });
+      M.channelName = r.channel.name; M.channels = r.channels; M.channelsVersion = r.channelsVersion;
+      updateChannels({}); setStatus('canal renomeado');
+    } catch (e) { setStatus(e.message); }
+  }
+  async function channelDelete() {
+    if (M.channels.length <= 1) { setStatus('a campanha precisa de pelo menos um canal'); return; }
+    if (!confirm('Apagar o canal "' + M.channelName + '" com mapa, tokens e névoa dele?')) return;
+    try {
+      const r = await api('/api/campaign-map/channels',
+        { campaignId: M.campaignId, action: 'delete', channelId: M.channelId });
+      M.channels = r.channels; M.channelsVersion = r.channelsVersion; M.activeChannelId = r.activeChannelId;
+      M.channelId = null;
+      await switchChannel(r.activeChannelId, true);
+    } catch (e) { setStatus(e.message); }
+  }
+
+  // ---------- gerador de mapa com IA ----------
+  const AI_STYLES = [['masmorra', '🏰 Masmorra'], ['floresta', '🌲 Floresta'], ['taverna', '🍺 Taverna'],
+    ['cidade', '🏘 Cidade'], ['caverna', '🕳 Caverna'], ['navio', '⛵ Navio'], ['neve', '❄️ Neve'], ['deserto', '🏜 Deserto']];
+  window.mapAiStyle = style => { M.ai.style = style; renderPanel(); };
+  window.mapAiGenerate = async () => {
+    const descEl = document.getElementById('maiDesc');
+    M.ai.description = descEl ? descEl.value : M.ai.description;
+    M.ai.busy = true; M.ai.error = ''; M.ai.preview = null;
+    renderPanel();
+    setStatus('gerando mapa com IA… pode levar até ~1 min');
+    try {
+      const r = await api('/api/campaign-map/generate', {
+        campaignId: M.campaignId, channelId: M.channelId,
+        description: M.ai.description, style: M.ai.style
+      });
+      M.ai.preview = r;
+      setStatus('prévia pronta · ' + r.w + '×' + r.h + ' · ' + Math.round(r.bytes / 1024) + ' KB');
+    } catch (e) {
+      M.ai.error = e.message;
+      setStatus('a IA falhou — tente de novo');
+    } finally {
+      M.ai.busy = false;
+      renderPanel();
+    }
+  };
+  window.mapAiUse = async () => {
+    if (!M.ai.preview) return;
+    setStatus('aplicando mapa gerado neste canal…');
+    try {
+      const r = await api('/api/campaign-map/image', {
+        campaignId: M.campaignId, channelId: M.channelId, imageId: M.ai.preview.imageId
+      });
+      M.version = r.version; M.imageVersion = r.imageVersion;
+      M.image = r.image; M.imageEl = null;
+      if (r.image && r.image.url) {
+        const img = new Image();
+        img.onload = () => { M.imageEl = img; fitView(); requestDraw(); };
+        img.src = r.image.url;
+      }
+      M.ai.preview = null; M.panel = '';
+      setStatus('mapa do canal atualizado com a imagem gerada');
+      renderPanel(); requestDraw();
+    } catch (e) { M.ai.error = e.message; renderPanel(); }
+  };
 
   // ---------- ferramentas e painéis ----------
   function setTool(tool) {
@@ -483,7 +636,31 @@
     if (!panelEl) return;
     let html = '';
     const sel = M.tokens.find(t => t.id === M.selectedId);
-    if (M.panel === 'add') {
+    if (M.panel === 'ai') {
+      if (!M.isOwner) {
+        html = '<p class="muted" style="margin:0">Gerar mapa com IA é do mestre.</p>';
+      } else {
+        const chips = AI_STYLES.map(([id, label]) =>
+          `<button class="small${M.ai.style === id ? '' : ' ghost'}" onclick="mapAiStyle('${id}')">${label}</button>`).join(' ');
+        html = `<div class="map-panel-title">✨ Gerar mapa com IA — canal ${esc(M.channelName)}</div>
+          <div class="row">${chips}</div>
+          <div class="row" style="margin-top:8px">
+            <input id="maiDesc" placeholder="Descreva em português (ex.: sala do trono com pilares quebrados e um fosso)" value="${esc(M.ai.description)}" style="flex:1">
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="small" onclick="mapAiGenerate()" ${M.ai.busy ? 'disabled' : ''}>${M.ai.busy ? 'Gerando… aguarde' : 'Gerar prévia'}</button>
+            <span class="muted">vista de cima, grade sutil, sem personagens/texto. Grátis sem chave pode levar ~1 min e sai em até ~768px.</span>
+          </div>
+          ${M.ai.error ? `<p class="map-ai-error">${esc(M.ai.error)} <button class="small ghost" onclick="mapAiGenerate()">Tentar de novo</button></p>` : ''}
+          ${M.ai.preview ? `<div class="map-ai-preview">
+            <img src="${esc(M.ai.preview.url)}" alt="Prévia do mapa gerado">
+            <div class="row" style="margin-top:8px">
+              <button class="small" onclick="mapAiUse()">Usar como mapa deste canal</button>
+              <button class="small ghost" onclick="mapAiGenerate()">Gerar outra</button>
+              <span class="muted">${M.ai.preview.w}×${M.ai.preview.h} · ${Math.round(M.ai.preview.bytes / 1024)} KB</span>
+            </div></div>` : ''}`;
+      }
+    } else if (M.panel === 'add') {
       const chars = M.characters.length
         ? M.characters.map(ch => `<button class="small ghost" onclick="mapAddCharToken(${ch.id})">${esc(ch.name)}${ch.mine ? '' : ' (' + esc(ch.ownerName || '') + ')'}</button>`).join(' ')
         : '<span class="muted">Nenhum personagem ligado a esta campanha.</span>';
@@ -633,7 +810,7 @@
   window.mapRemoveImage = async () => {
     if (!confirm('Remover a imagem e voltar ao tabuleiro quadriculado?')) return;
     try {
-      const r = await api('/api/campaign-map/image', { campaignId: M.campaignId, image: null });
+      const r = await api('/api/campaign-map/image', { campaignId: M.campaignId, channelId: M.channelId, image: null });
       M.version = r.version; M.imageVersion = r.imageVersion;
       M.image = null; M.imageEl = null;
       fitView(); renderPanel(); requestDraw();
@@ -679,11 +856,11 @@
       const img = await compressImage(file);
       setStatus('enviando ' + Math.round(img.bytes / 1024) + ' KB (original ' + Math.round(img.originalBytes / 1024) + ' KB)…');
       const r = await api('/api/campaign-map/image', {
-        campaignId: M.campaignId,
+        campaignId: M.campaignId, channelId: M.channelId,
         image: { dataUrl: img.dataUrl, w: img.w, h: img.h, name: file.name }
       });
       M.version = r.version; M.imageVersion = r.imageVersion;
-      M.image = { w: img.w, h: img.h, name: file.name };
+      M.image = r.image || { w: img.w, h: img.h, name: file.name };
       const el = new Image();
       el.onload = () => { M.imageEl = el; fitView(); requestDraw(); };
       el.src = img.dataUrl;
