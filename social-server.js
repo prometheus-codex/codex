@@ -16,7 +16,16 @@ const err = (code, error) => ({ error, code });
 // lugar onde a foto aparece (perfil, conversas, grupos, busca, ADM).
 // O desenho de cada uma é CSS (public/index.html, .frame-<id>).
 const FRAMES = ['', 'dourada', 'neon', 'fogo', 'gelo', 'sombra', 'natureza', 'arcana'];
-const frameOk = v => FRAMES.includes(String(v || '')) ? String(v || '') : '';
+// Moldura épica exclusiva da conta ADM/Prometheus: não entra no
+// seletor dos outros usuários e o servidor recusa/strip se uma conta
+// comum tentar salvar ou já tiver esse valor gravado.
+const ADMIN_FRAMES = ['prometeu'];
+const frameOk = (v, user) => {
+  const frame = String(v || '');
+  if (FRAMES.includes(frame)) return frame;
+  if (user && user.isAdmin && ADMIN_FRAMES.includes(frame)) return frame;
+  return '';
+};
 // Vínculo com o Discord guardado no perfil (só identidade pública:
 // id, @usuário e nome; token nunca fica guardado).
 function ensureDiscord(p) {
@@ -49,7 +58,7 @@ function ensureProfile(user) {
   p.displayName = str(p.displayName, LIMITS.displayName);
   p.bio = str(p.bio, LIMITS.bio);
   p.avatarId = imageIdOk(p.avatarId) ? p.avatarId : '';
-  p.frame = frameOk(p.frame);
+  p.frame = frameOk(p.frame, user);
   ensureDiscord(p);
   return p;
 }
@@ -72,7 +81,7 @@ function updateProfile(user, body) {
   const p = ensureProfile(user);
   if (body.displayName !== undefined) p.displayName = str(body.displayName, LIMITS.displayName);
   if (body.bio !== undefined) p.bio = str(body.bio, LIMITS.bio);
-  if (body.frame !== undefined) p.frame = frameOk(body.frame);
+  if (body.frame !== undefined) p.frame = frameOk(body.frame, user);
   return p;
 }
 function searchUsers(state, me, query, isOnline) {
@@ -285,7 +294,7 @@ function purgeUser(state, userId) {
 }
 
 module.exports = {
-  LIMITS, FRAMES, ensureState, ensureProfile, publicProfile, updateProfile,
+  LIMITS, FRAMES, ADMIN_FRAMES, ensureState, ensureProfile, publicProfile, updateProfile,
   searchUsers, listChats, getMessages, createDirect, createGroup,
   sendMessage, markRead, groupAction, avatarReferenced, purgeUser
 };
