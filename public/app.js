@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
+let openCampaignId = null; // pasta de campanha aberta (sala); null = só as pastas
 let trueStrike = { armed: false, type: 'radiante', charId: null }; // Golpe Certeiro armado p/ próximo ataque+dano
 const mod = s => Math.floor((s - 10) / 2);
 const fmt = n => (n >= 0 ? '+' : '') + n;
@@ -105,6 +106,7 @@ async function refresh() {
     : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
   const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
   renderCampaigns();
+  if (openCampaignId) renderCampRoom();
   if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; if (window.__sheetBody) renderSheet(); } }
   if (window.SheetWindows) SheetWindows.refreshChips();
 }
@@ -115,11 +117,26 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   ['chars','campaigns','library','roller'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
 });
 
-// ---------- Criação ----------
-function charForm(d, title) {
+// ---------- Criação (tela separada da lista) ----------
+window.showCharCreate = () => {
+  $('charsHome').classList.add('hidden');
+  $('charCreate').classList.remove('hidden');
+  $('charCreateForm').innerHTML = '';
+  window.scrollTo(0, 0);
+};
+window.exitCharCreate = () => {
+  $('charCreate').classList.add('hidden');
+  $('charsHome').classList.remove('hidden');
+  $('charCreateForm').innerHTML = '';
+};
+$('newCharBtn').onclick = () => showCharCreate();
+$('charCreateBack').onclick = () => exitCharCreate();
+// target: 'charCreateForm' na tela de novo personagem; 'modal' ao editar ficha.
+function charForm(d, title, target) {
   d = d || {};
+  target = target || 'charCreateForm';
   const ab = d.abilities || { str:10, dex:10, con:10, int:10, wis:10, cha:10 };
-  $('modal').innerHTML = `<div class="card"><h2>${title}</h2>
+  $(target).innerHTML = `<div class="card"><h2>${title}</h2>
   <div class="grid g3">
     <div><label>Nome</label><input id="f_name" value="${esc(d.name||'')}"></div>
     <div><label>Classe</label><select id="f_class">${CLASSES.map(c=>`<option ${c===d.className?'selected':''}>${c}</option>`).join('')}</select></div>
@@ -137,8 +154,8 @@ function charForm(d, title) {
   <h3>Atributos</h3><div class="grid g3">${ABILITIES.map(([k,n])=>`<div><label>${n}</label><input id="f_${k}" type="number" min="1" max="30" value="${ab[k]}"></div>`).join('')}</div>
   <label>Notas</label><textarea id="f_notes" rows="3">${esc(d.notes||'')}</textarea>
   <p class="err" id="f_err"></p>
-  <div class="row"><button id="f_save">Salvar personagem</button><button class="ghost" onclick="document.getElementById('modal').innerHTML=''">Cancelar</button></div></div>`;
-  $('modal').scrollIntoView({ behavior: 'smooth' });
+  <div class="row"><button id="f_save">Salvar personagem</button><button class="ghost" onclick="document.getElementById('${target}').innerHTML=''">Cancelar</button></div></div>`;
+  $(target).scrollIntoView({ behavior: 'smooth' });
   $('f_save').onclick = async () => {
     const data = { name: $('f_name').value.trim(), className: $('f_class').value, subclass: $('f_sub').value.trim(),
       species: $('f_species').value, background: $('f_bg').value, level: +$('f_level').value,
@@ -155,7 +172,7 @@ function charForm(d, title) {
       concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration };
     try {
       const r = await api('/api/characters', { data, campaignId: activeCampaign });
-      $('modal').innerHTML = ''; await refresh(); openSheet(r.id);
+      $(target).innerHTML = ''; exitCharCreate(); await refresh(); openSheet(r.id);
     } catch (e) { $('f_err').textContent = e.message; }
   };
 }
@@ -601,7 +618,7 @@ window.autoSpellStats = async () => {
   await saveCurrent(); await refresh();
 };
 window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; current.feats = $('featsIn').value.split(',').map(s => s.trim()).filter(Boolean); await saveCurrent(); await refresh(); alert('Salvo.'); };
-window.editSheet = () => { const c = current; charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)'); };
+window.editSheet = () => { const c = current; charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)', 'modal'); };
 // ---------- Subida de nível guiada: características automáticas + escolhas ----------
 let LU = null;
 function luPlan(c) {
@@ -844,38 +861,136 @@ window.doExpr = (expr, label) => postRoll({ label, expr }, null).catch(e => aler
 });
 $('exprRoll').onclick = () => postRoll({ label: 'Rolador livre', expr: $('expr').value.trim() }, $('rollOut')).catch(e => alert(e.message));
 
-// ---------- Campanhas ----------
-$('campCreate').onclick = async () => {
-  try { const r = await api('/api/campaigns', { name: $('campName').value.trim(), description: $('campDesc').value }); activeCampaign = r.id; await refresh(); loadFeed();
+// ---------- Campanhas: pastas fechadas + sala da campanha ----------
+// A aba mostra só as pastas. Entrar numa pasta abre a sala dela
+// (personagens ligados, mapa, feed, revelado e o login do mestre).
+window.showCampCreate = () => {
+  $('campHome').classList.add('hidden');
+  $('campRoom').classList.add('hidden');
+  $('campCreate').classList.remove('hidden');
+  window.scrollTo(0, 0);
+};
+window.exitCampCreate = () => {
+  $('campCreate').classList.add('hidden');
+  if (openCampaignId) $('campRoom').classList.remove('hidden');
+  else $('campHome').classList.remove('hidden');
+};
+$('newCampBtn').onclick = () => showCampCreate();
+$('campCreateBack').onclick = () => exitCampCreate();
+$('campCreateBtn').onclick = async () => {
+  try { const r = await api('/api/campaigns', { name: $('campName').value.trim(), description: $('campDesc').value });
+    $('campName').value = ''; $('campDesc').value = '';
+    await refresh(); enterCampaign(r.id);
     if (r.code) alert('Campanha criada! Código para os jogadores entrarem: ' + r.code); }
   catch (e) { alert(e.message); }
 };
 $('campJoin').onclick = async () => {
-  try { const r = await api('/api/campaigns/join', { code: $('campJoinCode').value.trim() }); activeCampaign = r.id; $('campJoinCode').value = ''; await refresh(); loadFeed();
+  try { const r = await api('/api/campaigns/join', { code: $('campJoinCode').value.trim() });
+    $('campJoinCode').value = ''; await refresh(); enterCampaign(r.id);
     alert('Você entrou na campanha ' + r.name + '. Ligue seu personagem nela para aparecer no mapa.'); }
   catch (e) { alert(e.message); }
 };
 function renderCampaigns() {
   $('campList').innerHTML = campaigns.length ? campaigns.map(c => `
-    <div class="card" style="margin:8px 0"><div class="row"><h3 style="flex:1;margin:0">${esc(c.name)} ${activeCampaign===c.id?'· ativa':''}</h3>
-    <button class="small" onclick="setCampaign(${c.id})">Usar esta campanha</button>
-    <button class="small" onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
-    ${c.isOwner ? `<button class="small" onclick="openGm(${c.id})">🛡️ Escudo do mestre</button>` : ''}
-    <button class="small ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
-    <button class="small ghost" onclick="delCampaign(${c.id})">${c.code ? 'Apagar' : 'Sair'}</button></div>
-    <p class="muted">${esc(c.description||'')}</p>
-    <p class="muted">${c.code ? 'Código dos jogadores: <b>' + esc(c.code) + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro' : 'Mestre: ' + esc(c.ownerName || '')}</p>
-    <p>Personagens: ${characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ') || '<span class="muted">nenhum</span>'}</p></div>`).join('')
-    : '<p class="muted">Nenhuma campanha ainda.</p>';
+    <button type="button" class="camp-folder" onclick="enterCampaign(${c.id})" aria-label="Entrar na campanha ${esc(c.name)}">
+      ${activeCampaign === c.id ? '<span class="folder-active">ativa</span>' : ''}
+      <b>${esc(c.name)}</b>
+      <span class="folder-meta">${c.isOwner ? 'Você é o mestre' : 'Mestre: ' + esc(c.ownerName || '')}
+        · ${c.memberCount || 0} jogador(es)${c.description ? '<br>' + esc(c.description) : ''}</span>
+      <span class="folder-open">Entrar na campanha →</span>
+    </button>`).join('')
+    : '<p class="muted">Nenhuma campanha ainda. Toque em “Nova campanha” pra criar a sua ou entrar com o código de um mestre.</p>';
 }
-window.setCampaign = id => { activeCampaign = id; if (window.GmPanel) GmPanel.onCampaignChange(id); renderCampaigns(); loadFeed(); if (current) renderSheet(); };
+window.enterCampaign = id => {
+  openCampaignId = id; activeCampaign = id;
+  if (window.GmPanel) GmPanel.onCampaignChange(id);
+  $('campCreate').classList.add('hidden');
+  $('campHome').classList.add('hidden');
+  $('campRoom').classList.remove('hidden');
+  renderCampaigns(); renderCampRoom(); loadFeed();
+  if (current) renderSheet();
+  window.scrollTo(0, 0);
+};
+window.exitCampaign = () => {
+  openCampaignId = null;
+  if (window.GmPanel) GmPanel.close();
+  $('campRoom').classList.add('hidden');
+  $('campRoom').innerHTML = '';
+  $('campHome').classList.remove('hidden');
+  renderCampaigns();
+  window.scrollTo(0, 0);
+};
+// Sala da campanha aberta: tudo dela fica aqui dentro.
+function renderCampRoom() {
+  const c = campaigns.find(x => x.id === openCampaignId);
+  if (!c) { exitCampaign(); return; }
+  // Preserva o Escudo aberto e a senha digitada ao atualizar a sala.
+  const oldPanel = $('gmPanel');
+  const keepPanel = oldPanel && oldPanel.innerHTML ? oldPanel : null;
+  if (keepPanel) keepPanel.remove();
+  const oldPass = $('masterPass') ? $('masterPass').value : '';
+  const linked = characters.filter(ch => (ch.campaignIds || []).includes(c.id));
+  $('campRoom').innerHTML = `
+    <div class="screen-head"><button class="ghost" onclick="exitCampaign()">← Campanhas</button>
+      <h2>📁 ${esc(c.name)}</h2></div>
+    <div class="card">
+      ${c.description ? `<p style="margin-top:0">${esc(c.description)}</p>` : ''}
+      <p class="muted">${c.isOwner
+        ? 'Você é o mestre desta campanha. Código dos jogadores: <b>' + esc(c.code || '') + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro'
+        : 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro'}</p>
+      <div class="row">
+        <button onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
+        <button class="ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
+        <button class="ghost" onclick="delCampaign(${c.id})">${c.code ? 'Apagar campanha' : 'Sair da campanha'}</button>
+      </div>
+      <h3>Meus personagens nesta campanha</h3>
+      <p>${characters.length ? characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ')
+        : '<span class="muted">Você ainda não tem personagem. Crie um na aba Personagens.</span>'}</p>
+      <p class="muted">${linked.length ? 'Ligado(s): ' + linked.map(ch => esc(ch.name)).join(', ') + '. Personagem ligado aparece no mapa e rola pra esta campanha.' : 'Nenhum personagem seu ligado ainda — marque acima pra aparecer no mapa.'}</p>
+    </div>
+    ${c.isOwner ? `
+    <div class="master-login" aria-label="Login do mestre">
+      <h2>🛡️ Login do mestre</h2>
+      <p class="muted">Coloque a senha do mestre desta campanha pra liberar os seus arquivos: anotações, preparos, NPCs secretos, bestiário e o Escudo do mestre. Jogador não vê nada disso.</p>
+      <div class="row">
+        <input id="masterPass" type="password" autocomplete="current-password" style="flex:1;min-width:180px"
+          placeholder="${c.gmPasswordSet ? 'Senha do mestre' : 'Senha do mestre (se você definiu uma)'}"
+          onkeydown="if(event.key==='Enter')masterLogin(${c.id})">
+        <button onclick="masterLogin(${c.id})">🔓 Entrar como mestre</button>
+      </div>
+      <p class="err" id="masterLoginErr"></p>
+      ${c.gmPasswordSet ? '<p class="muted">O desbloqueio vale por 30 minutos.</p>'
+        : '<p class="muted">Você ainda não definiu uma senha: entre e defina uma nas configurações do escudo pra proteger seus arquivos.</p>'}
+    </div>` : ''}
+    <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
+    <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>`;
+  if (keepPanel) $('gmPanel').replaceWith(keepPanel);
+  if (oldPass && $('masterPass')) $('masterPass').value = oldPass;
+  loadFeed().catch(() => {});
+}
+// Login do mestre: mesma senha do escudo. Certa = arquivos liberados.
+window.masterLogin = async id => {
+  const err = $('masterLoginErr');
+  try {
+    await GmPanel.masterLogin(id, $('masterPass').value);
+    if (err) err.textContent = '';
+  } catch (e) { if (err) err.textContent = e.message; else alert(e.message); }
+};
+window.setCampaign = id => enterCampaign(id);
 window.delCampaign = async id => { const c = campaigns.find(x => x.id === id); const own = c && c.code;
-  if (confirm(own ? 'Apagar campanha (e o mapa)? As fichas continuam.' : 'Sair desta campanha?')) { await api('/api/campaigns/delete', { id }); if (activeCampaign === id) activeCampaign = null; refresh(); loadFeed(); } };
+  if (confirm(own ? 'Apagar campanha (e o mapa)? As fichas continuam.' : 'Sair desta campanha?')) {
+    await api('/api/campaigns/delete', { id });
+    if (activeCampaign === id) activeCampaign = null;
+    if (openCampaignId === id) exitCampaign();
+    refresh(); } };
 window.linkChar = async (charId, campId, link) => { await api('/api/link', { characterId: charId, campaignId: campId, link }); refresh(); };
 async function loadFeed() {
+  if (!$('feed')) return; // feed mora dentro da sala da campanha
   const r = await api('/api/rolls' + (activeCampaign ? '?campaignId=' + activeCampaign : ''));
-  $('feedTitle').textContent = activeCampaign ? '— ' + ((campaigns.find(c => c.id === activeCampaign) || {}).name || '') : '— todas';
-  $('feed').innerHTML = r.rolls.length ? r.rolls.map(x => `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
+  const ft = $('feedTitle'), fd = $('feed');
+  if (!fd) return;
+  if (ft) ft.textContent = activeCampaign ? '— ' + ((campaigns.find(c => c.id === activeCampaign) || {}).name || '') : '— todas';
+  fd.innerHTML = r.rolls.length ? r.rolls.map(x => `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
     : '<p class="muted">Nenhuma rolagem ainda.</p>';
 }
 
