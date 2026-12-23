@@ -52,7 +52,8 @@ function partySummary(campaign, characters, users) {
       return {
         id: ch.id, name: ch.name, ownerId: ch.ownerId,
         ownerName: owner ? owner.username : '',
-        className: ch.className, level: ch.level,
+        className: ch.className, subclass: ch.subclass || '',
+        species: ch.species || '', level: ch.level,
         hpCurrent: ch.hpCurrent, hpMax: ch.hpMax, hpTemp: ch.hpTemp || 0,
         armorClass: ch.armorClass, conditions: ch.conditions || [],
         concentration: ch.concentration || '',
@@ -64,12 +65,24 @@ function partySummary(campaign, characters, users) {
 // Visão completa: SÓ para o mestre. Quem chama confere isGm antes.
 function gmView(campaign, characters, users) {
   ensureGm(campaign);
+  // Sem ownerId na vista do mestre: ele acompanha nome/PV/estado, e a
+  // ficha do ADM entra no grupo como qualquer outra, sem marca especial.
+  const ini = campaign.gmInitiative;
+  const initiative = Object.assign({}, ini, {
+    encounter: ini.encounter ? Object.assign({}, ini.encounter, {
+      requests: (ini.encounter.requests || []).map(r => ({
+        characterId: r.characterId, characterName: r.characterName,
+        ownerName: r.ownerName, bonus: r.bonus, status: r.status,
+        die: r.die, total: r.total, at: r.at }))
+    }) : null
+  });
   return {
     campaignId: campaign.id, campaignName: campaign.name,
     notes: campaign.gmNotes, npcs: campaign.gmNpcs,
     secretRolls: campaign.gmSecretRolls.slice().reverse(),
-    initiative: campaign.gmInitiative,
-    party: partySummary(campaign, characters, users),
+    initiative,
+    party: partySummary(campaign, characters, users)
+      .map(p => { const q = Object.assign({}, p); delete q.ownerId; return q; }),
     passwordSet: !!campaign.gmPasswordHash,
     conditions: CONDITIONS
   };
