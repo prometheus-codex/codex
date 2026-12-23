@@ -98,9 +98,13 @@ próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 - **Importação de PDF**: lê campos de ficha preenchível e texto embutido sem
   biblioteca externa. PDF escaneado (imagem) não tem texto — o site avisa e
   oferece preenchimento manual. Sempre confira a prévia antes de salvar.
-- **Biblioteca**: índice buscável com nomes PT/EN, resumo curto e link direto
-  ao 5etools. Texto completo de livros protegidos não é copiado; conteúdo do
-  SRD 5.2 (licença CC) pode ser expandido livremente em `public/library.js`.
+- **Biblioteca**: ~2.016 entradas buscáveis PT/EN (13 classes, 52 subclasses,
+  37 espécies/linhagens, 16 antecedentes, 75 talentos, 391 magias separadas
+  por nível e escola com filtro dos dois, 767 itens, 503 monstros, 162 regras),
+  com resumo curto próprio, botão "+ ficha" e link direto ao 5etools. Os dados
+  grandes ficam em `public/libdata-*.js`, carregados sob demanda ao abrir a
+  aba Biblioteca. Texto completo de livros protegidos não é copiado; fora do
+  SRD 5.2 (licença CC) entra só nome traduzido + resumo + link.
 - Sessões e dados ficam num único registro JSON no Postgres — ótimo para um
   grupo de RPG; não é arquitetura para milhares de usuários simultâneos.
 
