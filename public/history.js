@@ -22,9 +22,20 @@
 
   function loggedIn() {
     var app = document.getElementById('app');
-    return app && !app.classList.contains('hidden');
+    var t20 = document.getElementById('tormentaApp');
+    return (app && !app.classList.contains('hidden')) ||
+      (t20 && !t20.classList.contains('hidden'));
   }
-  function campId() { try { return activeCampaign || null; } catch (e) { return null; } }
+  function campId() {
+    try {
+      if (activeCampaign) return activeCampaign;
+      var t20 = document.getElementById('tormentaApp');
+      if (t20 && !t20.classList.contains('hidden') && window.__t20CampaignId) {
+        return window.__t20CampaignId;
+      }
+      return null;
+    } catch (e) { return null; }
+  }
   function campName() {
     try {
       var c = (campaigns || []).find(function (x) { return x.id === activeCampaign; });
@@ -71,8 +82,11 @@
       if (r.whisper) badges += whisperBadgeHtml(r);
       if (r.spell) {
         var sp = r.spell;
-        var level = sp.level === 0 ? 'truque' : 'magia de ' + sp.level + 'º nível';
-        var cost = sp.level === 0 ? 'sem gastar espaço'
+        var isT20 = sp.system === 'tormenta20';
+        var level = isT20 ? 'magia de ' + sp.level + 'º círculo'
+          : sp.level === 0 ? 'truque' : 'magia de ' + sp.level + 'º nível';
+        var cost = isT20 ? (sp.slotLevel ? sp.slotLevel + ' PM gastos' : 'sem custo')
+          : sp.level === 0 ? 'sem gastar espaço'
           : sp.freeUsed ? 'uso gratuito do talento'
           : sp.slotUsed ? 'espaço de ' + sp.slotLevel + 'º nível gasto' : '';
         var facts = [sp.damage,
