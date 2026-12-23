@@ -177,7 +177,7 @@
     '.t20hb-msg{border:3px solid var(--ink);border-radius:6px;padding:9px 12px;margin:10px 0;font-weight:700;background:var(--yellow-soft);color:var(--ink)}',
     '.t20hb-msg.err{background:var(--red);color:#fff}',
     'html[data-theme="neon"] .t20hb-msg.err{color:#14001f}',
-    '.t20hb-desc{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}',
+    '.t20hb-desc{white-space:pre-wrap;overflow-wrap:break-word;margin:6px 0}',
     '.t20hb-counters{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:8px 0 0}',
     '.t20hb-counters .t20hb-badge{margin-bottom:0;font-size:12px;padding:2px 10px}',
     '.t20hb-cols{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}',
@@ -501,7 +501,12 @@
     }).join('');
     var camps = myCamps();
     var isBlocked = blocked(d);
-    return '<div class="card"><h3 style="margin-top:0">' +
+    if (!d._formKey) {
+      d._formKey = d.id ? 'id-' + d.id
+        : 'new-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    }
+    return '<div class="card" data-t20hb-form="' + E(d._formKey) +
+      '"><h3 style="margin-top:0">' +
       (d.id ? 'Editar homebrew' : 'Novo homebrew') + ' de Tormenta 20</h3>' +
       '<div class="t20hb-counters"><span class="t20hb-badge' + (full(d.kind) ? ' full' : '') + '">' +
       KIND_PLURAL[d.kind] + ' ' + count(d.kind) + '/' + S.limit +
@@ -540,6 +545,11 @@
   }
   function readForm() {
     var d = S.draft; if (!d || !host) return;
+    // Só lê se o formulário na tela é deste rascunho (trocar pra
+    // Novo/Editar não pode herdar os campos do formulário anterior).
+    var formEl = host.querySelector('[data-t20hb-form]');
+    if (!formEl || !d._formKey ||
+        formEl.getAttribute('data-t20hb-form') !== d._formKey) return;
     var kindEl = host.querySelector('#t20hbKind');
     var nameEl = host.querySelector('#t20hbName');
     var descEl = host.querySelector('#t20hbDesc');
@@ -591,6 +601,9 @@
   // ---------- render principal ----------
   function render() {
     if (!host) return;
+    // Formulário aberto sobrevive a qualquer rerender (busca, aba,
+    // recarga): lê o que está na tela antes de reconstruir.
+    if (S.draft) readForm();
     ensureCss();
     var subtabs = [['oficina', '🧪 Oficina'], ['comunidade', '🌐 Comunidade']]
       .map(function (t) {
@@ -713,21 +726,26 @@
   function onInput(ev) {
     var t = ev.target;
     if (t.id === 't20hbSearch') {
+      var wasActive = document.activeElement === t;
       S.search = t.value;
-      // Só a lista rerenderiza: o foco continua no campo de busca.
-      var list = host.querySelector('.grid, p.muted');
       render();
       var again = host.querySelector('#t20hbSearch');
-      if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
-      void list;
+      if (again && wasActive) {
+        again.focus();
+        again.setSelectionRange(again.value.length, again.value.length);
+      }
     } else if (t.id === 't20hbComSearch') {
       S.comSearch = t.value;
       clearTimeout(comTimer);
       comTimer = setTimeout(function () {
         loadCommunity().then(function () {
+          // Só devolve o foco se a pessoa ainda está na busca —
+          // senão o fetch roubava o foco de onde ela foi.
+          var stillThere = document.activeElement &&
+            document.activeElement.id === 't20hbComSearch';
           render();
           var again = host.querySelector('#t20hbComSearch');
-          if (again && document.activeElement !== again) {
+          if (again && stillThere) {
             again.focus();
             again.setSelectionRange(again.value.length, again.value.length);
           }

@@ -15,6 +15,7 @@
 (function () {
   'use strict';
   var S = null; // { container, campId, helpers, data, mode }
+  var loadGen = 0; // troca de campanha invalida load em voo
 
   function esc(s) {
     if (S && S.helpers && S.helpers.esc) return S.helpers.esc(s);
@@ -76,6 +77,56 @@
     injectStyle();
     S.container.innerHTML = '<div class="t20gm">' + html + '</div>';
   }
+  // Edições não salvas sobrevivem ao reload (mesmo padrão do gm.js):
+  // captura campo mexido (valor != renderizado) e restaura + foco.
+  function fieldKey(el, idx) {
+    var card = el.closest('[data-npc],[data-note],[data-sheet],[data-ini]');
+    var cardId = card ? (card.getAttribute('data-npc') ||
+      card.getAttribute('data-note') || card.getAttribute('data-sheet') ||
+      card.getAttribute('data-ini')) : '';
+    return cardId + '|' + el.className + '|' +
+      (cardId ? '' : idx) + '|' +
+      (el.type === 'checkbox' ? el.value : '');
+  }
+  function captureDrafts() {
+    var drafts = {};
+    if (!S || !S.container) return drafts;
+    S.container.querySelectorAll('input,textarea,select')
+      .forEach(function (el, idx) {
+        if (el.type === 'file' || el.dataset.gmInit == null) return;
+        var val = el.type === 'checkbox' ? String(el.checked) : el.value;
+        if (val !== el.dataset.gmInit) drafts[fieldKey(el, idx)] = val;
+      });
+    var ae = document.activeElement;
+    if (ae && S.container.contains(ae) &&
+        /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) {
+      var all = S.container.querySelectorAll('input,textarea,select');
+      drafts.__focus = fieldKey(ae, Array.prototype.indexOf.call(all, ae));
+      try { drafts.__sel = ae.selectionStart; } catch (e) {}
+    }
+    return drafts;
+  }
+  function restoreDrafts(drafts) {
+    if (!S || !S.container) return;
+    var target = null;
+    S.container.querySelectorAll('input,textarea,select')
+      .forEach(function (el, idx) {
+        if (el.type === 'file') return;
+        el.dataset.gmInit = el.type === 'checkbox'
+          ? String(el.checked) : el.value;
+        var key = fieldKey(el, idx);
+        if (drafts && drafts[key] != null) {
+          if (el.type === 'checkbox') el.checked = drafts[key] === 'true';
+          else el.value = drafts[key];
+        }
+        if (drafts && drafts.__focus === key) target = el;
+      });
+    if (target) {
+      target.focus();
+      try { target.setSelectionRange(drafts.__sel, drafts.__sel); }
+      catch (e) {}
+    }
+  }
   function head(title, sub) {
     return '<div class="row"><h2 style="flex:1;margin:0">' + esc(title) + '</h2>' +
       (S.helpers && S.helpers.onClose
@@ -135,18 +186,27 @@
       (ini + notes + npcs || '<p class="muted">Nada revelado ainda.</p>'));
   }
   function loadRevealed() {
+    var gen = loadGen, id = S.campId;
     return api('/api/tormenta-gm/revealed?campaignId=' +
-        encodeURIComponent(S.campId))
-      .then(function (d) { if (S && S.mode === 'revealed') renderRevealedData(d); });
+        encodeURIComponent(id))
+      .then(function (d) {
+        if (S && S.mode === 'revealed' && gen === loadGen &&
+            S.campId === id) renderRevealedData(d);
+      });
   }
 
   // ---------- Área do mestre ----------
   function load() {
+    var gen = loadGen, id = S.campId;
     var keepScroll = window.scrollY;
     return apiGm('/api/tormenta-gm').then(function (d) {
-      if (!S || S.mode !== 'gm') return;
+      if (!S || S.mode !== 'gm' || gen !== loadGen || S.campId !== id) {
+        return;
+      }
+      var drafts = captureDrafts();
       S.data = d;
       renderGm();
+      restoreDrafts(drafts);
       window.scrollTo(0, keepScroll);
     });
   }
@@ -387,7 +447,9 @@
       var amount = act === 'party-all'
         ? numVal(S.container, '.t20-party-all-amt')
         : numVal(card, '.t20-amt');
-      if (!amount) return fail(new Error('Informe a quantidade.'));
+      if (!amount || amount <= 0) {
+        return fail(new Error('Informe uma quantidade maior que zero.'));
+      }
       mutate('/api/tormenta-gm/party', {
         action: btn.getAttribute('data-kind'), amount: amount,
         sheetIds: act === 'party' && card
@@ -441,8 +503,8 @@
       } else if (act === 'npc-hp') {
         var kind = btn.getAttribute('data-kind');
         var amt = numVal(card, '.t20-amt');
-        if (kind !== 'restoreFull' && !amt) {
-          return fail(new Error('Informe a quantidade.'));
+        if (kind !== 'restoreFull' && (!amt || amt <= 0)) {
+          return fail(new Error('Informe uma quantidade maior que zero.'));
         }
         mutate('/api/tormenta-gm/npcs',
           { action: kind, id: id, amount: amt }).catch(function () {});
@@ -503,6 +565,7 @@
   }
 
   function setup(container, campaignId, helpers, mode) {
+    loadGen++;
     if (S && S.container && S.container !== container) destroy();
     S = { container: container, campId: campaignId,
       helpers: helpers || {}, data: null, mode: mode };
@@ -513,6 +576,7 @@
     show('<p class="muted">Carregando o escudo de Tormenta 20…</p>');
   }
   function destroy() {
+    loadGen++;
     if (!S) return;
     S.container.removeEventListener('click', onClick);
     S.container.removeEventListener('keydown', onKeydown);

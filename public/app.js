@@ -139,9 +139,17 @@ function startPresence() {
   presenceTimer = setInterval(() => sendHeartbeat(), 8000);
 }
 
-async function boot() {
-  const d = await api('/api/me');
-  if (d.username) { me = d; showApp(); }
+async function boot(retries) {
+  try {
+    const d = await api('/api/me');
+    if (d.username) { me = d; showApp(); }
+  } catch (e) {
+    const left = retries == null ? 3 : retries;
+    const err = $('authErr');
+    if (err) err.textContent = 'Servidor acordando… tente de novo em alguns segundos' +
+      (left > 0 ? ' (tentando de novo sozinho).' : '.');
+    if (left > 0) setTimeout(() => boot(left - 1), 5000);
+  }
 }
 async function auth(kind) {
   try {
@@ -537,15 +545,29 @@ function charForm(d, title, target, opts) {
   let formChoices = Object.assign({}, d.choices || {});
   let formSkills = Object.assign({}, d.skills || {});
   let formLineage = d.lineage || '';
-  const openFormChoices = () => {
+  const formFake = () => ({ species: $('f_species').value, className: $('f_class').value,
+    subclass: $('f_sub').value.trim(), level: +$('f_level').value || 1,
+    lineage: formLineage, choices: formChoices, skills: formSkills });
+  const updateChoicesBtn = () => {
+    const btn = $('f_choices'); if (!btn) return;
+    const has = window.CODEX_CHOICES && dndSheetChoiceDefs(formFake()).length > 0;
+    btn.disabled = !has;
+    btn.textContent = has ? '🧭 Escolhas da raça/classe'
+      : '🧭 Escolhas (sem escolhas neste nível)';
+  };
+  const openFormChoices = silent => {
     if (!window.CODEX_CHOICES) return false;
-    const fake = { species: $('f_species').value, className: $('f_class').value,
-      subclass: $('f_sub').value.trim(), level: +$('f_level').value || 1,
-      lineage: formLineage, choices: formChoices, skills: formSkills };
+    const fake = formFake();
+    const defs = dndSheetChoiceDefs(fake);
+    if (!defs.length) {
+      if (!silent) alert('Sem escolhas da raça/classe neste nível.');
+      updateChoicesBtn();
+      return false;
+    }
     return CODEX_CHOICES.open({
       title: 'Escolhas de ' + fake.species + ' · ' + fake.className,
       subtitle: 'Aplicar guarda as escolhas neste formulário; salvar grava na ficha.',
-      choices: dndSheetChoiceDefs(fake),
+      choices: defs,
       initial: dndSheetChoiceInitial(fake),
       onApply(values) {
         Object.entries(values).forEach(([key, value]) => {
@@ -571,22 +593,51 @@ function charForm(d, title, target, opts) {
       }
     });
   };
-  $('f_choices').onclick = openFormChoices;
-  ['f_class','f_species','f_level'].forEach(id => {
+  $('f_choices').onclick = () => openFormChoices(false);
+  updateChoicesBtn();
+  ['f_class','f_species','f_level','f_sub'].forEach(id => {
     $(id).onchange = () => {
+      if (id === 'f_class') formChoices = {};
       if (id === 'f_species') {
         formLineage = '';
+        const extraSkill = (formChoices.speciesSkill || [])[0];
+        if (extraSkill && formSkills[extraSkill] === 1) formSkills[extraSkill] = 0;
+        const extraFeat = (formChoices.speciesFeat || [])[0];
+        if (extraFeat) {
+          $('f_feats').value = $('f_feats').value.split(',')
+            .map(x => x.trim()).filter(x => x && x !== extraFeat).join(', ');
+        }
         Object.keys(formChoices).filter(k => k.startsWith('species'))
           .forEach(k => delete formChoices[k]);
       }
-      openFormChoices();
+      updateChoicesBtn();
+      if (id !== 'f_sub') openFormChoices(true);
     };
   });
+  let savingForm = false;
   $('f_save').onclick = async () => {
+    if (savingForm) return;
+    const numField = (id, label, min, max) => {
+      const raw = $(id).value.trim(), v = Number(raw);
+      return raw !== '' && Number.isFinite(v) && v >= min && v <= max
+        ? v : (() => { throw new Error(label + ' precisa ser um número entre ' + min + ' e ' + max + '.'); })();
+    };
+    let level, armorClass, hpCurrent, hpMax, abilities;
+    try {
+      level = numField('f_level', 'Nível', 1, 20);
+      if (!Number.isInteger(level)) throw new Error('Nível precisa ser inteiro (1 a 20).');
+      armorClass = numField('f_ac', 'CA', 0, 30);
+      hpMax = numField('f_hpmax', 'PV máximo', 1, 999);
+      hpCurrent = numField('f_hp', 'PV atual', 0, 999);
+      abilities = Object.fromEntries(ABILITIES.map(([k, label]) =>
+        [k, numField('f_' + k, label, 1, 30)]));
+    } catch (e) { $('f_err').textContent = e.message; return; }
+    savingForm = true;
+    const saveBtn = $('f_save'); if (saveBtn) saveBtn.disabled = true;
     const data = { name: $('f_name').value.trim(), className: $('f_class').value, subclass: $('f_sub').value.trim(),
-      species: $('f_species').value, background: $('f_bg').value, level: +$('f_level').value,
-      alignment: $('f_align').value, armorClass: +$('f_ac').value, hpCurrent: +$('f_hp').value, hpMax: +$('f_hpmax').value,
-      abilities: Object.fromEntries(ABILITIES.map(([k]) => [k, +$('f_' + k).value])),
+      species: $('f_species').value, background: $('f_bg').value, level,
+      alignment: $('f_align').value, armorClass, hpCurrent, hpMax,
+      abilities,
       initiative: mod(+$('f_dex').value), notes: $('f_notes').value,
       spellAttackBonus: $('f_spellAtk').value === '' ? null : +$('f_spellAtk').value,
       spellSaveDc: $('f_spellDc').value === '' ? null : +$('f_spellDc').value,
@@ -607,17 +658,23 @@ function charForm(d, title, target, opts) {
       }
       const r = await api('/api/characters', { data, campaignId: activeCampaign });
       $(target).innerHTML = ''; exitCharCreate(); await refresh(); openSheet(r.id);
-    } catch (e) { $('f_err').textContent = e.message; }
+    } catch (e) { if ($('f_err')) $('f_err').textContent = e.message; }
+    finally {
+      savingForm = false;
+      const b = $('f_save'); if (b) b.disabled = false;
+    }
   };
 }
 $('newGuided').onclick = () => charForm({ abilities: { str:15, dex:14, con:13, int:12, wis:10, cha:8 }, hpCurrent: 12, hpMax: 12 }, 'Criação guiada — classe, espécie e antecedente');
 $('newBlank').onclick = () => charForm({}, 'Novo personagem do zero');
 $('pdfInput').onchange = async e => {
-  const file = e.target.files[0]; if (!file) return;
-  const buf = await file.arrayBuffer();
-  let bin = ''; const bytes = new Uint8Array(buf);
-  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
   try {
+    const buf = await file.arrayBuffer();
+    let bin = ''; const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
     const r = await api('/api/import-pdf', { base64: btoa(bin) });
     if (!r.draft) { alert(r.warning); charForm({}, 'Preencher manualmente'); return; }
     charForm(r.draft, 'Prévia do PDF importado — confira e corrija antes de salvar');
@@ -631,6 +688,37 @@ async function saveCurrent() {
   // Ficha completa de NPC salva na pasta da campanha (Escudo), não na conta.
   if (current.npcSheet && window.GmPanel) { await GmPanel.saveNpcSheet(current); return; }
   await api('/api/characters/update', { id: current.id, data: current });
+}
+// Salvar com aviso visível: se falhar (ex.: servidor dormindo), avisa
+// e recarrega a ficha do servidor pra desfazer a mudança fantasma,
+// em vez de fingir que salvou. Devolve true/false.
+async function saveOrAlert() {
+  try { await saveCurrent(); return true; }
+  catch (e) {
+    alert('Não salvou: ' + e.message +
+      '\nO servidor pode estar acordando — confira a ficha e tente de novo.');
+    try { await refresh(); } catch (e2) { /* servidor ainda fora */ }
+    if (window.__sheetBody && current) renderSheet();
+    return false;
+  }
+}
+window.saveOrAlert = saveOrAlert;
+// Rejeição sem catch em qualquer handler vira aviso discreto (no
+// máximo um a cada 10s), nunca silêncio nem spam de alert.
+let lastUnhandledToast = 0;
+window.addEventListener('unhandledrejection', ev => {
+  const now = Date.now();
+  if (now - lastUnhandledToast < 10000) return;
+  lastUnhandledToast = now;
+  const msg = 'Algo não carregou ou não salvou — o servidor pode estar acordando. Tente de novo.';
+  if (typeof campToast === 'function' && $('campToasts')) campToast('⚠️ ' + msg);
+  else console.warn(msg, ev && ev.reason);
+});
+// 1: inputs da ficha são buscados no corpo da janela focada, nunca
+// numa cópia velha fora dela.
+function sheetEl(id) {
+  const body = window.__sheetBody;
+  return (body && body.querySelector('#' + id)) || $(id);
 }
 
 // ---------- Acordeão da ficha (estado por personagem, na sessão) ----------
@@ -650,7 +738,8 @@ function accSection(state, id, title, hint, bodyHtml) {
     <div class="acc-body">${bodyHtml}</div></div>`;
 }
 window.toggleSection = id => {
-  const el = document.querySelector(`.acc[data-section="${id}"]`);
+  const el = (window.__sheetBody || document)
+    .querySelector(`.acc[data-section="${id}"]`);
   if (!el || !current) return;
   const open = el.classList.toggle('open');
   el.querySelector('.acc-head').setAttribute('aria-expanded', open);
@@ -828,43 +917,46 @@ function featRow(name) {
 window.alertSwap = async () => {
   const who = prompt('Trocar sua iniciativa com qual aliado voluntário? (anotação na ficha)');
   if (who === null) return;
-  featState(current).alertSwap = who.trim(); await saveCurrent(); renderSheet();
+  featState(current).alertSwap = who.trim(); await saveOrAlert(); renderSheet();
 };
-window.alertSwapClear = async () => { featState(current).alertSwap = ''; await saveCurrent(); renderSheet(); };
+window.alertSwapClear = async () => { featState(current).alertSwap = ''; await saveOrAlert(); renderSheet(); };
 window.spendLuck = async mode => {
   const st = featState(current);
   if ((st.luckyUsed || 0) >= luckyMaxFor(current)) return;
   st.luckyUsed = (st.luckyUsed || 0) + 1;
-  await saveCurrent(); setRollMode(mode); renderSheet();
+  if (!await saveOrAlert()) { renderSheet(); return; }
+  setRollMode(mode); renderSheet();
   alert('Ponto de sorte gasto — bandeja em ' + (mode === 'adv' ? 'vantagem' : 'desvantagem') + ' para a próxima rolagem.');
 };
 window.luckAdjust = async d => {
   const st = featState(current);
   st.luckyUsed = Math.max(0, Math.min(luckyMaxFor(current), (st.luckyUsed || 0) + d));
-  await saveCurrent(); renderSheet();
+  await saveOrAlert(); renderSheet();
 };
-window.miList = async v => { featState(current).miList = v; await saveCurrent(); renderSheet(); };
+window.miList = async v => { featState(current).miList = v; await saveOrAlert(); renderSheet(); };
 window.skilledToggle = async (name, on) => {
   const st = featState(current);
   st.skilledSkills = st.skilledSkills || [];
   if (on && st.skilledSkills.length < 3 && !st.skilledSkills.includes(name)) st.skilledSkills.push(name);
   if (!on) { st.skilledSkills = st.skilledSkills.filter(n => n !== name); if (current.skills[name] === 1) current.skills[name] = 0; }
   if (on) current.skills[name] = Math.max(1, current.skills[name] || 0);
-  await saveCurrent(); await refresh();
+  await saveOrAlert(); await refresh();
 };
 window.resilientPick = async ab => {
   const st = featState(current);
   if (st.resilientAbility && st.resilientAbility !== ab) current.saveProficiencies[st.resilientAbility] = false;
   st.resilientAbility = ab || undefined;
   if (ab) current.saveProficiencies[ab] = true;
-  await saveCurrent(); await refresh();
+  await saveOrAlert(); await refresh();
 };
 window.concentrationRoll = () => {
   const bonus = mod(current.abilities.con) + (current.saveProficiencies.con ? current.proficiencyBonus : 0);
   postRoll({ label: 'Concentração (Conjurador de Guerra)', bonus, mode: 'adv' }, null).catch(e => alert(e.message));
 };
 // Descansos: longo reseta PV, espaços, uso gratuito do talento e sorte
+let restBusy = false;
 window.rest = async kind => {
+  if (restBusy || !current || current.readonly) return;
   let hitDice = 0;
   if (kind === 'short') {
     const avail = current.level - (current.hitDiceUsed || 0);
@@ -872,12 +964,22 @@ window.rest = async kind => {
     if (ans === null) return;
     hitDice = Math.max(0, Math.min(avail, parseInt(ans, 10) || 0));
   }
-  const r = current.npcSheet && window.GmPanel
-    ? await GmPanel.npcSheetAction(current, 'rest', { kind, hitDice })
-    : await api('/api/characters/rest', { id: current.id, kind, hitDice });
-  current = r.character; await refresh();
-  alert(kind === 'long' ? 'Descanso longo: PV cheio, espaços, recursos, uso gratuito do talento e sorte de volta; metade dos dados de vida recuperada.'
-    : 'Descanso curto feito' + (r.diceSpent ? ': ' + r.diceSpent + ' dado(s) de vida, +' + r.healed + ' PV.' : '.'));
+  restBusy = true;
+  document.querySelectorAll('[data-rest]').forEach(b => { b.disabled = true; });
+  try {
+    const r = current.npcSheet && window.GmPanel
+      ? await GmPanel.npcSheetAction(current, 'rest', { kind, hitDice })
+      : await api('/api/characters/rest', { id: current.id, kind, hitDice });
+    current = r.character; await refresh();
+    alert(kind === 'long' ? 'Descanso longo: PV cheio, espaços, recursos, uso gratuito do talento e sorte de volta; metade dos dados de vida recuperada.'
+      : 'Descanso curto feito' + (r.diceSpent ? ': ' + r.diceSpent + ' dado(s) de vida, +' + r.healed + ' PV.' : '.'));
+  } catch (e) {
+    alert('Descanso não feito: ' + e.message);
+    if (window.__sheetBody) renderSheet();
+  } finally {
+    restBusy = false;
+    document.querySelectorAll('[data-rest]').forEach(b => { b.disabled = false; });
+  }
 };
 // Ataque poderoso −5/+10 (Atirador de Elite / Mestre em Armas Pesadas)
 function powerOn(c, a) { return false; } // 2024: sem −5/+10
@@ -892,6 +994,11 @@ function attackNumbers(c, a) {
 
 function renderSheet() {
   const c = current; if (!c) return;
+  // 1: com janela já aberta (mesmo minimizada/fechada), nunca renderiza
+  // em #sheet — a cópia velha duplicava IDs e roubava os inputs.
+  const target = window.__sheetBody ||
+    (window.__sheetWindowEver ? null : $('sheet'));
+  if (!target) return;
   RULES.refreshAutoAttacks(c);
   const der = RULES.derive(c);
   c.proficiencyBonus = der.prof;
@@ -908,7 +1015,25 @@ function renderSheet() {
       ? presentButtonHtml({ campaignId: activeCampaign, characterId: c.id,
           title: c.name, label: '📣 Mostrar pra mesa' })
       : '';
-  (window.__sheetBody || $('sheet')).innerHTML = `<div class="card sheet-card">
+  const choiceDefsCount = c.readonly ? 0 : dndSheetChoiceDefs(c).length;
+  const dsSucc = Math.max(0, Math.min(3, (c.deathSaves || {}).successes || 0));
+  const dsFail = Math.max(0, Math.min(3, (c.deathSaves || {}).failures || 0));
+  // 10: re-render não apaga digitação nem reseta o scroll da janela.
+  const sameChar = target.dataset.charId === String(c.id);
+  const savedInputs = {};
+  let focusId = null, selStart = null, selEnd = null;
+  if (sameChar) {
+    target.querySelectorAll(
+      'textarea[id], input[id]:not([type="number"]):not([type="checkbox"]):not([type="file"])'
+    ).forEach(el => { savedInputs[el.id] = el.value; });
+    const ae = document.activeElement;
+    if (ae && ae.id && target.contains(ae) && ae.id in savedInputs) {
+      focusId = ae.id;
+      try { selStart = ae.selectionStart; selEnd = ae.selectionEnd; } catch (e) {}
+    }
+  }
+  const savedScroll = sameChar ? target.scrollTop : 0;
+  target.innerHTML = `<div class="card sheet-card">
     <div class="sheet-top"><div class="sheet-title-row"><h2 class="sheet-name">${esc(c.name)}${c.npcSheet ? ' <span class="feat-badge">NPC do mestre</span>' : ''}</h2>
     <details class="gear-menu"><summary aria-label="Opções da ficha" title="Foto, editar, macros, imprimir e backup">⚙️</summary><div class="gear-pop">
       <label class="btnlike small" style="cursor:pointer">📷 ${portraitSrc(c) ? 'Trocar foto' : 'Enviar foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${c.id}, this)"></label>
@@ -920,9 +1045,11 @@ function renderSheet() {
       ${!c.npcSheet && !c.readonly ? `<button class="small ghost" onclick="exportCharacterJson(${c.id})" title="Baixar backup JSON desta ficha">⬇ Backup JSON</button>` : ''}
     </div></details></div>
     <div class="row sheet-actions">
-      <button class="small ghost" onclick="rest('short')">Descanso curto</button>
-      <button class="small ghost" onclick="rest('long')">Descanso longo</button>
-      ${c.readonly ? '' : `<button class="small ghost" onclick="openSheetChoices()">🧭 Escolhas da raça/classe${dndPendingChoiceCount(c) ? ' (' + dndPendingChoiceCount(c) + ' pendente' + (dndPendingChoiceCount(c) > 1 ? 's' : '') + ')' : ''}</button>`}
+      <button class="small ghost" data-rest onclick="rest('short')">Descanso curto</button>
+      <button class="small ghost" data-rest onclick="rest('long')">Descanso longo</button>
+      ${c.readonly ? '' : choiceDefsCount
+        ? `<button class="small ghost" onclick="openSheetChoices()">🧭 Escolhas da raça/classe${dndPendingChoiceCount(c) ? ' (' + dndPendingChoiceCount(c) + ' pendente' + (dndPendingChoiceCount(c) > 1 ? 's' : '') + ')' : ''}</button>`
+        : `<button class="small ghost" disabled title="Sem escolhas neste nível">🧭 Escolhas (sem escolhas neste nível)</button>`}
       <button class="small" onclick="levelUp()">Subir de nível</button>
     </div></div>
     <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
@@ -982,7 +1109,7 @@ function renderSheet() {
         <button class="small ghost" onclick="resourceUse('${r.key}',1)">usar</button><button class="small ghost" onclick="resourceUse('${r.key}',-1)">devolver</button></span>`;}).join('')}
     </div>
     ${c.hpCurrent<=0?`<div class="card" style="background:#fee2e2;margin:8px 0"><h3>Testes de resistência contra morte</h3>
-      <p>Sucessos: ${'●'.repeat((c.deathSaves||{}).successes||0)}${'○'.repeat(3-((c.deathSaves||{}).successes||0))} · Falhas: ${'●'.repeat((c.deathSaves||{}).failures||0)}${'○'.repeat(3-((c.deathSaves||{}).failures||0))}</p>
+      <p>Sucessos: ${'●'.repeat(dsSucc)}${'○'.repeat(3 - dsSucc)} · Falhas: ${'●'.repeat(dsFail)}${'○'.repeat(3 - dsFail)}</p>
       <div class="row"><button class="small" onclick="deathSaveRoll()">Rolar teste de morte</button>
       <button class="small ghost" onclick="deathSaveMark('successes',1)">+ sucesso</button>
       <button class="small ghost" onclick="deathSaveMark('failures',1)">+ falha</button>
@@ -1031,24 +1158,51 @@ function renderSheet() {
       <button class="small ghost" onclick="rollControl('min')">mínimo</button>
       <button class="small ghost" onclick="rollControl('clear')">cancelar</button></div></div>` : ''}
   </div>`;
+  target.dataset.charId = String(c.id);
+  if (sameChar) {
+    Object.entries(savedInputs).forEach(([id, value]) => {
+      const el = target.querySelector('#' + id);
+      if (el && el.value !== value) el.value = value;
+    });
+    target.scrollTop = savedScroll;
+    if (focusId) {
+      const el = target.querySelector('#' + focusId);
+      if (el) {
+        el.focus();
+        try { if (selStart != null) el.setSelectionRange(selStart, selEnd); } catch (e) {}
+      }
+    }
+  }
+  if (c.readonly) {
+    // 7: readonly de verdade — nem Tab+Enter foca/ativa os controles
+    // (só os cabeçalhos de seção, pra ler as partes recolhidas).
+    target.querySelectorAll(
+      'button:not(.acc-head), input, select, textarea, a, .gear-menu > summary, .cond-chip'
+    ).forEach(el => {
+      el.inert = true;
+      if ('disabled' in el) el.disabled = true;
+      el.setAttribute('aria-disabled', 'true');
+    });
+  }
 }
 function skillRow([name, ab]) {
-  const c = current, lvl = (c.skills || {})[name] || 0;
+  const c = current;
+  const lvl = Math.max(0, Math.min(2, (c.skills || {})[name] || 0));
   const bonus = mod(c.abilities[ab]) + lvl * c.proficiencyBonus;
   return `<div class="skill" onclick="doRoll('${name}', ${bonus}, 'check')"><span>${name} <span class="muted">(${ab.toUpperCase()})</span> ${'●'.repeat(lvl)}${(featState(current).skilledSkills || []).includes(name) ? ' <span class="feat-badge on">Habilidoso</span>' : ''}</span>
     <span><b>${fmt(bonus)}</b> <button class="small ghost" onclick="event.stopPropagation();cycleSkill('${name}')">prof.</button></span></div>`;
 }
-window.cycleSkill = async name => { current.skills = current.skills || {}; current.skills[name] = ((current.skills[name] || 0) + 1) % 3; await saveCurrent(); renderSheet(); };
-window.toggleSave = async k => { current.saveProficiencies[k] = !current.saveProficiencies[k]; await saveCurrent(); renderSheet(); };
-window.hpChange = async d => { current.hpCurrent += d; await saveCurrent(); renderSheet(); refresh(); };
-window.slotUse = async (i, d) => { const s = current.spellSlots[i]; s.used = Math.max(0, Math.min(s.max, s.used + d)); await saveCurrent(); renderSheet(); };
-window.addAttack = async () => { current.attacks.push({ id: 'a' + Date.now(), name: $('atkName').value || 'Ataque', bonus: +$('atkBonus').value || 0, damage: $('atkDmg').value || '1d6', damageType: '', kind: $('atkKind').value }); await saveCurrent(); renderSheet(); };
-window.delAttack = async i => { current.attacks.splice(i, 1); await saveCurrent(); renderSheet(); };
-window.addSpell = async () => { const lvl = +$('spellLevel').value || 0; current.spells.push({ id: 's' + Date.now(), name: $('spellName').value || 'Magia', level: lvl, prepared: lvl === 0 ? true : $('spellPrepared').checked }); await saveCurrent(); renderSheet(); };
+window.cycleSkill = async name => { current.skills = current.skills || {}; current.skills[name] = ((current.skills[name] || 0) + 1) % 3; await saveOrAlert(); renderSheet(); };
+window.toggleSave = async k => { current.saveProficiencies[k] = !current.saveProficiencies[k]; await saveOrAlert(); renderSheet(); };
+window.hpChange = async d => { current.hpCurrent += d; await saveOrAlert(); renderSheet(); refresh(); };
+window.slotUse = async (i, d) => { const s = current.spellSlots[i]; s.used = Math.max(0, Math.min(s.max, s.used + d)); await saveOrAlert(); renderSheet(); };
+window.addAttack = async () => { current.attacks.push({ id: 'a' + Date.now(), name: sheetEl('atkName').value || 'Ataque', bonus: +sheetEl('atkBonus').value || 0, damage: sheetEl('atkDmg').value || '1d6', damageType: '', kind: sheetEl('atkKind').value }); await saveOrAlert(); renderSheet(); };
+window.delAttack = async i => { current.attacks.splice(i, 1); await saveOrAlert(); renderSheet(); };
+window.addSpell = async () => { const lvl = +sheetEl('spellLevel').value || 0; current.spells.push({ id: 's' + Date.now(), name: sheetEl('spellName').value || 'Magia', level: lvl, prepared: lvl === 0 ? true : sheetEl('spellPrepared').checked }); await saveOrAlert(); renderSheet(); };
 window.useFreeSpell = i => castSpell(i, { useFree: true });
-window.toggleFeatSpell = async i => { const s = current.spells[i]; if (s.fromFeat) { delete s.fromFeat; delete s.freeUsed; } else { s.fromFeat = 'Iniciado em Magia'; if (s.level === 1) s.freeUsed = false; } await saveCurrent(); renderSheet(); };
-window.togglePrepared = async i => { const s = current.spells[i]; s.prepared = s.prepared === false; await saveCurrent(); renderSheet(); };
-window.delSpell = async i => { current.spells.splice(i, 1); await saveCurrent(); renderSheet(); };
+window.toggleFeatSpell = async i => { const s = current.spells[i]; if (s.fromFeat) { delete s.fromFeat; delete s.freeUsed; } else { s.fromFeat = 'Iniciado em Magia'; if (s.level === 1) s.freeUsed = false; } await saveOrAlert(); renderSheet(); };
+window.togglePrepared = async i => { const s = current.spells[i]; s.prepared = s.prepared === false; await saveOrAlert(); renderSheet(); };
+window.delSpell = async i => { current.spells.splice(i, 1); await saveOrAlert(); renderSheet(); };
 
 // ---------- Conjurar magia clicando nela ----------
 // Confirmação simples (campanha + espaço/uso gratuito) e o servidor
@@ -1156,24 +1310,24 @@ window.castSpell = (i, opts) => {
 const fmtKg = n => (Math.round((Number(n)||0)*100)/100).toString().replace('.', ',') + ' kg';
 const inventoryWeight = c => Math.round((c.inventory||[]).reduce((sum,it)=>sum+(Number(it.weightKg!=null?it.weightKg:it.weight)||0)*(it.qty||1),0)*100)/100;
 const inventoryWeightText = c => fmtKg(inventoryWeight(c));
-window.addItem = async () => { current.inventory.push({ id: 'i' + Date.now(), name: $('itemName').value || 'Item', qty: Math.max(1, parseInt($('itemQty').value||'1',10)||1), weightKg: Math.max(0, Number($('itemWeight').value)||0) }); await saveCurrent(); renderSheet(); };
-window.itemQty = async (i,d) => { const it=current.inventory[i]; if(!it) return; it.qty=Math.max(0,(it.qty||1)+d); if(!it.qty) current.inventory.splice(i,1); await saveCurrent(); renderSheet(); };
-window.delItem = async i => { current.inventory.splice(i, 1); await saveCurrent(); renderSheet(); };
+window.addItem = async () => { current.inventory.push({ id: 'i' + Date.now(), name: sheetEl('itemName').value || 'Item', qty: Math.max(1, parseInt(sheetEl('itemQty').value||'1',10)||1), weightKg: Math.max(0, Number(sheetEl('itemWeight').value)||0) }); await saveOrAlert(); renderSheet(); };
+window.itemQty = async (i,d) => { const it=current.inventory[i]; if(!it) return; it.qty=Math.max(0,(it.qty||1)+d); if(!it.qty) current.inventory.splice(i,1); await saveOrAlert(); renderSheet(); };
+window.delItem = async i => { current.inventory.splice(i, 1); await saveOrAlert(); renderSheet(); };
 const CAST_ABILITY = { Bardo:'cha', Bruxo:'cha', 'Clérigo':'wis', Druida:'wis', Feiticeiro:'cha', Mago:'int', Paladino:'cha', Patrulheiro:'wis', 'Artífice':'int' };
 window.saveSpellStats = async () => {
-  const atk = $('spellAtkIn').value, dc = $('spellDcIn').value;
+  const atk = sheetEl('spellAtkIn').value, dc = sheetEl('spellDcIn').value;
   current.spellAttackBonus = atk === '' ? null : +atk;
   current.spellSaveDc = dc === '' ? null : +dc;
   current.spellStatsManual = atk !== '' || dc !== '';
-  await saveCurrent(); await refresh();
+  await saveOrAlert(); await refresh();
 };
 window.autoSpellStats = async () => {
   current.spellStatsManual = false; current.spellAttackBonus = null; current.spellSaveDc = null;
   const ab = CAST_ABILITY[current.className];
   if (ab) { current.spellAttackBonus = current.proficiencyBonus + mod(current.abilities[ab]); current.spellSaveDc = 8 + current.spellAttackBonus; }
-  await saveCurrent(); await refresh();
+  await saveOrAlert(); await refresh();
 };
-window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; current.feats = $('featsIn').value.split(',').map(s => s.trim()).filter(Boolean); await saveCurrent(); await refresh(); alert('Salvo.'); };
+window.saveNotes = async () => { current.features = sheetEl('features').value; current.notes = sheetEl('notes').value; current.feats = sheetEl('featsIn').value.split(',').map(s => s.trim()).filter(Boolean); if (await saveOrAlert()) { await refresh(); alert('Salvo.'); } };
 window.editSheet = () => {
   const c = current;
   if (c.npcSheet) { charForm(c, 'Editar ficha completa de NPC', 'modal',
@@ -1214,6 +1368,7 @@ window.openSheetChoices = () => {
   const c = current;
   if (!c || c.readonly || !window.CODEX_CHOICES) return false;
   const defs = dndSheetChoiceDefs(c);
+  if (!defs.length) return false;
   return CODEX_CHOICES.open({
     title: 'Escolhas de ' + c.name,
     subtitle: c.species + ' · ' + c.className + ' nível ' + c.level +
@@ -1222,6 +1377,8 @@ window.openSheetChoices = () => {
     initial: dndSheetChoiceInitial(c),
     async onApply(values) {
       const old = Object.assign({}, c.choices || {});
+      const oldLineage = c.lineage || '';
+      const oldSubclass = c.subclass || '';
       c.choices = c.choices || {};
       c.skills = c.skills || {}; c.feats = c.feats || [];
       c.spells = c.spells || [];
@@ -1240,8 +1397,9 @@ window.openSheetChoices = () => {
         } else {
           c.choices[key] = picked.slice();
         }
-        const before = key === 'speciesLineage' ? (old[key] || [c.lineage])
-          : key === 'subclass' ? [c.subclass] : (old[key] || []);
+        const before = key === 'speciesLineage' ? (oldLineage ? [oldLineage] : [])
+          : key === 'subclass' ? (oldSubclass ? [oldSubclass] : [])
+          : (old[key] || []);
         if (JSON.stringify(before) !== JSON.stringify(picked) && picked.length) {
           const def = defs.find(d => d.key === key);
           notes.push((def ? def.title : key) + ': ' + picked.join(', '));
@@ -1276,8 +1434,10 @@ window.openSheetChoices = () => {
         const line = 'Escolhas da raça/classe: ' + notes.join(' · ');
         c.features = c.features ? c.features + '\n' + line : line;
       }
-      await saveCurrent(); await refresh(); renderSheet();
-      alert('Escolhas aplicadas na ficha de ' + c.name + '.');
+      if (await saveOrAlert()) {
+        await refresh(); renderSheet();
+        alert('Escolhas aplicadas na ficha de ' + c.name + '.');
+      }
     }
   });
 };
@@ -1291,7 +1451,7 @@ function luPlan(c) {
   const steps = [{ kind:'features', title:'Novidades do ' + level + 'º nível' }];
   PROGRESSION.choicesForLevel(c.className, level, ctx).forEach(ch => steps.push(ch));
   steps.push({ kind:'review', title:'Confirmar' });
-  return { level, steps, picks:{}, step:0, featSearch:'' };
+  return { level, steps, picks:{}, step:0, featSearch:'', extraKeys:[], busy:false, applied:false, picksApplied:false };
 }
 function luStepComplete(st) {
   if (st.kind === 'features' || st.kind === 'review') return true;
@@ -1299,7 +1459,16 @@ function luStepComplete(st) {
   if (st.kind === 'asi') return !!pick && (pick.type === 'feat' ? !!pick.feat
     : pick.mode === '2' ? !!pick.plus2 : !!pick.plus1a && !!pick.plus1b && pick.plus1a !== pick.plus1b);
   if (st.kind === 'spells') return true; // pode completar depois na ficha
-  return Array.isArray(pick) && pick.length >= st.count;
+  if (st.kind === 'expertise') {
+    const opts = Object.entries((typeof current !== 'undefined' && current && current.skills) || {})
+      .filter(([, v]) => v === 1);
+    if (!opts.length) return true; // sem perícia pra virar expertise
+  } else if (Array.isArray(st.options) && !st.options.length) {
+    return true; // etapa sem opções não trava a subida
+  }
+  const need = st.min != null ? st.min
+    : st.required === false ? 0 : (st.count || 0);
+  return (Array.isArray(pick) ? pick.length : 0) >= need;
 }
 function luOptionsHtml(st) {
   const pick = LU.picks[st.key] || [];
@@ -1338,6 +1507,11 @@ function luAsiHtml(st) {
 function luRender() {
   let ov = document.getElementById('levelUpOverlay');
   if (!ov) { ov = document.createElement('div'); ov.id = 'levelUpOverlay'; document.body.appendChild(ov); }
+  const sameStep = ov.dataset.step === String(LU.step);
+  const prevBody = ov.querySelector('.wiz-body');
+  const bodyScroll = sameStep && prevBody ? prevBody.scrollTop : 0;
+  const listScrolls = sameStep
+    ? [...ov.querySelectorAll('.feat-scroll')].map(el => el.scrollTop) : [];
   const st = LU.steps[LU.step];
   let body = '';
   if (st.kind === 'features') {
@@ -1375,8 +1549,16 @@ function luRender() {
       <span class="muted">${luStepComplete(st) ? 'Tudo certo ✓' : 'Escolha para continuar'}</span>
       ${LU.step < LU.steps.length - 1
         ? `<button ${luStepComplete(st)?'':'disabled'} onclick="luGo(${LU.step+1})">Avançar →</button>`
-        : `<button onclick="luConfirm()">Subir para o ${LU.level}º nível</button>`}
+        : `<button id="luConfirmBtn" ${LU.busy ? 'disabled' : ''} onclick="luConfirm()">${LU.busy ? 'Subindo…' : 'Subir para o ' + LU.level + 'º nível'}</button>`}
     </div></div>`;
+  ov.dataset.step = String(LU.step);
+  if (sameStep) {
+    const nb = ov.querySelector('.wiz-body');
+    if (nb) nb.scrollTop = bodyScroll;
+    ov.querySelectorAll('.feat-scroll').forEach((el, i) => {
+      if (listScrolls[i] != null) el.scrollTop = listScrolls[i];
+    });
+  }
 }
 window.luClose = () => { const ov = document.getElementById('levelUpOverlay'); if (ov) ov.remove(); LU = null; };
 window.luGo = i => { LU.step = Math.max(0, Math.min(LU.steps.length - 1, i)); luRender(); };
@@ -1386,11 +1568,22 @@ window.luToggle = (key, name, count) => {
     : count === 1 ? [name] : pick.length < count ? [...pick, name] : pick;
   // Subclasse escolhida agora pode abrir escolhas próprias no mesmo
   // nível (ex.: manobras do Mestre de Batalha): entram como abas novas.
+  // Trocar de subclasse remove as etapas extras da anterior.
   if (key === 'subclass') {
-    PROGRESSION.choicesForLevel(current.className, LU.level,
-      { subclass:name, chosen: current.choices || {} })
-      .filter(x => x.key !== 'subclass' && !LU.steps.some(s => s.key === x.key))
-      .forEach(extra => LU.steps.splice(LU.steps.length - 1, 0, extra));
+    (LU.extraKeys || []).forEach(k => { delete LU.picks[k]; });
+    LU.steps = LU.steps.filter(st => !(LU.extraKeys || []).includes(st.key));
+    LU.extraKeys = [];
+    const pickedSub = (LU.picks.subclass || [])[0];
+    if (pickedSub) {
+      PROGRESSION.choicesForLevel(current.className, LU.level,
+        { subclass: pickedSub, chosen: current.choices || {} })
+        .filter(x => x.key !== 'subclass' && !LU.steps.some(st => st.key === x.key))
+        .forEach(extra => {
+          LU.steps.splice(LU.steps.length - 1, 0, extra);
+          LU.extraKeys.push(extra.key);
+        });
+    }
+    LU.step = Math.max(0, Math.min(LU.steps.length - 1, LU.step));
   }
   luRender();
 };
@@ -1402,20 +1595,40 @@ window.luFeatSearch = v => { LU.featSearch = v; luRender();
   const inp = document.querySelector('#levelUpOverlay input[placeholder^="Buscar"]');
   if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
 window.luConfirm = async () => {
-  const mode = current.hpMode === 'auto' ? 'avg'
-    : confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
+  if (!LU || LU.busy) return;
+  LU.busy = true;
+  const btn = document.getElementById('luConfirmBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Subindo…'; }
   const picks = LU.picks, level = LU.level;
   try {
-    const r = current.npcSheet && window.GmPanel
-      ? await GmPanel.npcSheetAction(current, 'levelup', { mode })
-      : await api('/api/characters/levelup', { id: current.id, mode });
-    current = r.character;
-    const notes = PROGRESSION.applyPicks(current, level, picks);
-    RULES.refreshAutoAttacks(current);
-    await saveCurrent(); await refresh(); renderSheet(); luClose();
-    alert(`Nível ${current.level}! PV +${r.hpGain}, proficiência ${fmt(current.proficiencyBonus)}, espaços e recursos atualizados.`
+    if (!LU.applied) {
+      const mode = current.hpMode === 'auto' ? 'avg'
+        : confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
+      const r = current.npcSheet && window.GmPanel
+        ? await GmPanel.npcSheetAction(current, 'levelup', { mode })
+        : await api('/api/characters/levelup', { id: current.id, mode });
+      current = r.character;
+      LU.hpGain = r.hpGain;
+      LU.applied = true; // retry nunca sobe outro nível
+    }
+    if (!LU.picksApplied) {
+      LU.notes = PROGRESSION.applyPicks(current, level, picks);
+      LU.picksApplied = true; // ASI não soma duas vezes num retry
+      RULES.refreshAutoAttacks(current);
+    }
+    await saveCurrent(); await refresh(); renderSheet();
+    const doneLevel = current.level, hpGain = LU.hpGain, notes = LU.notes || [];
+    luClose();
+    alert(`Nível ${doneLevel}! PV +${hpGain}, proficiência ${fmt(current.proficiencyBonus)}, espaços e recursos atualizados.`
       + (notes.length ? ' Entrou: ' + notes.join('; ') + '.' : ''));
-  } catch (e) { alert(e.message); }
+  } catch (e) {
+    alert(e.message + (LU && LU.applied
+      ? '\nO nível já subiu — toque em confirmar de novo só pra salvar as escolhas (não sobe outro nível).'
+      : ''));
+    if (LU) LU.busy = false;
+    const b2 = document.getElementById('luConfirmBtn');
+    if (b2 && LU) { b2.disabled = false; b2.textContent = 'Subir para o ' + LU.level + 'º nível'; }
+  }
 };
 window.levelUp = async () => {
   if (current.level >= 20) return alert('Nível máximo (20).');
@@ -1423,39 +1636,40 @@ window.levelUp = async () => {
   LU = luPlan(current);
   luRender();
 };
-window.toggleInspiration = async () => { current.inspiration = !current.inspiration; await saveCurrent(); renderSheet(); };
+window.toggleInspiration = async () => { current.inspiration = !current.inspiration; await saveOrAlert(); renderSheet(); };
 window.hpApply = async sign => {
-  const amt = Math.max(0, parseInt(($('hpAmt') || {}).value || '0', 10) || 0);
+  const amt = Math.max(0, parseInt((sheetEl('hpAmt') || {}).value || '0', 10) || 0);
   if (sign < 0) {
     let dmg = amt;
     if (current.hpTemp) { const absorbed = Math.min(current.hpTemp, dmg); current.hpTemp -= absorbed; dmg -= absorbed; }
     current.hpCurrent -= dmg;
     if (current.hpCurrent <= 0) { current.hpCurrent = 0; current.concentration = ''; }
-    await saveCurrent(); await refresh();
-    if (amt > 0 && current.concentration) concentrationCheck(amt);
+    const saved = await saveOrAlert();
+    if (saved) await refresh();
+    if (saved && amt > 0 && current.concentration) concentrationCheck(amt);
   } else {
     current.hpCurrent = Math.min(current.hpMax, current.hpCurrent + amt);
     if (current.hpCurrent > 0) current.deathSaves = { successes: 0, failures: 0 };
-    await saveCurrent(); await refresh();
+    await saveOrAlert(); await refresh();
   }
 };
 window.hpTemp = async () => {
-  const amt = Math.max(0, parseInt(($('hpAmt') || {}).value || '0', 10) || 0);
+  const amt = Math.max(0, parseInt((sheetEl('hpAmt') || {}).value || '0', 10) || 0);
   current.hpTemp = Math.max(current.hpTemp || 0, amt);
-  await saveCurrent(); renderSheet();
+  await saveOrAlert(); renderSheet();
 };
-window.setArmor = async v => { current.equippedArmor = v; current.acMode = 'auto'; await saveCurrent(); await refresh(); };
-window.setShield = async v => { current.equippedShield = !!v; current.acMode = 'auto'; await saveCurrent(); await refresh(); };
-window.toggleAcMode = async () => { current.acMode = current.acMode === 'auto' ? 'manual' : 'auto'; await saveCurrent(); await refresh(); };
-window.toggleHpMode = async () => { current.hpMode = current.hpMode === 'auto' ? 'manual' : 'auto'; await saveCurrent(); await refresh(); };
+window.setArmor = async v => { current.equippedArmor = v; current.acMode = 'auto'; await saveOrAlert(); await refresh(); };
+window.setShield = async v => { current.equippedShield = !!v; current.acMode = 'auto'; await saveOrAlert(); await refresh(); };
+window.toggleAcMode = async () => { current.acMode = current.acMode === 'auto' ? 'manual' : 'auto'; await saveOrAlert(); await refresh(); };
+window.toggleHpMode = async () => { current.hpMode = current.hpMode === 'auto' ? 'manual' : 'auto'; await saveOrAlert(); await refresh(); };
 window.toggleCondition = async n => {
   current.conditions = current.conditions || [];
   current.conditions = current.conditions.includes(n) ? current.conditions.filter(x => x !== n) : [...current.conditions, n];
   if (['Incapacitado','Inconsciente','Paralisado','Atordoado','Petrificado'].includes(n) && current.conditions.includes(n)) current.concentration = '';
-  await saveCurrent(); renderSheet();
+  await saveOrAlert(); renderSheet();
 };
-window.exhaustionChange = async () => { current.exhaustion = ((current.exhaustion || 0) + 1) % 7; await saveCurrent(); renderSheet(); };
-window.setConcentration = async () => { current.concentration = $('concIn').value.trim(); await saveCurrent(); renderSheet(); };
+window.exhaustionChange = async () => { current.exhaustion = ((current.exhaustion || 0) + 1) % 7; await saveOrAlert(); renderSheet(); };
+window.setConcentration = async () => { current.concentration = sheetEl('concIn').value.trim(); await saveOrAlert(); renderSheet(); };
 window.concentrationCheck = dmg => {
   const dc = Math.max(10, Math.floor((dmg || 0) / 2));
   const bonus = mod(current.abilities.con) + (current.saveProficiencies.con ? current.proficiencyBonus : 0);
@@ -1467,25 +1681,25 @@ window.resourceUse = async (key, d) => {
   const res = RULES.derive(current).resources.find(r => r.key === key);
   const max = res ? res.max : 99;
   current.resourceState[key] = Math.max(0, Math.min(max, (current.resourceState[key] || 0) + d));
-  await saveCurrent(); renderSheet();
+  await saveOrAlert(); renderSheet();
 };
 window.addWeapon = async () => {
-  const name = $('weaponPick').value; if (!name) return alert('Escolha uma arma do catálogo.');
-  const atk = RULES.weaponAttack(current, name, { magicBonus: parseInt($('weaponMagic').value || '0', 10) || 0 });
+  const name = sheetEl('weaponPick').value; if (!name) return alert('Escolha uma arma do catálogo.');
+  const atk = RULES.weaponAttack(current, name, { magicBonus: parseInt(sheetEl('weaponMagic').value || '0', 10) || 0 });
   current.attacks.push(Object.assign({ id: 'a' + Date.now() }, atk));
   if (!current.inventory.some(i => i.name === name)) current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
-  await saveCurrent(); renderSheet();
+  await saveOrAlert(); renderSheet();
 };
 window.goldChange = async () => {
-  current.gold = Math.max(0, (current.gold || 0) + (parseInt($('goldAmt').value || '0', 10) || 0));
-  await saveCurrent(); renderSheet();
+  current.gold = Math.max(0, (current.gold || 0) + (parseInt(sheetEl('goldAmt').value || '0', 10) || 0));
+  await saveOrAlert(); renderSheet();
 };
 window.deathSaveMark = async (k, d) => {
   current.deathSaves = current.deathSaves || { successes: 0, failures: 0 };
   current.deathSaves[k] = Math.max(0, Math.min(3, current.deathSaves[k] + d));
-  await saveCurrent(); renderSheet();
+  await saveOrAlert(); renderSheet();
 };
-window.deathSaveReset = async () => { current.deathSaves = { successes: 0, failures: 0 }; await saveCurrent(); renderSheet(); };
+window.deathSaveReset = async () => { current.deathSaves = { successes: 0, failures: 0 }; await saveOrAlert(); renderSheet(); };
 window.deathSaveRoll = async () => {
   const r = await postRoll({ label: 'Teste de resistência contra morte', bonus: 0, mode: 'normal' }, null).catch(e => alert(e.message));
   if (!r) return;
@@ -1497,10 +1711,10 @@ window.deathSaveRoll = async () => {
   else current.deathSaves.failures = Math.min(3, current.deathSaves.failures + 1);
   if (current.deathSaves.successes >= 3) alert('Estabilizado.');
   if (current.deathSaves.failures >= 3) alert('Três falhas... o personagem morreu.');
-  await saveCurrent(); await refresh();
+  await saveOrAlert(); await refresh();
 };
 window.rollControl = async kind => {
-  await api('/api/rollcontrol', kind === 'clear' ? { clear: true } : { kind, value: +$('rcValue').value });
+  await api('/api/rollcontrol', kind === 'clear' ? { clear: true } : { kind, value: +sheetEl('rcValue').value });
   alert(kind === 'clear' ? 'Cancelado.' : 'Definido para a próxima rolagem.');
 };
 
@@ -2332,7 +2546,7 @@ function loadLibData() {
   return libDataPromise;
 }
 function libRow(e, showCat) {
-  const canAdd = current && ['Magia', 'Item', 'Talento', 'Espécie', 'Classe', 'Subclasse', 'Antecedente'].includes(e.cat);
+  const canAdd = current && !current.readonly && ['Magia', 'Item', 'Talento', 'Espécie', 'Classe', 'Subclasse', 'Antecedente'].includes(e.cat);
   const lvl = e.cat === 'Magia' && e.tag ? (e.tag.startsWith('Truque') ? 0 : parseInt(e.tag, 10) || 1) : null;
   const det = e.cat === 'Magia' && typeof spellDetailFor === 'function' ? spellDetailFor(e.en) || spellDetailFor(e.pt) : '';
   return `<div class="skill"><span><b>${esc(e.cat === 'Magia' ? (libNorm(e.pt) === libNorm(e.en) ? e.pt : e.pt + ' · ' + e.en) : e.pt)}</b>${e.cat === 'Magia' ? '' : ` <span class="muted">(${esc(e.en)})</span>`}${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}${e.tag ? ` <span class="libcat">${esc(e.tag)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span>${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
@@ -2342,6 +2556,13 @@ function libRow(e, showCat) {
     ${canAdd ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt).replace(/'/g, "\\'")}','${e.cat}'${e.parent ? `,'${esc(e.parent)}'` : ''}${lvl !== null ? `,${lvl}` : ''})">+ ficha</button>` : ''}</span></div>`;
 }
 function renderLibFilter() {
+  if (libDetail) {
+    libFilter = ''; libFilter2 = '';
+    [$('libFilter'), $('libFilter2')].forEach(sel => {
+      if (sel) sel.classList.add('hidden');
+    });
+    return;
+  }
   const fill = (sel, idx, label, cur) => {
     if (!sel) return '';
     const vals = [...new Set(LIB.filter(e => libTab && e.cat === libTab && e.tag)
@@ -2475,16 +2696,18 @@ function classDetailHtml(clsPt, focusSub) {
       ${lvls.map(l => `<h4>${l}º nível</h4>` + sd.features[l].map(([n, x]) =>
         `<p style="margin:4px 0"><b>${esc(n)}.</b> ${esc(x)}</p>`).join('')).join('')}
       <p class="row"><a href="${su.url}" target="_blank" rel="noopener">5etools</a>
-      ${current ? `<button class="small ghost" onclick="addFromLib('${esc(su.pt)}','Subclasse','${esc(clsPt)}')">+ ficha</button>` : ''}</p>
+      ${current && !current.readonly ? `<button class="small ghost" onclick="addFromLib('${esc(su.pt)}','Subclasse','${esc(clsPt)}')">+ ficha</button>` : ''}</p>
       </div></details>`;
   }).join('');
   html += `<p class="muted">Resumos próprios completos em português, com os números e efeitos. Texto de referência no
     <a href="${entry ? entry.url : '#'}" target="_blank" rel="noopener">5etools</a>.</p>
     <p><button class="small ghost" onclick="closeClassDetail()">← Voltar à biblioteca</button>
-    ${current ? `<button class="small" onclick="addFromLib('${esc(clsPt)}','Classe')">+ ficha (${esc(clsPt)})</button>` : ''}</p>`;
+    ${current && !current.readonly ? `<button class="small" onclick="addFromLib('${esc(clsPt)}','Classe')">+ ficha (${esc(clsPt)})</button>` : ''}</p>`;
   return html;
 }
 function renderLibrary(q) {
+  if (libDetail || libTab === 'Classe') { libFilter = ''; libFilter2 = ''; }
+  renderLibFilter();
   const nq = libNorm(q);
   const match = e => (!nq || e._ix.includes(nq))
     && (!libFilter || (e.tag || '').split('·')[0].trim() === libFilter)
@@ -2514,7 +2737,6 @@ function renderLibrary(q) {
     $('libResults').innerHTML = groups || '<p class="muted">Nada encontrado nesta aba.</p>';
     return;
   }
-  renderLibFilter();
   let all = LIB.filter(e => (!libTab || e.cat === libTab) && match(e));
   if (libTab === 'Magia') {
     // Magias separadas por nível e, dentro do nível, por escola (não alfabético puro)
@@ -2563,32 +2785,102 @@ function libMore(total, shown) {
     ? `<p class="muted">Mostrando ${shown} de ${total}.</p><button class="small ghost" onclick="libShowMore()">Mostrar mais</button>` : '';
 }
 window.libShowMore = () => { libLimit += 200; renderLibrary($('libSearch').value.trim()); };
+let addLibBusy = false;
 window.addFromLib = async (name, cat, parent, level) => {
   if (!current) return;
-  if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: level != null ? level : (typeof parent === 'number' ? parent : 1), prepared: false });
-  else if (cat === 'Talento') { current.feats = current.feats || []; if (!current.feats.some(f => normName(f) === normName(name))) current.feats.push(name); }
-  else if (cat === 'Espécie') {
-    current.species = name; current.lineage = '';
-    current.choices = current.choices || {};
-    Object.keys(current.choices).filter(k => k.startsWith('species'))
-      .forEach(k => delete current.choices[k]);
+  if (current.readonly) {
+    alert('Esta ficha é só leitura — abra uma ficha sua pra aplicar.');
+    return;
   }
-  else if (cat === 'Classe') {
-    current.className = name; current.subclass = '';
-    current.choices = current.choices || {};
-    ['style','order','invocations','metamagic','maneuvers','mastery',
-      'primalKnowledge','blessedStrikes','elementalFury','wildShapeForms',
-      'infusionPlans','deftExplorerLanguages','thievesCantLanguage']
-      .forEach(k => delete current.choices[k]);
+  if (addLibBusy) return;
+  addLibBusy = true;
+  try {
+    let applied = true;
+    const uid = pfx => pfx + Date.now().toString(36) +
+      Math.random().toString(36).slice(2, 8);
+    if (cat === 'Magia') {
+      current.spells = current.spells || [];
+      if (current.spells.some(sp => normName(sp.name) === normName(name))) {
+        alert(name + ' já está na ficha de ' + current.name + '.');
+        return;
+      }
+      current.spells.push({ id: uid('s'), name,
+        level: level != null ? level : (typeof parent === 'number' ? parent : 1),
+        prepared: false });
+    } else if (cat === 'Talento') {
+      current.feats = current.feats || [];
+      if (current.feats.some(f => normName(f) === normName(name))) applied = false;
+      else current.feats.push(name);
+    } else if (cat === 'Espécie') {
+      current.species = name; current.lineage = '';
+      current.speciesHomebrew = undefined;
+      const sp = RULES.SPECIES[name];
+      if (sp) current.speed = sp.speed;
+      current.choices = current.choices || {};
+      Object.keys(current.choices).filter(k => k.startsWith('species'))
+        .forEach(k => delete current.choices[k]);
+    } else if (cat === 'Classe' || cat === 'Subclasse') {
+      if (cat === 'Classe') {
+        current.className = name; current.subclass = '';
+        current.choices = current.choices || {};
+        ['style','order','invocations','metamagic','maneuvers','mastery',
+          'primalKnowledge','blessedStrikes','elementalFury','wildShapeForms',
+          'infusionPlans','deftExplorerLanguages','thievesCantLanguage']
+          .forEach(k => delete current.choices[k]);
+      } else {
+        if (parent) current.className = parent;
+        current.subclass = name;
+      }
+      const multiclass = Array.isArray(current.classes) && current.classes.length > 1;
+      if (!multiclass) {
+        if (Array.isArray(current.classes) && current.classes.length === 1) {
+          current.classes[0].name = current.className;
+          current.classes[0].subclass = current.subclass;
+          if (cat === 'Classe') {
+            delete current.classes[0].caster;
+            delete current.classes[0].hitDie;
+            delete current.classes[0].ability;
+          }
+        }
+        const cls = RULES.CLASSES[current.className];
+        if (cls && cat === 'Classe') {
+          current.saveProficiencies = Object.fromEntries(
+            cls.saves.map(k => [k, true]));
+          const resilient = current.featState && current.featState.resilientAbility;
+          if (resilient) current.saveProficiencies[resilient] = true;
+        }
+        current.spellSlots = RULES.slotsFor(current, current.spellSlots);
+        const der = RULES.derive(current);
+        if (!current.spellStatsManual) {
+          current.spellAttackBonus = der.spellAtk;
+          current.spellSaveDc = der.spellDc;
+        }
+        if (current.hpMode === 'auto') {
+          current.hpMax = der.hpMaxAuto;
+          current.hpCurrent = Math.min(current.hpCurrent, current.hpMax);
+        }
+        current.initiative = RULES.derive(current).initiative;
+      }
+    } else if (cat === 'Antecedente') current.background = name;
+    else {
+      current.inventory = current.inventory || [];
+      const existing = current.inventory.find(it =>
+        normName(it.name) === normName(name));
+      if (existing) existing.qty = (existing.qty || 1) + 1;
+      else current.inventory.push({ id: uid('i'), name, qty: 1 });
+    }
+    if (!await saveOrAlert()) return;
+    await refresh(); renderSheet();
+    // Raça/classe/subclasse com opções: pop-up de escolhas na hora.
+    if (['Espécie','Classe','Subclasse'].includes(cat) && window.openSheetChoices &&
+        openSheetChoices()) return;
+    alert(applied
+      ? name + ' aplicado à ficha de ' + current.name + '.'
+      : name + ' já estava na ficha de ' + current.name + '.');
+  } finally {
+    // Trava breve: o segundo clique do clique duplo não duplica.
+    setTimeout(() => { addLibBusy = false; }, 600);
   }
-  else if (cat === 'Subclasse') { if (parent) current.className = parent; current.subclass = name; }
-  else if (cat === 'Antecedente') current.background = name;
-  else current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
-  await saveCurrent(); await refresh(); renderSheet();
-  // Raça/classe/subclasse com opções: pop-up de escolhas na hora.
-  if (['Espécie','Classe','Subclasse'].includes(cat) && window.openSheetChoices &&
-      openSheetChoices()) return;
-  alert(name + ' aplicado à ficha de ' + current.name + '.');
 };
 let libSearchTimer = null;
 $('libSearch').oninput = e => { clearTimeout(libSearchTimer); const v = e.target.value.trim(); libLimit = 120; libDetail = null;

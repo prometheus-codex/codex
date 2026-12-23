@@ -354,6 +354,23 @@
     return out.length ? '<details class="hint"><summary>Como funciona</summary>' +
       out.join('') + '</details>' : '';
   }
+  // "1 espaço" / "2 espaços" / "0,5" -> número de espaços (carga).
+  function parseWeightSpaces(w) {
+    if (w == null || w === '') return 0;
+    var m = String(w).replace(',', '.').match(/(\d+(?:\.\d+)?)/);
+    return m ? Number(m[1]) : 0;
+  }
+  // "1d8 cortante" / "2d6+3 fogo" -> expressão de dado válida pro
+  // rolador; o tipo de dano vira nota, não quebra a expressão.
+  function parseDamageDice(text) {
+    var m = String(text || '').match(/(\d+)\s*d\s*(\d+)\s*([+-]\s*\d+)?/i);
+    if (!m) return null;
+    var rest = String(text).replace(m[0], '').trim()
+      .replace(/^[\s,;\-–]+/, '');
+    return { expr: m[1] + 'd' + m[2],
+      bonus: m[3] ? parseInt(m[3].replace(/\s/g, ''), 10) : 0,
+      note: rest ? 'dano ' + rest : '' };
+  }
   function applyLibToDraft(d, entry) {
     var r = entry.raw || {};
     if (entry.cat === 'Raça') {
@@ -371,6 +388,14 @@
       if (r.speed) d.speed = r.speed;
     } else if (entry.cat === 'Classe') {
       d.className = entry.name;
+      if (r.homebrewStats) d.classHomebrew = r.homebrewStats;
+      else if (!CLASSES[entry.name] && (r.hp || r.pm != null)) {
+        d.classHomebrew = { name: entry.name, hp: Number(r.hp) || 12,
+          hpLevel: Number(r.hpLevel) || 3,
+          pm: r.pm != null ? Number(r.pm) : 3, key: r.key || '',
+          fixed: r.fixed || [], choose: r.choose || 0, list: r.list || [],
+          summary: entry.summary || '' };
+      } else if (CLASSES[entry.name]) d.classHomebrew = null;
       var feats = r.features || r.classFeatures || [];
       d.classFeatures = feats.filter(function (x) {
         return !x.level || x.level <= d.level;
@@ -379,14 +404,15 @@
           description: x.summary || x.description || '' };
       }).filter(function (x) { return x.name; });
     } else if (entry.cat === 'Origem') {
+      var sameOrigin = d.origin === entry.name;
       d.origin = entry.name;
-      var chosenBenefits = d.progressionChoices &&
+      var chosenBenefits = sameOrigin && d.progressionChoices &&
         d.progressionChoices.originBenefits;
+      // Só os benefícios ESCOLHIDOS entram; listar todos como se
+      // fossem escolhidos (sem aplicar) enganava a ficha. A escolha
+      // vem do pop-up logo depois.
       d.originBenefits = chosenBenefits && chosenBenefits.length
-        ? chosenBenefits.slice()
-        : (r.benefits || []).map(function (x) {
-            return typeof x === 'string' ? x : (x.name || '');
-          }).filter(Boolean);
+        ? chosenBenefits.slice() : [];
     } else if (entry.cat === 'Poder') {
       if (!d.powers.some(function (p) { return p.name === entry.name; })) {
         d.powers.push({ name: entry.name,
@@ -411,23 +437,31 @@
           description: entry.summary });
       }
     } else if (entry.cat === 'Item') {
-      d.items.push({ name: entry.name, qty: 1, kind: r.kind || '',
+      // Homebrew guarda o tipo em data.type e a Defesa em
+      // defenseBonus; catálogo usa kind/defense. Aceita os dois.
+      var itemKind = String(r.kind || r.type || '');
+      var weightKg = Number(r.weightKg) || parseWeightSpaces(r.weight);
+      d.items.push({ name: entry.name, qty: 1, kind: itemKind,
         price: r.price || '', weight: r.weight || '',
-        weightKg: Number(r.weightKg) || 0, notes: entry.summary });
-      if (r.damage && !d.attacks.some(function (a) { return a.name === entry.name; })) {
+        weightKg: weightKg, notes: entry.summary });
+      var dice = parseDamageDice(r.damage);
+      if (dice && !d.attacks.some(function (a) { return a.name === entry.name; })) {
         d.attacks.push({ name: entry.name,
           skill: /arco|besta|funda|pistola|mosquete/i.test(entry.name)
             ? 'Pontaria' : 'Luta',
-          bonus: 0, damage: r.damage, damageBonus: 0,
-          crit: r.crit || '20/x2', range: r.range || '', notes: entry.summary });
+          bonus: 0, damage: dice.expr, damageBonus: dice.bonus,
+          crit: r.crit || '20/x2', range: r.range || '',
+          notes: [entry.summary, dice.note].filter(Boolean).join(' ') });
       }
-      var defNum = parseInt(r.defense, 10);
-      if (!isNaN(defNum) && /armadura/i.test(r.kind || '')) {
+      var defRaw = r.defense != null && r.defense !== '' ? r.defense
+        : r.defenseBonus;
+      var defNum = parseInt(defRaw, 10);
+      if (!isNaN(defNum) && /armadura/i.test(itemKind)) {
         d.armorBonus = defNum;
-        d.armorHeavy = !!r.heavy || /pesada/i.test(r.kind || '');
+        d.armorHeavy = !!r.heavy || /pesada/i.test(itemKind);
         d.armorPenalty = parseInt(r.penalty, 10) || 0;
       }
-      if (!isNaN(defNum) && /escudo/i.test(r.kind || '')) {
+      if (!isNaN(defNum) && /escudo/i.test(itemKind)) {
         d.shieldBonus = defNum;
       }
     } else if (entry.cat === 'Deus') {
@@ -438,21 +472,36 @@
   var S = { view: 'chars', sheets: [], loaded: false, err: '', draft: null,
     draftId: null, saveState: '', lastRoll: null, libQ: '', libCat: '',
     libPowerCat: '', wizPowerCat: '',
-    wizard: null, wizErr: '', creating: false, campMsg: '', gmCampaignId: null, libSub: '' };
+    wizard: null, wizErr: '', creating: false, campMsg: '', gmCampaignId: null, libSub: '', libLimit: 200 };
   var saveTimer = null;
 
   function el(id) { return document.getElementById(id); }
   function E(s) { return window.esc ? esc(s) : String(s == null ? '' : s); }
   function apiCall(path, body) { return api(path, body); }
   function fmt(n) { return (n >= 0 ? '+' : '') + n; }
-  function clsOf(d) { return CLASSES[d.className] || CLASSES['Guerreiro']; }
+  function clsOf(d) {
+    // Classe homebrew: os stats guardados no rascunho mandam (sem isso
+    // caía no fallback Guerreiro e PV/PM nunca eram os da classe criada).
+    if (d && d.classHomebrew && d.classHomebrew.name === d.className) {
+      var hb = d.classHomebrew;
+      return { hp: hb.hp || 12, hpLevel: hb.hpLevel || 3,
+        pm: hb.pm != null ? hb.pm : 3, key: hb.key || '',
+        fixed: hb.fixed || [], choose: hb.choose || 0, list: hb.list || [],
+        summary: hb.summary || 'Classe homebrew da Oficina.' };
+    }
+    return CLASSES[d.className] || CLASSES['Guerreiro'];
+  }
   function trainedBonus(level) { return level >= 15 ? 6 : level >= 7 ? 4 : 2; }
   function skillBonus(d, name) {
     var sk = SKILLS.find(function (s) { return s[0] === name; });
     if (!sk) return 0;
+    // Penalidade de armadura (valor negativo gravado) pesa nas
+    // perícias de Força/Destreza, como manda o T20.
+    var armorPen = (sk[1] === 'for' || sk[1] === 'des')
+      ? Math.min(0, Number(d.armorPenalty) || 0) : 0;
     return Math.floor(d.level / 2) + (d.attributes[sk[1]] || 0) +
       ((d.trained || []).includes(name) ? trainedBonus(d.level) : 0) +
-      ((d.skillOther || {})[name] || 0);
+      ((d.skillOther || {})[name] || 0) + armorPen;
   }
   function derived(d) {
     var c = clsOf(d), con = d.attributes.con || 0;
@@ -489,7 +538,8 @@
       description: '', raceTraits: [], classFeatures: [], originBenefits: [],
       progressionChoices: {},
       conditions: [], resistances: [], vulnerabilities: [], immunities: [],
-      tempHp: 0, pmLimitBonus: 0, portraitId: null };
+      tempHp: 0, pmLimitBonus: 0, portraitId: null,
+      classHomebrew: null, raceBonusFixed: null };
   }
   function normalize(raw) {
     var d = Object.assign(blankDraft(), raw || {});
@@ -551,7 +601,7 @@
     var byPt = { 'Força':'for', 'Destreza':'des', 'Constituição':'con',
       'Inteligência':'int', 'Sabedoria':'sab', 'Carisma':'car' };
     (values || []).forEach(function (value) {
-      var combo = String(value).match(/\+(\d+)\s+([^ e]+)(?:\s+e\s+\+(\d+)\s+(.+))?/);
+      var combo = String(value).match(/\+(\d+)\s+(Força|Destreza|Constituição|Inteligência|Sabedoria|Carisma)(?:\s+e\s+\+(\d+)\s+(Força|Destreza|Constituição|Inteligência|Sabedoria|Carisma))?/);
       if (combo && byPt[combo[2].trim()]) {
         bonus[byPt[combo[2].trim()]] =
           (bonus[byPt[combo[2].trim()]] || 0) + Number(combo[1]);
@@ -569,9 +619,9 @@
   // raça no catálogo ("Constituição +2, Sabedoria +1, Destreza −1") e
   // devolve {con:2, sab:1, des:-1}. Partes "à escolha"/"variados" ficam
   // de fora — essas entram pelo pop-up (raceAttributes).
-  function fixedRaceBonus(raceName) {
+  function fixedRaceBonus(raceName, entryHint) {
     var bonus = {};
-    var entry = LIB.find(function (e) {
+    var entry = entryHint || LIB.find(function (e) {
       return e.cat === 'Raça' && e.name === raceName && e.raw;
     });
     var raw = entry && entry.raw ? entry.raw : {};
@@ -590,12 +640,17 @@
       'FOR':'for', 'DES':'des', 'CON':'con', 'INT':'int', 'SAB':'sab',
       'CAR':'car' };
     text.split(',').forEach(function (part) {
-      var m = part.trim().match(
-        /^(Força|Destreza|Constituição|Inteligência|Sabedoria|Carisma|FOR|DES|CON|INT|SAB|CAR)\s*([+\-−])\s*(\d+)$/);
+      var t = part.trim();
+      var m = t.match(
+        /^(Força|Destreza|Constituição|Inteligência|Sabedoria|Carisma|FOR|DES|CON|INT|SAB|CAR)\s*([+\-−])\s*(\d+)$/) ||
+        t.match(/^([+\-−])\s*(\d+)\s+(Força|Destreza|Constituição|Inteligência|Sabedoria|Carisma)$/);
       if (!m) return;
-      var key = byPt[m[1]];
+      var name = byPt[m[1]] ? m[1] : m[3];
+      var sign = byPt[m[1]] ? m[2] : m[1];
+      var num = byPt[m[1]] ? m[3] : m[2];
+      var key = byPt[name];
       bonus[key] = (bonus[key] || 0) +
-        (m[2] === '+' ? 1 : -1) * Number(m[3]);
+        (sign === '+' ? 1 : -1) * Number(num);
     });
     return bonus;
   }
@@ -725,15 +780,133 @@
       if (pattern.test(key)) delete d.progressionChoices[key];
     });
   }
+  function libEntry(cat, name) {
+    return LIB.find(function (e) { return e.cat === cat && e.name === name; });
+  }
+  function addAttrMap(d, map, sign) {
+    Object.keys(map || {}).forEach(function (k) {
+      if (d.attributes[k] != null) d.attributes[k] += sign * (map[k] || 0);
+    });
+  }
+  // Trocar de raça numa ficha aberta: subtrai o bônus antigo inteiro
+  // (fixo + escolhido no pop-up), limpa as escolhas da raça, soma o
+  // fixo da nova e deixa raceAttributes=[] como base — assim o
+  // pop-up seguinte soma o escolhido novo (antes o clear apagava a
+  // base e o bônus escolhido/fixo nunca entrava).
+  function swapRace(d, entry) {
+    var pc = d.progressionChoices || {};
+    var oldFixed = d.raceBonusFixed && typeof d.raceBonusFixed === 'object'
+      ? d.raceBonusFixed : fixedRaceBonus(d.race);
+    addAttrMap(d, oldFixed, -1);
+    addAttrMap(d, parseRaceAttributeBonus(pc.raceAttributes || []), -1);
+    // Perícias/poderes/magias que vieram da raça antiga saem (se não
+    // vierem também da classe/origem).
+    var keepSkills = (pc.classFixedSkill || []).concat(pc.classSkills || [])
+      .concat((pc.originBenefits || []).filter(function (b) {
+        return /treinada$/i.test(b);
+      }).map(function (b) { return b.replace(/\s+treinada$/i, ''); }));
+    (pc.raceSkills || []).concat(pc.raceMemorySkill || [])
+      .forEach(function (n) {
+        if (!keepSkills.includes(n)) removeTrained(d, n);
+      });
+    var oldPowers = (pc.racePower || []).concat(pc.raceTormentaPower || [])
+      .concat(pc.raceMemoryPower || []);
+    if (oldPowers.length) {
+      d.powers = d.powers.filter(function (x) {
+        return !oldPowers.includes(x.name);
+      });
+    }
+    var oldSpells = (pc.raceWishSpell || []).concat(pc.raceSpells || []);
+    if (oldSpells.length) {
+      d.spells = d.spells.filter(function (x) {
+        return !oldSpells.includes(x.name);
+      });
+    }
+    if ((pc.raceElement || []).length) {
+      d.resistances = (d.resistances || []).filter(function (x) {
+        return !/^(Fogo|Frio|Eletricidade|Ácido) 10$/.test(x);
+      });
+    }
+    clearChoiceKeys(d, /^race/);
+    applyLibToDraft(d, entry); // nome, traços, tamanho, deslocamento
+    var newFixed = fixedRaceBonus(entry.name, entry);
+    addAttrMap(d, newFixed, 1);
+    d.raceBonusFixed = newFixed;
+    d.progressionChoices.raceAttributes = [];
+    return d;
+  }
+  // Trocar de classe: perícias da antiga saem, fixas da nova entram,
+  // features sincronizam e o atributo-chave acompanha.
+  function swapClass(d, entry) {
+    var pc = d.progressionChoices || {};
+    var oldCls = clsOf(d);
+    var keepSkills = (pc.raceSkills || []).concat(pc.raceMemorySkill || [])
+      .concat((pc.originBenefits || []).filter(function (b) {
+        return /treinada$/i.test(b);
+      }).map(function (b) { return b.replace(/\s+treinada$/i, ''); }));
+    (oldCls.fixed || []).concat(pc.classFixedSkill || [])
+      .concat(pc.classSkills || []).forEach(function (n) {
+        if (!keepSkills.includes(n)) removeTrained(d, n);
+      });
+    clearChoiceKeys(d, /^class/);
+    d.keyAttr = '';
+    applyLibToDraft(d, entry); // nome, features, stats homebrew
+    clsOf(d).fixed.forEach(function (n) { addTrained(d, n); });
+    return d;
+  }
+  // Trocar de origem: benefícios antigos (perícia/poder) saem e a
+  // lista recomeça vazia até o pop-up de escolhas.
+  function swapOrigin(d, entry) {
+    var pc = d.progressionChoices || {};
+    (pc.originBenefits || []).forEach(function (benefit) {
+      if (/treinada$/i.test(benefit)) {
+        var skill = benefit.replace(/\s+treinada$/i, '');
+        var keep = (pc.classFixedSkill || []).concat(pc.classSkills || [])
+          .concat(pc.raceSkills || []).concat(pc.raceMemorySkill || [])
+          .concat(clsOf(d).fixed || []);
+        if (!keep.includes(skill)) removeTrained(d, skill);
+      }
+      if (/^Poder:\s*/i.test(benefit)) {
+        var powerName = benefit.replace(/^Poder:\s*/i, '');
+        d.powers = d.powers.filter(function (x) {
+          return x.name !== powerName;
+        });
+      }
+    });
+    clearChoiceKeys(d, /^origin/);
+    applyLibToDraft(d, entry);
+    d.originBenefits = [];
+    return d;
+  }
+  // Entrada da Biblioteca/Oficina/Escudo numa ficha aberta.
+  function applyEntryToSheet(d, entry) {
+    if (entry.cat === 'Raça' && entry.name !== d.race) return swapRace(d, entry);
+    if (entry.cat === 'Classe' && entry.name !== d.className) {
+      return swapClass(d, entry);
+    }
+    if (entry.cat === 'Origem' && entry.name !== d.origin) {
+      return swapOrigin(d, entry);
+    }
+    return applyLibToDraft(d, entry), d;
+  }
   function t20ChoiceDefs(d, opts) {
     opts = opts || {};
     if (!window.CODEX_CHOICES) return [];
     var defs = [];
     if (opts.race !== false) defs = defs.concat(CODEX_CHOICES.t20RaceChoices(d.race));
     if (opts.className !== false) {
+      var pc0 = d.progressionChoices || {};
       defs = defs.concat(CODEX_CHOICES.t20ClassChoices(d.className, {
         level: d.level, includeSpells: !!opts.includeSpells,
-        schools: (d.progressionChoices || {}).classSchools || []
+        schools: pc0.classSchools || [],
+        excludePowers: (d.powers || []).map(function (x) { return x.name; })
+          .filter(function (n) {
+            return !(pc0.classPowers || []).includes(n);
+          }),
+        excludeSpells: (d.spells || []).map(function (x) { return x.name; })
+          .filter(function (n) {
+            return !(pc0.classSpells || []).includes(n);
+          })
       }));
     }
     if (opts.origin !== false && d.origin) {
@@ -753,11 +926,30 @@
     var signature = [d.race, d.className, d.origin, d.level,
       opts.focus || ''].join('|');
     var now = Date.now();
-    if (lastChoiceOpen.key === signature && now - lastChoiceOpen.at < 900) {
+    // Anti-clique-duplo só enquanto o pop-up está aberto: depois de
+    // fechar, clicar de novo (ex.: subir de nível em seguida) abre.
+    if (lastChoiceOpen.key === signature && now - lastChoiceOpen.at < 900 &&
+        document.getElementById('codexChoicesOverlay')) {
       return true;
     }
     lastChoiceOpen = { key: signature, at: now };
-    var defs = opts.defs || t20ChoiceDefs(d, opts);
+    var defs = (opts.defs || t20ChoiceDefs(d, opts))
+      .concat(opts.extraDefs || []);
+    var defKeys = defs.map(function (x) { return x.key; });
+    var raceValidate = CODEX_CHOICES.t20ValidateRace(d.race);
+    var validate = function (values) {
+      // Só valida a regra racial se as abas dela estão neste pop-up
+      // (level-up não tem raceSkills/racePower: validar travava o
+      // Aplicar pra sempre em Humano/Osteon).
+      if (d.race === 'Humano' &&
+          !(defKeys.includes('raceSkills') && defKeys.includes('racePower'))) {
+        return '';
+      }
+      if (d.race === 'Osteon' &&
+          !(defKeys.includes('raceMemorySkill') &&
+            defKeys.includes('raceMemoryPower'))) return '';
+      return raceValidate(values);
+    };
     return CODEX_CHOICES.open({
       title: opts.title || ('Escolhas de ' + (d.name || 'Tormenta 20')),
       subtitle: opts.subtitle || (d.race + ' · ' + d.className +
@@ -765,7 +957,7 @@
         '. Aplicar grava na ficha.'),
       choices: defs,
       initial: d.progressionChoices || {},
-      validate: CODEX_CHOICES.t20ValidateRace(d.race),
+      validate: validate,
       secondaryLabel: opts.secondaryLabel,
       onSecondary: opts.onSecondary,
       onApply: function (values) {
@@ -834,63 +1026,132 @@
     }).join('') + '</div></div>';
   }
 
+  // Ataques homebrew vêm em texto ("Garra +8 (1d8+4, 20/x2)"), um
+  // por linha: vira objetos pro Escudo, nunca string solta (.map).
+  function parseHbAttacks(text) {
+    if (Array.isArray(text)) return text;
+    return String(text || '').split('\n').map(function (line) {
+      line = line.trim();
+      if (!line) return null;
+      var m = line.match(/^(.+?)\s*([+-]\d+)?\s*(?:\(([^)]*)\))?\s*$/);
+      var inside = m && m[3] ? m[3] : '';
+      var dice = parseDamageDice(inside || line);
+      var crit = inside.match(/(\d+\s*\/\s*x\s*\d+|x\s*\d+)/i);
+      return { name: (m ? m[1] : line).trim() || 'Ataque',
+        bonus: m && m[2] ? parseInt(m[2], 10) : 0,
+        damage: dice ? dice.expr : '1d6',
+        damageBonus: dice ? dice.bonus : 0,
+        crit: crit ? crit[1].replace(/\s/g, '') : '20/x2',
+        range: '', notes: dice && dice.note ? dice.note : '' };
+    }).filter(Boolean);
+  }
+  function hbEntry(item) {
+    var cats = { race: 'Raça', class: 'Classe', origin: 'Origem',
+      power: 'Poder', spell: 'Magia', item: 'Item', monster: 'Monstro' };
+    var dta = item.data || {};
+    var keyByPt = { 'Inteligência': 'int', 'Sabedoria': 'sab',
+      'Carisma': 'car', 'Força': 'for', 'Destreza': 'des',
+      'Constituição': 'con' };
+    var skillNames = SKILLS.map(function (x) { return x[0]; });
+    var mentioned = skillNames.filter(function (n) {
+      return String(dta.skills || '').includes(n);
+    });
+    return { cat: cats[item.kind] || 'Poder', name: item.name,
+      summary: item.description || '', circle: dta.circle || 1,
+      type: dta.type || '', raw: Object.assign({}, dta, {
+        name: item.name, summary: item.description || '',
+        description: item.description || '',
+        category: powerCat(dta.type),
+        pm: item.kind === 'class' ? Number(dta.pm) || 0
+          : (dta.pm != null ? dta.pm : dta.pmCost),
+        prereq: dta.prerequisite, action: dta.action || dta.execution,
+        range: dta.range, duration: dta.duration,
+        resistance: dta.resistance,
+        enhancements: typeof dta.enhancements === 'string' && dta.enhancements
+          ? dta.enhancements.split('\n').filter(Boolean).map(function (x) {
+              var m = x.match(/\+?(\d+)\s*PM[:\-]?\s*(.*)/i);
+              return m ? { pm: Number(m[1]), text: m[2] || x }
+                : { pm: 1, text: x };
+            }) : dta.enhancements,
+        traits: typeof dta.traits === 'string'
+          ? dta.traits.split('\n').filter(Boolean) : dta.traits,
+        features: typeof dta.abilities === 'string'
+          ? dta.abilities.split('\n').filter(Boolean).map(function (x) {
+              var lv = x.match(/^(\d+)\s*[ºo.]?\s*[:\-]\s*(.*)$/);
+              return lv ? { name: lv[2], level: Number(lv[1]), description: '' }
+                : { name: x, level: 1, description: '' };
+            }) : dta.abilities,
+        benefits: typeof dta.benefits === 'string'
+          ? dta.benefits.split('\n').filter(Boolean) : dta.benefits,
+        // Item: tipo de verdade (arma/armadura/escudo), não categoria
+        // de poder; Defesa e penalidade acompanham.
+        kind: dta.type || '', type: dta.type || '',
+        price: dta.price, weight: dta.weight,
+        weightKg: parseWeightSpaces(dta.weight),
+        damage: dta.damage, crit: dta.crit,
+        defense: dta.defenseBonus, defenseBonus: dta.defenseBonus,
+        penalty: dta.penalty, heavy: /pesada/i.test(dta.type || ''),
+        // Monstro: nome/ND/PV/Defesa/ataques estruturados pro Escudo.
+        nd: dta.nd, hp: Number(dta.hp) || 10,
+        defenseMonster: Number(dta.defense) || 10,
+        skills: { Iniciativa: parseInt(dta.initiative, 10) || 0,
+          Percepção: parseInt(dta.perception, 10) || 0 },
+        attacks: parseHbAttacks(dta.attacks),
+        abilities: typeof dta.abilities === 'string'
+          ? dta.abilities.split('\n').filter(Boolean) : dta.abilities,
+        homebrewStats: item.kind === 'class' ? {
+          name: item.name, hp: Number(dta.hp) || 12,
+          hpLevel: Number(dta.hpLevel) || 3, pm: Number(dta.pm) || 0,
+          key: keyByPt[dta.keyAttr] || dta.keyAttr || '',
+          fixed: mentioned, choose: 0, list: mentioned,
+          summary: item.description || 'Classe homebrew da Oficina.'
+        } : undefined
+      }) };
+  }
+  function openEntryChoices(entry, focus) {
+    var extraDefs = [];
+    // Origem homebrew não está no catálogo: abre a escolha dos
+    // benefícios dela mesmo assim (2, ou quantos houver).
+    if (entry.cat === 'Origem' && entry.raw &&
+        Array.isArray(entry.raw.benefits) && entry.raw.benefits.length &&
+        !libEntry('Origem', entry.name)) {
+      extraDefs.push({ key: 'originBenefits',
+        title: 'Benefícios da origem', shortTitle: 'Benefícios',
+        count: Math.min(2, entry.raw.benefits.length),
+        subtitle: 'Escolha os benefícios da origem homebrew.',
+        options: entry.raw.benefits.map(function (b) {
+          return { name: typeof b === 'string' ? b : (b.name || '') };
+        }).filter(function (o) { return o.name; }) });
+    }
+    openT20Choices(S.draft, { includeSpells: true, focus: focus,
+      extraDefs: extraDefs });
+  }
   function t20Helpers() {
     return { api: apiCall, esc: E, campaigns: campaignsList,
       data: window.T20_DATA || null, draft: S.draft,
       applyToSheet: function (entry) {
         if (!S.draft) { alert('Abra uma ficha T20 primeiro.'); S.view = 'chars'; render(); return false; }
-        if (entry.cat === 'Raça') clearChoiceKeys(S.draft, /^race/);
-        if (entry.cat === 'Classe') clearChoiceKeys(S.draft, /^class/);
-        if (entry.cat === 'Origem') clearChoiceKeys(S.draft, /^origin/);
-        applyLibToDraft(S.draft, entry); queueSave(); render();
+        applyEntryToSheet(S.draft, entry); queueSave(); render();
         if (['Raça', 'Classe', 'Origem'].includes(entry.cat)) {
-          openT20Choices(S.draft, { includeSpells: true, focus: 'gm-' + entry.cat });
+          openEntryChoices(entry, 'gm-' + entry.cat);
         }
         return true;
       },
       onUse: function (item) {
-        var cats = { race: 'Raça', class: 'Classe', origin: 'Origem',
-          power: 'Poder', spell: 'Magia', item: 'Item', monster: 'Monstro' };
-        var dta = item.data || {};
-        var entry = { cat: cats[item.kind] || 'Poder', name: item.name,
-          summary: item.description || '', circle: dta.circle || 1,
-          type: dta.type || '', raw: Object.assign({}, dta, {
-            category: powerCat(dta.type), pm: dta.pm != null ? dta.pm : dta.pmCost,
-            prereq: dta.prerequisite, action: dta.action || dta.execution,
-            range: dta.range, duration: dta.duration,
-            resistance: dta.resistance,
-            enhancements: typeof dta.enhancements === 'string' && dta.enhancements
-              ? dta.enhancements.split('\n').filter(Boolean).map(function (x) {
-                  var m = x.match(/\+?(\d+)\s*PM[:\-]?\s*(.*)/i);
-                  return m ? { pm: Number(m[1]), text: m[2] || x }
-                    : { pm: 1, text: x };
-                }) : dta.enhancements,
-            traits: typeof dta.traits === 'string'
-              ? dta.traits.split('\n').filter(Boolean) : dta.traits,
-            features: typeof dta.abilities === 'string'
-              ? dta.abilities.split('\n').filter(Boolean).map(function (x) {
-                  return { name: x, level: 1, description: '' };
-                }) : dta.abilities,
-            benefits: typeof dta.benefits === 'string'
-              ? dta.benefits.split('\n').filter(Boolean) : dta.benefits,
-            kind: powerCat(dta.type), price: dta.price, weight: dta.weight,
-            damage: dta.damage, crit: dta.crit, defense: dta.defenseBonus
-          }) };
+        var entry = hbEntry(item);
         if (entry.cat === 'Monstro') {
-          try { sessionStorage.setItem('t20PendingMonster', JSON.stringify(entry.raw)); } catch (e) {}
+          var mon = Object.assign({}, entry.raw, {
+            name: item.name, defense: entry.raw.defenseMonster });
+          try { sessionStorage.setItem('t20PendingMonster', JSON.stringify(mon)); } catch (e) {}
           S.view = 'gm'; render(); return;
         }
         if (!S.draft) {
           alert('Abra uma ficha T20 primeiro, depois volte à Oficina e toque em Usar.');
           S.view = 'chars'; render(); return;
         }
-        if (entry.cat === 'Raça') clearChoiceKeys(S.draft, /^race/);
-        if (entry.cat === 'Classe') clearChoiceKeys(S.draft, /^class/);
-        if (entry.cat === 'Origem') clearChoiceKeys(S.draft, /^origin/);
-        applyLibToDraft(S.draft, entry); queueSave(); render();
+        applyEntryToSheet(S.draft, entry); queueSave(); render();
         if (['Raça', 'Classe', 'Origem'].includes(entry.cat)) {
-          openT20Choices(S.draft, { includeSpells: true,
-            focus: 'homebrew-' + entry.cat });
+          openEntryChoices(entry, 'homebrew-' + entry.cat);
         } else {
           alert('“' + item.name + '” entrou na ficha de ' + S.draft.name + '.');
         }
@@ -931,6 +1192,12 @@
     if (!host) return;
     if (!S.gmCampaignId) {
       host.innerHTML = '<p class="muted">Crie ou entre numa campanha primeiro.</p>';
+      try {
+        if (sessionStorage.getItem('t20PendingMonster')) {
+          sessionStorage.removeItem('t20PendingMonster');
+          alert('Crie ou entre numa campanha primeiro pra colocar a ameaça no Escudo.');
+        }
+      } catch (e) {}
       return;
     }
     if (window.T20GM && T20GM.render) {
@@ -951,12 +1218,11 @@
             pmMax: pending.pm || 0, pmCur: pending.pm || 0,
             defense: pending.defense || 10,
             initiativeBonus: (pending.skills && pending.skills.Iniciativa) || 0,
-            attacks: (pending.attacks || []).map(function (a) {
-              return typeof a === 'string'
-                ? { name: a, bonus: 0, damage: '1d6' }
-                : { name: a.name || 'Ataque', bonus: a.bonus || 0,
-                    damage: a.damage || '1d6', crit: a.crit || '20/x2',
-                    range: a.range || '', notes: a.summary || a.description || '' };
+            attacks: parseHbAttacks(pending.attacks || []).map(function (a) {
+              return { name: a.name || 'Ataque', bonus: a.bonus || 0,
+                damage: a.damage || '1d6', damageBonus: a.damageBonus || 0,
+                crit: a.crit || '20/x2', range: a.range || '',
+                notes: a.notes || a.summary || a.description || '' };
             }),
             notes: [pending.summary || pending.description || '',
               (pending.abilities || []).map(function (a) {
@@ -1030,20 +1296,22 @@
         '<span class="muted">' + E(e.cat) + ' · ' + E(e.tag) + '</span>' + add +
         '<br><span class="muted">' + E(e.summary) + '</span>' + libDetail(e) + '</div>';
     };
-    var listHtml;
+    var listHtml, truncated = false;
     if (S.libCat === 'Poder') {
       listHtml = powerCats.map(function (cat) {
         var group = items.filter(function (e) {
           return powerCat(e.powerCat || (e.raw && e.raw.category)) === cat.key;
         });
         if (!group.length) return '';
+        if (group.length > S.libLimit) truncated = true;
         return '<h3>' + cat.icon + ' ' + E(cat.label) +
           ' <span class="muted">(' + group.length + ')</span></h3>' +
           '<p class="muted">' + E(cat.desc) + '</p>' +
-          group.slice(0, 200).map(rowHtml).join('');
+          group.slice(0, S.libLimit).map(rowHtml).join('');
       }).join('') || '<p class="muted">Nenhum poder nesta categoria/busca.</p>';
     } else {
-      listHtml = items.slice(0, 200).map(rowHtml).join('');
+      truncated = items.length > S.libLimit;
+      listHtml = items.slice(0, S.libLimit).map(rowHtml).join('');
     }
     return '<div class="card"><h2>Biblioteca Tormenta 20</h2>' +
       '<p class="muted">Resumo próprio aqui; texto completo só no livro. ' +
@@ -1069,8 +1337,13 @@
           }).join('') + '</div>'
         : '') +
       '<label>Buscar</label><input id="t20LibQ" type="search" placeholder="guerreiro, bola de fogo, lefou..." value="' + E(S.libQ) + '">' +
-      '<p class="muted">' + items.length + ' entrada(s)</p>' +
-      listHtml + '</div>';
+      '<p class="muted">' + items.length + ' entrada(s)' +
+      (truncated ? ' — mostrando ' +
+        Math.min(S.libLimit, items.length) + ' de ' + items.length : '') +
+      '</p>' + listHtml +
+      (truncated
+        ? '<p><button type="button" class="small ghost" data-t20="lib-more">' +
+          'Mostrar mais</button></p>' : '') + '</div>';
   }
   function rollerHtml() {
     return '<div class="card"><h2>Rolador livre</h2>' +
@@ -1089,10 +1362,13 @@
   }
 
   // ---------- ficha ----------
-  function meterHtml(key, label, cur, max) {
-    return '<div class="t20-meter"><b>' + label + ' ' + cur + '/' + max + '</b>' +
+  function meterHtml(key, label, cur, max, temp) {
+    temp = temp || 0;
+    return '<div class="t20-meter"><b>' + label + ' ' + cur + '/' + max +
+      (temp ? ' <span class="muted">(+' + temp + ' temporário)</span>' : '') +
+      '</b>' +
       '<div class="t20-bar"><i style="width:' +
-      Math.max(0, Math.min(100, max ? cur / max * 100 : 0)) + '%"></i></div>' +
+      Math.max(0, Math.min(100, max ? (cur + temp) / max * 100 : 0)) + '%"></i></div>' +
       '<div class="row">' + [-5, -1, 1, 5].map(function (n) {
         return '<button type="button" class="small ghost" data-t20="meter" data-key="' +
           key + '" data-d="' + n + '">' + fmt(n) + '</button>';
@@ -1192,7 +1468,9 @@
       '<div><label>Classe</label><select data-t20f="className">' +
       Object.keys(CLASSES).map(function (n) {
         return '<option' + (n === d.className ? ' selected' : '') + '>' + E(n) + '</option>';
-      }).join('') + '</select></div>' +
+      }).join('') + (CLASSES[d.className] ? ''
+        : '<option value="' + E(d.className) + '" selected>' + E(d.className) + ' (homebrew)</option>') +
+      '</select></div>' +
       '<div><label>Origem</label><input data-t20f="origin" list="t20Origins" value="' + E(d.origin) + '">' +
       '<datalist id="t20Origins">' + ORIGINS.map(function (o) {
         return '<option value="' + E(o) + '">';
@@ -1210,14 +1488,19 @@
       '<p class="muted">' + E(c.summary) + ' PV ' + c.hp + ' + Constituição (depois +' +
       c.hpLevel + ' + Con/nível) · PM ' + c.pm + '/nível' +
       (der.keyAttr ? ' + ' + der.keyAttr.toUpperCase() : '') + '.</p>' +
-      '<div class="grid g3">' + meterHtml('hpCur', '❤️ PV', d.hpCur, der.hpMax) +
+      '<div class="grid g3">' + meterHtml('hpCur', '❤️ PV', d.hpCur, der.hpMax, d.tempHp || 0) +
       meterHtml('pmCur', '🔮 PM', d.pmCur, der.pmMax) +
       '<div class="t20-meter"><b>🛡️ Defesa ' + der.defense + '</b>' +
       '<p class="muted" style="margin:4px 0">10 + ' +
       (d.armorHeavy ? 'Des 0 (armadura pesada não soma Destreza; deslocamento −3m)'
         : 'Des ' + fmt(d.attributes.des)) +
       ' + armadura ' + (d.armorBonus || 0) + ' + escudo ' + (d.shieldBonus || 0) +
-      ' + outros ' + (d.defenseOther || 0) + '<br>CD de magia ' + der.spellDc +
+      ' + outros ' + (d.defenseOther || 0) +
+      ((d.armorPenalty || 0) < 0
+        ? '<br>Penalidade de armadura ' + d.armorPenalty +
+          ' nas perícias de Força/Destreza (já somada)'
+        : '') +
+      '<br>CD de magia ' + der.spellDc +
       ' · Iniciativa ' + fmt(skillBonus(d, 'Iniciativa')) +
       ' · Percepção ' + fmt(skillBonus(d, 'Percepção')) + '</p>' +
       '<div class="grid g3">' +
@@ -1316,11 +1599,68 @@
         'Dê um nome pro herói antes de salvar a ficha.'));
     }
     setSaveState('salvando...');
-    var body = { data: S.draft };
+    var sentDraft = S.draft;
+    var sentJson = JSON.stringify(sentDraft);
+    var body = { data: sentDraft };
     if (S.draftId) body.id = S.draftId;
     return apiCall('/api/tormenta', body).then(function (r) {
       if (r.sheet && r.sheet.id) S.draftId = r.sheet.id;
-      setSaveState('salvo ✓');
+      if (r.sheet && r.sheet.data) {
+        var fresh = normalize(r.sheet.data);
+        // Servidor pode forçar classe do catálogo (homebrew vira
+        // Guerreiro): avisa em vez de trocar em silêncio.
+        if (fresh.className !== sentDraft.className) {
+          var warnKey = sentDraft.className + '>' + fresh.className;
+          setSaveState('⚠️ servidor salvou como ' + fresh.className);
+          if (S._classWarnKey !== warnKey) {
+            S._classWarnKey = warnKey;
+            alert('Aviso: o servidor não aceitou a classe “' +
+              sentDraft.className + '” e salvou a ficha como “' +
+              fresh.className + '”. Os números da classe homebrew ' +
+              'ficam guardados no rascunho, mas confira a ficha.');
+          }
+        }
+        // Adota a ficha sanitizada do servidor — sem atropelar quem
+        // está digitando nem edição feita durante o salvamento.
+        var host = el('t20Root');
+        var ae = document.activeElement;
+        var typing = !!(host && ae && host.contains(ae) &&
+          /INPUT|TEXTAREA|SELECT/.test(ae.tagName));
+        var unchanged = S.draft === sentDraft &&
+          JSON.stringify(S.draft) === sentJson;
+        if (unchanged) {
+          // Stats homebrew que o servidor não guarda voltam pro
+          // rascunho (só valem se a classe continua a mesma).
+          if (!fresh.classHomebrew && sentDraft.classHomebrew) {
+            fresh.classHomebrew = sentDraft.classHomebrew;
+          }
+          if (!fresh.raceBonusFixed && sentDraft.raceBonusFixed) {
+            fresh.raceBonusFixed = sentDraft.raceBonusFixed;
+          }
+          var freshChanged = JSON.stringify(fresh) !== sentJson;
+          S.draft = fresh;
+          if (freshChanged && S.view === 'chars' && !S.wizard) {
+            // Adotar re-renderiza: devolve o foco pro campo que a
+            // pessoa estava usando, com cursor onde estava.
+            var focusKey = typing && ae
+              ? (ae.id || ae.getAttribute('data-t20f') || '') : '';
+            var selStart = null;
+            try { selStart = ae && ae.selectionStart; } catch (e) {}
+            render();
+            if (focusKey && host) {
+              var again = host.querySelector(
+                '[data-t20f="' + focusKey + '"]') || el(focusKey);
+              if (again) {
+                again.focus();
+                try {
+                  again.setSelectionRange(selStart, selStart);
+                } catch (e) {}
+              }
+            }
+          }
+        }
+      }
+      if (!/servidor salvou/.test(S.saveState)) setSaveState('salvo ✓');
       return r.sheet;
     });
   }
@@ -1364,6 +1704,28 @@
     return 10 - ATTRS.reduce(function (n, a) {
       return n + (ATTR_COST[String(d.attributes[a[0]])] || 0);
     }, 0);
+  }
+  function wizardWarnings(d) {
+    var warns = [];
+    var pts = wizardPoints(d);
+    if (pts < 0) warns.push('Atributos: gastou ' + (-pts) +
+      ' ponto(s) a mais que os 10 da compra de pontos.');
+    else if (pts > 0) warns.push('Atributos: sobram ' + pts +
+      ' ponto(s) da compra de pontos sem gastar.');
+    var c = clsOf(d);
+    var pc = d.progressionChoices || {};
+    var expected = (c.fixed || []).length + (c.fixedChoice ? 1 : 0) +
+      (c.choose || 0) + Math.max(0, d.attributes.int || 0) +
+      (pc.raceSkills || []).length + (pc.raceMemorySkill || []).length +
+      (pc.originBenefits || []).filter(function (b) {
+        return /treinada$/i.test(b);
+      }).length;
+    if (d.trained.length !== expected) {
+      warns.push('Perícias treinadas: marcadas ' + d.trained.length +
+        ', o esperado pra ' + d.className + ' é ' + expected +
+        ' (fixas + escolhidas + Inteligência/raça/origem).');
+    }
+    return warns;
   }
   function wizardHtml() {
     var w = S.wizard, d = w.draft, c = clsOf(d), der = derived(d);
@@ -1545,6 +1907,11 @@
             E(t20PendingChoices(d).map(function (x) { return x.title; }).join(' · '))
           : '<br><b>Escolhas da raça/classe/origem: tudo decidido ✓</b>') +
         '</span></div>' +
+        (wizardWarnings(d).length
+          ? '<div class="t20-row-card" role="alert"><b>⚠️ Confira antes de criar</b><br>' +
+            wizardWarnings(d).map(E).join('<br>') +
+            '<br><span class="muted">Não trava: dá pra criar assim mesmo se for de propósito (combine com o mestre).</span></div>'
+          : '') +
         '<p><button type="button" class="small ghost" data-t20="wiz-choices">🧭 Revisar escolhas</button></p>';
     }
     var foot = '<div class="row" style="justify-content:space-between;margin-top:14px">' +
@@ -1619,13 +1986,20 @@
         d[k2] = k2 === 'hpCur' ? der2.hpMax : der2.pmMax;
         render(); queueSave(); break;
       }
-      case 'rest':
-        d.hpCur = Math.min(derived(d).hpMax, d.hpCur + d.level);
-        d.pmCur = Math.min(derived(d).pmMax, d.pmCur + d.level);
-        render(); queueSave();
-        S.lastRoll = { total: d.level, label: 'Descanso',
-          detail: 'recuperou ' + d.level + ' PV e ' + d.level + ' PM' };
+      case 'rest': {
+        var rder = derived(d);
+        var hpGain = Math.max(0,
+          Math.min(rder.hpMax, d.hpCur + d.level) - d.hpCur);
+        var pmGain = Math.max(0,
+          Math.min(rder.pmMax, d.pmCur + d.level) - d.pmCur);
+        d.hpCur += hpGain; d.pmCur += pmGain;
+        queueSave();
+        S.lastRoll = { total: hpGain + pmGain, label: 'Descanso',
+          detail: hpGain || pmGain
+            ? 'recuperou ' + hpGain + ' PV e ' + pmGain + ' PM'
+            : 'PV e PM já estavam cheios — nada a recuperar' };
         render(); break;
+      }
       case 'choices':
         openT20Choices(d, { includeSpells: true, focus: 'sheet' });
         break;
@@ -1758,9 +2132,12 @@
         }
         render(); queueSave(); break;
       case 'item-del': d.items.splice(idx, 1); render(); queueSave(); break;
-      case 'lib-cat': S.libCat = b.getAttribute('data-cat'); render(); break;
+      case 'lib-cat':
+        S.libCat = b.getAttribute('data-cat'); S.libLimit = 200; render(); break;
+      case 'lib-more': S.libLimit += 200; render(); break;
       case 'lib-power-cat':
-        S.libPowerCat = b.getAttribute('data-cat'); render(); break;
+        S.libPowerCat = b.getAttribute('data-cat'); S.libLimit = 200;
+        render(); break;
       case 'wiz-power-cat':
         S.wizPowerCat = b.getAttribute('data-cat'); render(); break;
       case 'wiz-choices':
@@ -1782,14 +2159,12 @@
           return x.cat === 'Monstro' && x.name === b.getAttribute('data-name');
         });
         if (!mon) break;
-        try { sessionStorage.setItem('t20PendingMonster', JSON.stringify(mon.raw || mon)); } catch (err) {}
-        if (window.T20GM && T20GM.addMonster) {
-          run(Promise.resolve(T20GM.addMonster(mon.raw || mon, S.gmCampaignId, t20Helpers()))
-            .then(function () { S.view = 'gm'; render(); }));
-        } else {
-          S.view = 'gm'; render();
-          alert('Ameaça separada pro Escudo: abra a campanha e adicione "' + mon.name + '".');
-        }
+        // Caminho real: pendente + mountGm na campanha atual (ele
+        // posta no Escudo e avisa uma vez só, sucesso ou erro).
+        var pendingMon = Object.assign({}, mon.raw || {}, {
+          name: mon.name, summary: mon.summary });
+        try { sessionStorage.setItem('t20PendingMonster', JSON.stringify(pendingMon)); } catch (err) {}
+        S.view = 'gm'; render();
         break;
       }
       case 'lib-add': {
@@ -1802,13 +2177,10 @@
           alert('Abra uma ficha de Tormenta 20 primeiro (Personagens), depois volte aqui e toque em ＋ ficha.');
           S.view = 'chars'; render(); break;
         }
-        if (entry.cat === 'Raça') clearChoiceKeys(d, /^race/);
-        if (entry.cat === 'Classe') clearChoiceKeys(d, /^class/);
-        if (entry.cat === 'Origem') clearChoiceKeys(d, /^origin/);
-        applyLibToDraft(d, entry);
+        applyEntryToSheet(d, entry);
         queueSave(); render();
         if (['Raça', 'Classe', 'Origem'].includes(entry.cat)) {
-          openT20Choices(d, { includeSpells: true, focus: 'lib-' + entry.cat });
+          openEntryChoices(entry, 'lib-' + entry.cat);
         } else {
           alert('“' + entry.name + '” entrou na ficha de ' + (d.name || 'Tormenta 20') + '.');
         }
@@ -1900,6 +2272,12 @@
           render(); alert('Dê um nome pro herói.'); break;
         }
         S.wizErr = '';
+        var wizWarns = wizardWarnings(fd);
+        if (wizWarns.length && !confirm(
+          'Confira a criação:\n\n' + wizWarns.join('\n') +
+          '\n\nCriar mesmo assim?')) {
+          break;
+        }
         var pending = t20PendingChoices(fd);
         if (pending.length && !confirm(
           'Ainda faltam escolhas obrigatórias: ' +
@@ -1967,12 +2345,42 @@
       }
     }
   }
+  var levelTimer = null;
+  function levelBaseline(t, current) {
+    var base = t && t.dataset ? Number(t.dataset.levelBase) : NaN;
+    return isNaN(base) ? current : base;
+  }
+  function openLevelChoices(d, fromLevel, guided) {
+    if (!window.CODEX_CHOICES || d.level <= fromLevel) return;
+    var defs = [];
+    for (var lv = fromLevel + 1; lv <= d.level; lv++) {
+      defs = defs.concat(CODEX_CHOICES.t20LevelChoices(d.className, lv, {
+        schools: (d.progressionChoices || {}).classSchools || [],
+        excludePowers: d.powers.map(function (x) { return x.name; }),
+        excludeSpells: d.spells.map(function (x) { return x.name; })
+      }));
+    }
+    if (defs.length) {
+      openT20Choices(d, { guided: !!guided, includeSpells: true,
+        defs: defs, focus: 'level-' + fromLevel + '-' + d.level });
+    }
+  }
   function onInput(e) {
     var t = e.target;
+    // input+change disparam os dois: busca/texto já gravaram no
+    // input — o change só re-renderizava, comia o primeiro clique
+    // seguinte e roubava o foco de volta pra busca. Select é o
+    // contrário: só o change vale (input duplicava a troca).
+    if (e.type === 'change' && (t.id === 't20LibQ' || t.id === 't20WizQ')) {
+      return;
+    }
+    if (e.type === 'input' && t.tagName === 'SELECT') return;
     if (t.id === 't20GmCampaign') {
+      if (e.type !== 'change') return;
       S.gmCampaignId = Number(t.value) || null; render(); return;
     }
     if (t.hasAttribute && t.hasAttribute('data-t20-enh') && S.draft) {
+      if (e.type !== 'change') return;
       var parts = t.getAttribute('data-t20-enh').split(':');
       var spell = S.draft.spells[Number(parts[0])];
       if (spell) {
@@ -1989,43 +2397,73 @@
       }
       return;
     }
-    if (t.id === 't20WizQ' && S.wizard) { S.wizard.q = t.value; render();
+    if (t.id === 't20WizQ' && S.wizard) {
+      var wasActiveW = document.activeElement === t;
+      S.wizard.q = t.value; render();
       var wq = el('t20WizQ');
-      if (wq) { wq.focus(); wq.setSelectionRange(wq.value.length, wq.value.length); }
+      if (wq && wasActiveW) {
+        wq.focus(); wq.setSelectionRange(wq.value.length, wq.value.length);
+      }
       return;
     }
-    if (t.id === 't20WizSrc' && S.wizard) { S.wizard.src = t.value; render(); return; }
-    if (t.id === 't20LibQ') { S.libQ = t.value; render();
+    if (t.id === 't20WizSrc' && S.wizard) {
+      if (e.type !== 'change') return;
+      S.wizard.src = t.value; render(); return;
+    }
+    if (t.id === 't20LibQ') {
+      var wasActive = document.activeElement === t;
+      S.libQ = t.value; S.libLimit = 200; render();
       var q = el('t20LibQ');
-      if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      if (q && wasActive) {
+        q.focus(); q.setSelectionRange(q.value.length, q.value.length);
+      }
       return;
     }
     if (S.wizard && t.hasAttribute('data-t20w')) {
       var wk = t.getAttribute('data-t20w');
       var wd = S.wizard.draft;
       var previous = wd[wk];
-      wd[wk] = wk === 'level'
-        ? Math.max(1, Math.min(20, Number(t.value) || 1)) : t.value;
+      if (wk === 'level') {
+        // Compara com o nível de quando o campo ganhou foco (o
+        // input grava antes do change; comparar com o rascunho
+        // nunca detectava a subida).
+        var baseW = levelBaseline(t, previous);
+        wd.level = Math.max(1, Math.min(20, Number(t.value) || 1));
+        clearTimeout(levelTimer);
+        var fireW = function () {
+          if (wd.level > baseW) openLevelChoices(wd, baseW, true);
+          render();
+        };
+        if (e.type === 'change') fireW();
+        else levelTimer = setTimeout(fireW, 700);
+        return;
+      }
+      wd[wk] = t.value;
       if (wk === 'className' && previous !== wd.className) {
-        // Trocar de classe remarca as perícias fixas dela e limpa as
-        // escolhas da classe anterior (raça/origem ficam).
         clearChoiceKeys(wd, /^class/);
         var c = clsOf(wd);
         wd.trained = c.fixed.slice();
         ((wd.progressionChoices || {}).raceSkills || [])
+          .concat((wd.progressionChoices || {}).raceMemorySkill || [])
           .forEach(function (n) { addTrained(wd, n); });
+        var centryW = libEntry('Classe', wd.className);
+        if (centryW) applyLibToDraft(wd, centryW);
       }
-      if (wk === 'race' && previous !== wd.race) clearChoiceKeys(wd, /^race/);
+      if (wk === 'race' && previous !== wd.race) {
+        clearChoiceKeys(wd, /^race/);
+        var rentryW = libEntry('Raça', wd.race);
+        if (rentryW) applyLibToDraft(wd, rentryW);
+      }
       if (wk === 'origin' && previous !== wd.origin) {
         clearChoiceKeys(wd, /^origin/);
+        wd.originBenefits = [];
+        var oentryW = libEntry('Origem', wd.origin);
+        if (oentryW) applyLibToDraft(wd, oentryW);
       }
-      // Nome/divindade: só grava no rascunho. Re-renderizar a cada
-      // tecla recriava o campo, perdia o foco e parecia travado.
       if (wk === 'name' || wk === 'deity') return;
-      if (wk === 'level' && e.type !== 'change') return;
       render();
-      if (['race', 'className', 'origin'].includes(wk) ||
-          (wk === 'level' && e.type === 'change')) {
+      if (['race', 'className', 'origin'].includes(wk) &&
+          previous !== wd[wk]) {
         openT20Choices(wd, { guided: true, includeSpells: true,
           focus: 'wizard-' + wk });
       }
@@ -2033,60 +2471,70 @@
     }
     if (!S.draft || !t.hasAttribute('data-t20f')) return;
     var k = t.getAttribute('data-t20f');
-    var previousValue = S.draft[k];
+    var d = S.draft;
+    // Texto/número já gravados no input: change não reprocessa
+    // (era ele que comia clique e roubava foco ao sair do campo).
+    if (e.type === 'change' && t.tagName === 'INPUT' &&
+        t.type !== 'checkbox' && k !== 'level') return;
+    if (e.type === 'change' && t.tagName === 'TEXTAREA') return;
     if (k === 'armorHeavy') {
-      S.draft.armorHeavy = !!t.checked;
+      if (e.type !== 'change') return;
+      d.armorHeavy = !!t.checked;
       queueSave(); render();
       return;
     }
-    if (['level', 'armorBonus', 'shieldBonus', 'defenseOther', 'pmBonus',
-        'tibares', 'tempHp'].includes(k)) {
-      S.draft[k] = Number(t.value) || 0;
-      if (k === 'level') {
-        S.draft.level = Math.max(1, Math.min(20, S.draft.level || 1));
+    if (k === 'level') {
+      var base = levelBaseline(t, d.level);
+      d.level = Math.max(1, Math.min(20, Number(t.value) || 1));
+      queueSave();
+      clearTimeout(levelTimer);
+      var fire = function () {
+        render();
+        if (d.level > base) openLevelChoices(d, base, false);
+      };
+      // Digitando: espera parar (debounce) sem re-renderizar e
+      // perder o foco; sair do campo (change) dispara na hora.
+      if (e.type === 'change') fire();
+      else levelTimer = setTimeout(fire, 700);
+      return;
+    }
+    if (k === 'race' || k === 'className' || k === 'origin') {
+      var prevName = d[k];
+      if (prevName === t.value) return;
+      if (k === 'origin' && !libEntry('Origem', t.value)) {
+        d.origin = t.value; queueSave(); return; // origem livre digitando
       }
+      var entry = libEntry(k === 'race' ? 'Raça'
+        : k === 'className' ? 'Classe' : 'Origem', t.value);
+      if (entry) applyEntryToSheet(d, entry);
+      else if (k === 'className' && d.classHomebrew &&
+          d.classHomebrew.name === t.value) { /* já é a homebrew */ }
+      else d[k] = t.value;
+      queueSave(); render();
+      if (entry) openEntryChoices(entry, 'sheet-' + k);
+      return;
+    }
+    if (['armorBonus', 'shieldBonus', 'defenseOther', 'pmBonus',
+        'tibares', 'tempHp'].includes(k)) {
+      d[k] = Number(t.value) || 0;
     } else if (k === 'hpMaxManual' || k === 'pmMaxManual') {
-      S.draft[k] = t.value === '' ? null : Number(t.value);
+      d[k] = t.value === '' ? null : Number(t.value);
     } else if (k === 'campaignId') {
-      S.draft.campaignId = t.value ? Number(t.value) : null;
-      window.__t20CampaignId = S.draft.campaignId;
+      if (e.type !== 'change') return;
+      d.campaignId = t.value ? Number(t.value) : null;
+      window.__t20CampaignId = d.campaignId;
       if (window.RollHistory) RollHistory.refresh();
     } else if (/Text$/.test(k)) {
-      S.draft[k.replace(/Text$/, '')] = t.value.split(',')
+      d[k.replace(/Text$/, '')] = t.value.split(',')
         .map(function (x) { return x.trim(); }).filter(Boolean);
     } else {
-      S.draft[k] = t.value;
+      d[k] = t.value;
     }
     queueSave();
-    if (['race', 'className', 'origin', 'level', 'armorBonus', 'shieldBonus',
-        'defenseOther', 'pmBonus', 'hpMaxManual', 'pmMaxManual'].includes(k)) {
+    if (['armorBonus', 'shieldBonus', 'defenseOther', 'pmBonus',
+        'hpMaxManual', 'pmMaxManual'].includes(k) &&
+        e.type === 'change') {
       render();
-    }
-    if (previousValue !== S.draft[k] &&
-        (['race', 'className'].includes(k) ||
-         (k === 'origin' && LIB.some(function (x) {
-           return x.cat === 'Origem' && x.name === S.draft.origin;
-         })) ||
-         (k === 'level' && e.type === 'change' &&
-          S.draft.level > Number(previousValue || 1)))) {
-      if (k === 'race') clearChoiceKeys(S.draft, /^race/);
-      if (k === 'className') clearChoiceKeys(S.draft, /^class/);
-      if (k === 'origin') clearChoiceKeys(S.draft, /^origin/);
-      var levelDefs = null;
-      if (k === 'level' && window.CODEX_CHOICES) {
-        levelDefs = [];
-        for (var lv = Number(previousValue || 1) + 1;
-             lv <= S.draft.level; lv++) {
-          levelDefs = levelDefs.concat(CODEX_CHOICES.t20LevelChoices(
-            S.draft.className, lv, {
-              schools: (S.draft.progressionChoices || {}).classSchools || [],
-              excludePowers: S.draft.powers.map(function (p) { return p.name; }),
-              excludeSpells: S.draft.spells.map(function (sp) { return sp.name; })
-            }));
-        }
-      }
-      openT20Choices(S.draft, { includeSpells: true, defs: levelDefs,
-        focus: 'sheet-' + k });
     }
   }
   function install() {
@@ -2106,6 +2554,14 @@
     host.addEventListener('click', guard(onClick));
     host.addEventListener('input', guard(onInput));
     host.addEventListener('change', guard(onInput));
+    host.addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (t && t.dataset &&
+          (t.getAttribute('data-t20f') === 'level' ||
+           t.getAttribute('data-t20w') === 'level')) {
+        t.dataset.levelBase = t.value;
+      }
+    });
   }
   window.TormentaPanel = {
     open: function () {

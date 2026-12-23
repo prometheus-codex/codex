@@ -11,20 +11,74 @@
   var encDraft = null;    // montador de encontro (rascunho local)
   var encQuery = '';      // busca de monstro dentro do montador
   var revealedTimer = null;
+  var loadGen = 0; // troca de campanha invalida load em voo
 
   function panel() { return document.getElementById('gmPanel'); }
   function stopRevealedPoll() {
     if (revealedTimer) { clearInterval(revealedTimer); revealedTimer = null; }
   }
   function close() {
+    loadGen++;
     stopRevealedPoll(); campId = null; mode = null; data = null;
     var p = panel(); if (p) { p.innerHTML = ''; p.classList.add('hidden'); }
   }
-  function show(html) {
+  function show(html, scroll) {
     var p = panel();
     p.innerHTML = html;
     p.classList.remove('hidden');
-    p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // Só rola na abertura; reload de ação/poll não joga pro topo.
+    if (scroll) p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  // Edições não salvas dos cartões sobrevivem ao reload: captura os
+  // campos mexidos (valor != o que foi renderizado) e restaura.
+  function fieldKey(el, idx) {
+    if (el.id) return '#' + el.id;
+    var card = el.closest('[data-npc],[data-note],[data-sheet]');
+    var cardId = card ? (card.getAttribute('data-npc') ||
+      card.getAttribute('data-note') || card.getAttribute('data-sheet')) : '';
+    return cardId + '|' + el.className + '|' + (cardId ? '' : idx) +
+      '|' + (el.type === 'checkbox' ? el.value : '');
+  }
+  function captureDrafts() {
+    var p = panel(), drafts = {};
+    if (!p) return drafts;
+    p.querySelectorAll('input,textarea,select').forEach(function (el, idx) {
+      if (el.type === 'file' || el.dataset.gmInit == null) return;
+      var val = el.type === 'checkbox' ? String(el.checked) : el.value;
+      if (val !== el.dataset.gmInit) drafts[fieldKey(el, idx)] = val;
+    });
+    var ae = document.activeElement;
+    if (ae && p.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) {
+      var all = p.querySelectorAll('input,textarea,select');
+      drafts.__focus = fieldKey(ae, Array.prototype.indexOf.call(all, ae));
+      try { drafts.__sel = ae.selectionStart; } catch (e) {}
+    }
+    return drafts;
+  }
+  function restoreDrafts(drafts) {
+    var p = panel();
+    if (!p) return;
+    p.querySelectorAll('input,textarea,select').forEach(function (el, idx) {
+      if (el.type === 'file') return;
+      el.dataset.gmInit = el.type === 'checkbox'
+        ? String(el.checked) : el.value;
+      var key = fieldKey(el, idx);
+      if (drafts && drafts[key] != null) {
+        if (el.type === 'checkbox') el.checked = drafts[key] === 'true';
+        else el.value = drafts[key];
+      }
+    });
+    if (drafts && drafts.__focus) {
+      var target = null;
+      p.querySelectorAll('input,textarea,select').forEach(function (el, idx) {
+        if (fieldKey(el, idx) === drafts.__focus) target = el;
+      });
+      if (target) {
+        target.focus();
+        try { target.setSelectionRange(drafts.__sel, drafts.__sel); }
+        catch (e) {}
+      }
+    }
   }
   function head(title, sub) {
     return '<div class="row"><h2 style="flex:1;margin:0">' + esc(title) + '</h2>' +
@@ -96,14 +150,17 @@
       (ini + notes + npcs || '<p class="muted">Nada revelado ainda.</p>'));
   }
   function loadRevealed(scroll) {
-    return api('/api/gm/revealed?campaignId=' + campId).then(function (d) {
-      if (mode !== 'revealed') return;
+    var gen = loadGen, id = campId;
+    return api('/api/gm/revealed?campaignId=' + id).then(function (d) {
+      if (mode !== 'revealed' || gen !== loadGen || campId !== id) return;
       var keepScroll = window.scrollY;
       renderRevealed(d);
-      if (!scroll) window.scrollTo(0, keepScroll);
+      if (scroll) panel().scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else window.scrollTo(0, keepScroll);
     });
   }
   window.openRevealed = function (id) {
+    loadGen++;
     campId = id; mode = 'revealed'; data = null;
     loadRevealed(true).catch(fail);
     stopRevealedPoll();
@@ -114,6 +171,7 @@
 
   // ---------- Área do mestre ----------
   window.openGm = function (id) {
+    loadGen++;
     campId = id; mode = 'gm'; stopRevealedPoll();
     loadGm(true).catch(function (e) { if (e.status !== 423) fail(e); });
   };
@@ -121,6 +179,7 @@
   // Senha certa (ou escudo ainda sem senha) libera anotações, preparos
   // e o Escudo do mestre. Erro volta pra tela mostrar sem abrir nada.
   function masterLogin(id, password) {
+    loadGen++;
     campId = id; mode = 'gm'; stopRevealedPoll();
     return api('/api/gm/unlock', { campaignId: id, password: password || '' })
       .then(function (r) {
@@ -129,11 +188,16 @@
       });
   }
   function loadGm(scroll) {
-    return apiGm('/api/gm?campaignId=' + campId).then(function (d) {
-      if (mode !== 'gm') return;
+    var gen = loadGen, id = campId;
+    var keepScroll = window.scrollY;
+    return apiGm('/api/gm?campaignId=' + id).then(function (d) {
+      if (mode !== 'gm' || gen !== loadGen || campId !== id) return;
+      var drafts = captureDrafts();
       data = d;
       renderGm();
+      restoreDrafts(drafts);
       if (scroll) panel().scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else window.scrollTo(0, keepScroll);
     });
   }
   function reload() { return loadGm(false); }

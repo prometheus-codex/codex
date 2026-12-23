@@ -63,19 +63,26 @@
         target.style.right = 'auto'; target.style.bottom = 'auto';
         if (opts.onMove) opts.onMove(x, y);
       };
-      const up = () => {
+      const finish = cancelled => {
         handle.removeEventListener('pointermove', move);
         handle.removeEventListener('pointerup', up);
-        if (!moved && opts.onClick) opts.onClick();
+        handle.removeEventListener('pointercancel', cancel);
+        if (!cancelled && !moved && opts.onClick) opts.onClick();
         if (opts.onDrop) opts.onDrop(moved);
       };
+      const up = () => finish(false);
+      const cancel = () => finish(true);
       handle.addEventListener('pointermove', move);
       handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', cancel);
     });
   }
 
   function focus(id) {
     const w = wins.get(id); if (!w) return;
+    window.__sheetWindowEver = true;
+    const stale = document.getElementById('sheet');
+    if (stale && stale.innerHTML) stale.innerHTML = '';
     focusedId = id;
     w.el.style.zIndex = ++zTop;
     wins.forEach((other, oid) => other.el.classList.toggle('focused', oid === id));
@@ -114,6 +121,9 @@
   function open(id, opts) {
     opts = opts || {};
     const c = charOf(id); if (!c) return;
+    window.__sheetWindowEver = true;
+    const stale = document.getElementById('sheet');
+    if (stale && stale.innerHTML) stale.innerHTML = '';
     if (wins.has(id)) {
       const w = wins.get(id);
       if (w.minimized) restore(id); else { unfocusBodies(id); focus(id); }
@@ -162,9 +172,10 @@
       onMove: (x, y) => { rec.x = x; rec.y = y; },
       onDrop: () => savePos(id),
     });
-    new ResizeObserver(() => {
+    rec.ro = new ResizeObserver(() => {
       if (!rec.maxed && !rec.minimized) { rec.w = el.offsetWidth; rec.h = el.offsetHeight; savePos(id); }
-    }).observe(el);
+    });
+    rec.ro.observe(el);
     if (mobile) toggleMax(id, true);
     unfocusBodies(id);
     focus(id);
@@ -230,6 +241,7 @@
   }
   function close(id) {
     const w = wins.get(id); if (!w) return;
+    if (w.ro) { w.ro.disconnect(); w.ro = null; }
     w.el.remove(); if (w.chip) w.chip.remove();
     wins.delete(id);
     extraChars.delete(id);

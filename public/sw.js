@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v34';
+const CACHE_VERSION = 'codex-v35';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -45,6 +45,15 @@ const PRECACHE = [
   // atualização do site não obriga todo aparelho a baixar tudo.
 ];
 
+// cache.put pode rejeitar (resposta parcial 206, quota, etc.):
+// nunca deixa isso derrubar a resposta nem virar rejeição solta.
+async function safeCachePut(cache, key, res) {
+  try {
+    if (!res || !res.ok || res.status === 206) return;
+    await cache.put(key, res);
+  } catch (e) { /* cache é otimização, não requisito */ }
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(STATIC_CACHE);
@@ -53,7 +62,7 @@ self.addEventListener('install', event => {
     await Promise.all(PRECACHE.map(async url => {
       try {
         const res = await fetch(url, { cache: 'reload' });
-        if (res.ok) await cache.put(url, res);
+        await safeCachePut(cache, url, res);
       } catch (e) { /* offline na instalação: entra no próximo uso */ }
     }));
     await self.skipWaiting();
@@ -105,15 +114,19 @@ self.addEventListener('fetch', event => {
     // emergência offline (última cópia boa).
     event.respondWith((async () => {
       try {
-        const res = await fetch(url.pathname, { cache: 'no-cache', credentials: 'same-origin' });
-        if (res.ok) {
+        // Preserva a query da navegação (links com ?... não caem na
+        // raiz sem parâmetros).
+        const res = await fetch(req.url,
+          { cache: 'no-cache', credentials: 'same-origin' });
+        if (res.ok && !url.search) {
           const cache = await caches.open(STATIC_CACHE);
-          cache.put('/', res.clone());
+          await safeCachePut(cache, '/', res.clone());
         }
         return res;
       } catch (e) {
         const cache = await caches.open(STATIC_CACHE);
-        const cached = await cache.match('/');
+        const cached = await cache.match(req, { ignoreSearch: true }) ||
+          await cache.match('/');
         if (cached) return cached;
         throw e;
       }
@@ -125,8 +138,8 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     const cache = await caches.open(STATIC_CACHE);
     const cached = await cache.match(req, { ignoreSearch: true });
-    const network = fetch(req).then(res => {
-      if (res.ok) cache.put(req, res.clone());
+    const network = fetch(req).then(async res => {
+      await safeCachePut(cache, req, res.clone());
       return res;
     }).catch(() => null);
     if (cached) {

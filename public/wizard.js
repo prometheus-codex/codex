@@ -16,11 +16,12 @@
   let hbItems = [], hbLoaded = false, hbErr = '';
 
   function fresh() {
+    const bgAbs = R.BACKGROUNDS['Guarda'].abs;
     return { name:'', species:'Humano', lineage:'', background:'Guarda', className:'Guerreiro', subclass:'',
       speciesHbId:null, classHbId:null, hbSpellIds:[], hbItemIds:[], hbFeatId:null,
       level:1, alignment:'Neutro e Bom', portrait:'',
       method:'padrao', base:{str:15,dex:14,con:13,int:12,wis:10,cha:8}, rolled:[],
-      bgMode:'2-1', bgPlus2:'str', bgPlus1:'con',
+      bgMode:'2-1', bgPlus2:bgAbs[0], bgPlus1:bgAbs[1],
       classSkills:[], extraSkill:'', expertise:[],
       cantrips:[], spells:[], spellSearch:'',
       classEquip:0, bgEquip:'itens', armor:'', shield:false, weapons:[], gold:0,
@@ -81,7 +82,12 @@
     const ab = { ...d.base };
     if (bg) {
       if (d.bgMode === '1-1-1') bg.abs.forEach(k => ab[k] += 1);
-      else { ab[d.bgPlus2] += 2; ab[d.bgPlus1] += 1; }
+      else {
+        const plus2 = bg.abs.includes(d.bgPlus2) ? d.bgPlus2 : bg.abs[0];
+        const plus1 = bg.abs.includes(d.bgPlus1) && d.bgPlus1 !== plus2
+          ? d.bgPlus1 : bg.abs.find(k => k !== plus2);
+        ab[plus2] += 2; ab[plus1] += 1;
+      }
     }
     Object.values(d.asiPicks || {}).forEach(pick => {
       if (!pick || pick.type !== 'ability') return;
@@ -222,6 +228,83 @@
     c.notes = [d.lineage?('Linhagem: '+d.lineage):'', bg?('Ferramenta do antecedente: '+bg.tool):''].filter(Boolean).join('\n');
     return c;
   }
+  function expertiseCap() {
+    if (!d) return 0;
+    return d.className === 'Ladino' ? (d.level >= 6 ? 4 : 2)
+      : d.className === 'Bardo' && d.level >= 2 ? (d.level >= 9 ? 4 : 2)
+      : d.className === 'Patrulheiro' && d.level >= 2 ? (d.level >= 9 ? 3 : 1)
+      : d.className === 'Mago' && d.level >= 2 ? 1 : 0;
+  }
+  // Apaga escolhas que só existiam no contexto anterior (nível maior
+  // ou outra subclasse), sem tocar em chaves desconhecidas.
+  function pruneChoices(oldLevel, oldSubclass) {
+    const counts = (level, subclass) => {
+      const m = {};
+      PROGRESSION.choicesUpTo(d.className, level, { subclass }).forEach(ch => {
+        if (!['asi', 'expertise', 'subclass'].includes(ch.kind)) m[ch.key] = ch.count;
+      });
+      return m;
+    };
+    const before = counts(oldLevel, oldSubclass);
+    const now = counts(d.level, d.subclass);
+    Object.keys(d.choices || {}).forEach(k => {
+      if (k in before && !(k in now)) delete d.choices[k];
+      else if (k in now) d.choices[k] = (d.choices[k] || []).slice(0, now[k]);
+    });
+  }
+  function pruneForLevelDown(oldLevel, oldSubclass) {
+    Object.keys(d.asiPicks || {}).forEach(lvl => {
+      if (+lvl > d.level) delete d.asiPicks[lvl];
+    });
+    if (d.level < 3) d.subclass = '';
+    d.expertise = (d.expertise || []).slice(0, expertiseCap());
+    pruneChoices(oldLevel, oldSubclass);
+    const cls = classDef();
+    if (cls && cls.cast) {
+      const maxLvl = R.CLASSES[d.className]
+        ? PROGRESSION.maxSpellLevel(d.className, d.level) : 9;
+      d.spells = d.spells.filter(n => {
+        const sp = R.SPELLS.find(x => x.name === n);
+        return !sp || sp.level <= maxLvl;
+      });
+      d.hbSpellIds = d.hbSpellIds.filter(id => {
+        const it = hbById(id);
+        const lvl = it ? Math.max(0, Math.min(9, +(it.data || {}).level || 0)) : 0;
+        return lvl === 0 || lvl <= maxLvl;
+      });
+      const nc = cls.cantrips(d.level);
+      const np = cls.prepared(d.level, draftChar());
+      d.cantrips = d.cantrips.slice(0, Math.max(0, nc - hbSpellCount(true)));
+      d.spells = d.spells.slice(0, Math.max(0, np - hbSpellCount(false)));
+      while (d.cantrips.length + hbSpellCount(true) > nc && d.hbSpellIds.length) {
+        const i = d.hbSpellIds.map(hbById)
+          .findIndex(it => it && (+(it.data || {}).level || 0) === 0);
+        if (i < 0) break;
+        d.hbSpellIds.splice(i, 1);
+      }
+      while (d.spells.length + hbSpellCount(false) > np && d.hbSpellIds.length) {
+        const i = d.hbSpellIds.map(hbById)
+          .findIndex(it => it && (+(it.data || {}).level || 0) > 0);
+        if (i < 0) break;
+        d.hbSpellIds.splice(i, 1);
+      }
+    } else {
+      d.cantrips = []; d.spells = [];
+    }
+    if (window.CODEX_CHOICES && !hbSpecies()) {
+      const oldKeys = CODEX_CHOICES.dndSpeciesChoices(d.species, { level: oldLevel })
+        .map(def => def.key);
+      const newKeys = CODEX_CHOICES.dndSpeciesChoices(d.species, { level: d.level })
+        .map(def => def.key);
+      Object.keys(d.speciesChoices || {}).forEach(k => {
+        if (oldKeys.includes(k) && !newKeys.includes(k)) {
+          delete d.speciesChoices[k];
+          if (k === 'speciesSkill') d.extraSkill = '';
+          if (k === 'speciesFeat') { d.featChoice = ''; d.hbFeatId = null; }
+        }
+      });
+    }
+  }
   function problems() {
     const p = [], cls = classDef(), sp = speciesDef();
     if (!d.name.trim()) p.push('dê um nome ao personagem');
@@ -239,6 +322,34 @@
     if (d.method === 'compra') {
       const spent = Object.values(d.base).reduce((a,v)=>a+(POINT_COST[v]??99),0);
       if (spent > 27) p.push('compra de pontos passou de 27');
+      if (Object.values(d.base).some(v => !(v >= 8 && v <= 15))) {
+        p.push('compra de pontos: atributos entre 8 e 15');
+      }
+    }
+    if (d.method === 'manual' &&
+        Object.values(d.base).some(v => !(v >= 3 && v <= 18))) {
+      p.push('atributos manuais entre 3 e 18');
+    }
+    if (d.method === 'padrao' &&
+        JSON.stringify(Object.values(d.base).slice().sort((a, b) => b - a)) !==
+          JSON.stringify(STANDARD)) {
+      p.push('distribua os valores padrão 15, 14, 13, 12, 10, 8');
+    }
+    if (d.method === 'rolar') {
+      if (!d.rolled.length) p.push('role os atributos (4d6)');
+      else if (JSON.stringify(Object.values(d.base).slice().sort((a, b) => b - a)) !==
+          JSON.stringify(d.rolled.slice().sort((a, b) => b - a))) {
+        p.push('distribua os valores rolados');
+      }
+    }
+    const bgDef = R.BACKGROUNDS[d.background];
+    if (bgDef && d.bgMode === '2-1' &&
+        (!bgDef.abs.includes(d.bgPlus2) || !bgDef.abs.includes(d.bgPlus1) ||
+          d.bgPlus2 === d.bgPlus1)) {
+      p.push('bônus do antecedente fora dos atributos dele');
+    }
+    if (d.expertise.length > expertiseCap()) {
+      p.push('especialização (expertise) acima do limite da classe/nível');
     }
     if (window.CODEX_CHOICES && !hbSpecies()) {
       const initial = Object.assign({}, d.speciesChoices, {
@@ -274,9 +385,13 @@
 
   // Pop-up de escolhas obrigatórias: clicar na espécie/classe abre as
   // abas de decisão e o resultado volta pro rascunho da guiada.
-  function openSpeciesChoices() {
+  function openSpeciesChoices(manual) {
     if (!window.CODEX_CHOICES || hbSpecies()) return false;
     const defs = CODEX_CHOICES.dndSpeciesChoices(d.species, { level: d.level });
+    if (!defs.length) {
+      if (manual) alert('Sem escolhas da espécie neste nível.');
+      return false;
+    }
     return CODEX_CHOICES.open({
       title: 'Escolhas de ' + d.species,
       subtitle: 'Decida agora o que a espécie pede; entra direto na ficha.',
@@ -297,7 +412,7 @@
       }
     });
   }
-  function openClassChoices() {
+  function openClassChoices(manual) {
     if (!window.CODEX_CHOICES || hbClass()) return false;
     const cls = classDef(), bg = R.BACKGROUNDS[d.background];
     const expertiseOptions = [...new Set([...(bg ? bg.skills : []),
@@ -331,6 +446,10 @@
     Object.entries(d.asiPicks || {}).forEach(([lvl, pick]) => {
       initial['asi' + lvl] = pick;
     });
+    if (!defs.length) {
+      if (manual) alert('Sem escolhas da classe neste nível.');
+      return false;
+    }
     return CODEX_CHOICES.open({
       title: 'Escolhas de ' + d.className + ' até o ' + d.level + 'º nível',
       subtitle: 'Subclasse, estilo, ordem, invocações, metamagia, manobras, maestria, expertise, talento/aumento e magias — tudo que a classe pede.',
@@ -380,7 +499,7 @@
                 <ul class="trait-list">${String(data.traits || '').split('\n').map(s=>s.trim()).filter(Boolean).map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`;
             })()
           : `<div class="species-detail"><h3>${esc(d.species)} — o que ela faz</h3>
-             <p><button type="button" class="small" onclick="Wizard.openSpeciesChoices()">🧭 Escolhas da espécie</button></p>
+             <p><button type="button" class="small" onclick="Wizard.openSpeciesChoices(true)">🧭 Escolhas da espécie</button></p>
              <p>${esc(det.desc || '')}</p>
              <div class="species-meta"><span>Tamanho: ${esc(det.size || '—')}</span><span>Deslocamento: ${esc(det.speed || '')}</span>
              <span>Visão no escuro: ${esc(det.darkvision || '—')}</span><span>Longevidade: ${esc(det.lifespan || '—')}</span>
@@ -410,7 +529,7 @@
         const hbCls = hbClass(), hbList = hbOf('class');
         return `<h3>Qual é a sua vocação?</h3>
         <div class="row"><label>Nível inicial <input type="number" min="1" max="20" value="${d.level}" style="width:80px" onchange="Wizard.pick('level',Math.max(1,Math.min(20,+this.value||1)))"></label>
-        ${hbClass() ? '' : '<button type="button" class="small" onclick="Wizard.openClassChoices()">🧭 Escolhas da classe</button>'}</div>`
+        ${hbClass() ? '' : '<button type="button" class="small" onclick="Wizard.openClassChoices(true)">🧭 Escolhas da classe</button>'}</div>`
         + cardGrid(Object.keys(R.CLASSES), s=>s===d.className && !hbCls, s=>`Wizard.pick('className','${s}')`,
           s=>{const c=R.CLASSES[s];return `<b>${s}</b><span>d${c.die} · resist. ${c.saves.map(k=>R.AB_PT[k]).join('/')} · ${c.features.join(' · ')}</span>`;})
         + (hbList.length ? `<h3>🧪 Classes homebrew</h3><div class="wiz-grid">${hbList.map(it => {
@@ -496,10 +615,7 @@
       case 5: {
         const fixed = bg ? bg.skills : [];
         const list = cls.skillList || SKILLS.map(s=>s[0]);
-        const expCount = d.className==='Ladino' ? (d.level>=6?4:2)
-          : d.className==='Bardo' && d.level>=2 ? (d.level>=9?4:2)
-          : d.className==='Patrulheiro' && d.level>=2 ? (d.level>=9?3:1)
-          : d.className==='Mago' && d.level>=2 ? 1 : 0;
+        const expCount = expertiseCap();
         return `<h3>Perícias da classe (${d.classSkills.length}/${cls.skills})</h3>
           <p class="muted">Do antecedente, já vêm: ${fixed.join(', ') || '—'}.</p>
           <div class="wiz-grid">${list.map(n=>`<button type="button" class="wiz-card${d.classSkills.includes(n)?' on':''}" ${fixed.includes(n)?'disabled':''} onclick="Wizard.toggleSkill('${n}')"><b>${n}</b><span>${fixed.includes(n)?'antecedente':''}</span></button>`).join('')}</div>
@@ -586,9 +702,15 @@
       <span class="muted">${esc(der.ac.why)}</span>
     </div>`;
   }
+  let creating = false;
   function render() {
     let ov = document.getElementById('wizardOverlay');
     if (!ov) { ov = document.createElement('div'); ov.id = 'wizardOverlay'; document.body.appendChild(ov); }
+    const sameStep = ov.dataset.step === String(step);
+    const bodyEl = ov.querySelector('.wiz-body');
+    const bodyScroll = sameStep && bodyEl ? bodyEl.scrollTop : 0;
+    const listScrolls = sameStep
+      ? [...ov.querySelectorAll('.feat-scroll')].map(el => el.scrollTop) : [];
     ov.innerHTML = `<div class="wiz-box" role="dialog" aria-label="Criação guiada de personagem">
       <div class="wiz-head"><h2 style="margin:0">Criação guiada${npcCampaignId ? ' — ficha de NPC' : ''}</h2>
         <ol class="wiz-steps">${STEPS.map((s,i)=>`<li class="${i===step?'on':i<step?'done':''}" onclick="Wizard.go(${i})">${s}</li>`).join('')}</ol>
@@ -598,13 +720,22 @@
         <button class="ghost" ${step===0?'disabled':''} onclick="Wizard.go(${step-1})">← Voltar</button>
         <span class="muted">${problems().length?('Falta: '+problems()[0]):'Tudo certo até aqui ✓'}</span>
         ${step<STEPS.length-1?`<button onclick="Wizard.go(${step+1})">Avançar →</button>`
-          :`<button onclick="Wizard.create()" ${problems().length?'disabled':''}>${npcCampaignId ? 'Criar ficha de NPC' : 'Criar personagem'}</button>`}
+          :`<button id="wizCreateBtn" onclick="Wizard.create()" ${problems().length || creating ? 'disabled' : ''}>${creating ? 'Criando…' : npcCampaignId ? 'Criar ficha de NPC' : 'Criar personagem'}</button>`}
       </div></div>`;
+    ov.dataset.step = String(step);
+    if (sameStep) {
+      const nb = ov.querySelector('.wiz-body');
+      if (nb) nb.scrollTop = bodyScroll;
+      ov.querySelectorAll('.feat-scroll').forEach((el, i) => {
+        if (listScrolls[i] != null) el.scrollTop = listScrolls[i];
+      });
+    }
   }
   window.Wizard = {
     open(opts) {
       if (window.loadClassDetails) loadClassDetails();
-      d = fresh(); step = 0; npcCampaignId = opts && opts.npcCampaignId || null;
+      d = fresh(); step = 0; creating = false;
+      npcCampaignId = opts && opts.npcCampaignId || null;
       // Item vindo da 🌐 comunidade (Oficina → Usar na guiada): entra
       // na lista de homebrews e já pré-selecionado no passo dele.
       const pendingHb = opts && opts.homebrewItem ? opts.homebrewItem : null;
@@ -650,12 +781,16 @@
     close() { const ov = document.getElementById('wizardOverlay'); if (ov) ov.remove(); },
     go(i) { step = Math.max(0, Math.min(STEPS.length-1, i)); render(); },
     pick(key, value, silent) {
-      const oldLevel = d.level;
+      const oldLevel = d.level, oldSubclass = d.subclass;
+      if (key === 'level') value = Math.max(1, Math.min(20, +value || 1));
       d[key] = value;
       if (key === 'species') {
         d.lineage = ''; d.speciesHbId = null; d.speciesChoices = {};
-        d.extraSkill = ''; d.featChoice = '';
+        d.extraSkill = ''; d.featChoice = ''; d.hbFeatId = null;
       }
+      if (key === 'featChoice') d.hbFeatId = null;
+      if (key === 'level' && value < oldLevel) pruneForLevelDown(oldLevel, oldSubclass);
+      if (key === 'subclass' && value !== oldSubclass) pruneChoices(d.level, oldSubclass);
       if (key === 'lineage') {
         d.speciesChoices.speciesLineage = value ? [value] : [];
       }
@@ -663,7 +798,7 @@
       if (key === 'featChoice') d.speciesChoices.speciesFeat = value ? [value] : [];
       if (key === 'background') { const bg = R.BACKGROUNDS[value]; if (bg) { d.bgPlus2 = bg.abs[0]; d.bgPlus1 = bg.abs[1]; } }
       if (key === 'bgPlus2' && d.bgPlus1 === value) { const bg = R.BACKGROUNDS[d.background]; d.bgPlus1 = bg.abs.find(k=>k!==value); }
-      if (key === 'className') { d.classHbId = null; d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = ''; d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
+      if (key === 'className') { d.classHbId = null; d.classSkills = []; d.cantrips = []; d.spells = []; d.hbSpellIds = []; d.subclass = ''; d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
         const cls = R.CLASSES[value]; d.armor = cls.armor.includes('pesada')||cls.armor.includes('todas') ? 'Cota de Malha' : cls.armor.includes('média') ? 'Couro Batido' : cls.armor.includes('leve') ? 'Couro' : 'Nenhuma';
         d.shield = /escudos/.test(cls.armor); }
       if (!silent) render(); else { const p = document.querySelector('.wiz-preview'); if (p) p.outerHTML = previewHtml(); }
@@ -677,12 +812,14 @@
       const it = hbById(id); if (!it) return;
       d.species = it.name; d.speciesHbId = it.id;
       d.lineage = (it.data || {}).lineage || '';
+      d.extraSkill = ''; d.featChoice = ''; d.hbFeatId = null;
+      d.speciesChoices = {};
       render();
     },
     pickClassHb(id) {
       const it = hbById(id); if (!it) return;
       d.className = it.name; d.classHbId = it.id;
-      d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = '';
+      d.classSkills = []; d.cantrips = []; d.spells = []; d.hbSpellIds = []; d.subclass = '';
       d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
       d.armor = 'Couro'; d.shield = false;
       render();
@@ -718,11 +855,37 @@
         : [...d.hbItemIds, it.id];
       render();
     },
-    method(m) { d.method = m; if (m==='compra') d.base = {str:8,dex:8,con:8,int:8,wis:8,cha:8}; render(); },
+    method(m) {
+      d.method = m;
+      const ranked = R.AB.slice().sort((a, b) => (d.base[b] || 10) - (d.base[a] || 10));
+      if (m === 'padrao') ranked.forEach((k, i) => { d.base[k] = STANDARD[i]; });
+      else if (m === 'rolar' && d.rolled.length) {
+        const pool = d.rolled.slice().sort((a, b) => b - a);
+        ranked.forEach((k, i) => { d.base[k] = pool[i]; });
+      } else if (m === 'compra') {
+        R.AB.forEach(k => { d.base[k] = Math.max(8, Math.min(15, +d.base[k] || 8)); });
+        let spent = Object.values(d.base).reduce((a, v) => a + (POINT_COST[v] ?? 99), 0);
+        while (spent > 27) {
+          const k = R.AB.filter(x => d.base[x] > 8)
+            .sort((a, b) => d.base[b] - d.base[a])[0];
+          if (!k) break;
+          spent -= (POINT_COST[d.base[k]] ?? 0) - (POINT_COST[d.base[k] - 1] ?? 0);
+          d.base[k] -= 1;
+        }
+      } else if (m === 'manual') {
+        R.AB.forEach(k => { d.base[k] = Math.max(3, Math.min(18, +d.base[k] || 10)); });
+      }
+      render();
+    },
     assign(k, v) {
-      if ((d.method==='padrao'||d.method==='rolar') && d.rolled.length || d.method==='padrao') {
-        const pool = d.method==='padrao' ? STANDARD : d.rolled;
-        const other = R.AB.find(x=>x!==k && d.base[x]===v && pool.filter(n=>n===v).length < R.AB.filter(x=>d.base[x]===v).length);
+      v = +v;
+      if (!Number.isFinite(v)) { render(); return; }
+      if (d.method === 'compra') v = Math.max(8, Math.min(15, v));
+      else if (d.method === 'manual') v = Math.max(3, Math.min(18, v));
+      else if (d.method === 'padrao' || (d.method === 'rolar' && d.rolled.length)) {
+        const pool = d.method === 'padrao' ? STANDARD : d.rolled;
+        const other = R.AB.find(x => x !== k && d.base[x] === v &&
+          pool.filter(n => n === v).length < R.AB.filter(x => d.base[x] === v).length);
         if (other && d.base[k] !== v) d.base[other] = d.base[k];
       }
       d.base[k] = v; render();
@@ -743,7 +906,7 @@
     },
     toggleExpertise(n) {
       if (d.expertise.includes(n)) d.expertise = d.expertise.filter(x=>x!==n);
-      else if (d.expertise.length < 4) d.expertise.push(n);
+      else if (d.expertise.length < expertiseCap()) d.expertise.push(n);
       render();
     },
     toggleSpell(name, level) {
@@ -802,9 +965,13 @@
       img.src = URL.createObjectURL(file);
     },
     async create() {
-      if (window.loadClassDetails) await loadClassDetails();
-      const c = draftChar();
+      if (creating) return;
+      creating = true;
+      const btn = document.getElementById('wizCreateBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Criando…'; }
       try {
+        if (window.loadClassDetails) await loadClassDetails();
+        const c = draftChar();
         if (npcCampaignId && window.GmPanel) {
           // Mesma criação guiada, mas a ficha nasce na pasta de NPCs da
           // campanha (sem contar no limite da conta do mestre).
@@ -817,6 +984,11 @@
         Wizard.close(); if (window.exitCharCreate) exitCharCreate();
         await refresh(); openSheet(r.id);
       } catch (e) { alert(e.message); }
+      finally {
+        creating = false;
+        const b2 = document.getElementById('wizCreateBtn');
+        if (b2) { b2.disabled = false; b2.textContent = npcCampaignId ? 'Criar ficha de NPC' : 'Criar personagem'; }
+      }
     },
   };
   const btn = document.getElementById('newGuided');

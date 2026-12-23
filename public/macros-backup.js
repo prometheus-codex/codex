@@ -8,6 +8,11 @@
   var MACRO_LIMIT = 30;
   var editing = null; // {scope:'character'|'account', id}
 
+  // esc() não escapa apóstrofo: dentro de onclick="f('...')" ele
+  // fecharia a string. escJs escapa barra e apóstrofo antes do HTML.
+  function escJs(v) {
+    return esc(String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+  }
   function accountMacros() { return (me && me.macros) || []; }
   function charMacros() { return (current && current.macros) || []; }
   function validExpr(expr) {
@@ -28,7 +33,7 @@
   function chipHtml(m, scope) {
     return '<button type="button" class="macro-chip' + (scope === 'account' ? ' account' : '') +
       '" title="' + esc(m.expr) + (scope === 'account' ? ' · macro da conta' : ' · macro do personagem') +
-      '" onclick="rollMacro(\'' + scope + '\',\'' + esc(m.id) + '\')">★ ' + esc(m.name) +
+      '" onclick="rollMacro(\'' + scope + '\',\'' + escJs(m.id) + '\')">★ ' + esc(m.name) +
       ' <span class="macro-expr">' + esc(m.expr) + '</span></button>';
   }
   function macrosHtml() {
@@ -81,9 +86,9 @@
     if (!list.length) return '<p class="muted">Nenhuma macro aqui ainda.</p>';
     return list.map(function (m) {
       return '<div class="skill"><span><b>★ ' + esc(m.name) + '</b> <span class="muted">' + esc(m.expr) + '</span></span>' +
-        '<span><button class="small" onclick="rollMacro(\'' + scope + '\',\'' + esc(m.id) + '\')">Rolar</button> ' +
-        '<button class="small ghost" onclick="editMacro(\'' + scope + '\',\'' + esc(m.id) + '\')">Editar</button> ' +
-        '<button class="small ghost" onclick="deleteMacro(\'' + scope + '\',\'' + esc(m.id) + '\')">Apagar</button></span></div>';
+        '<span><button class="small" onclick="rollMacro(\'' + scope + '\',\'' + escJs(m.id) + '\')">Rolar</button> ' +
+        '<button class="small ghost" onclick="editMacro(\'' + scope + '\',\'' + escJs(m.id) + '\')">Editar</button> ' +
+        '<button class="small ghost" onclick="deleteMacro(\'' + scope + '\',\'' + escJs(m.id) + '\')">Apagar</button></span></div>';
     }).join('');
   }
   window.openMacroManager = function () {
@@ -146,7 +151,9 @@
     if (entry) entry.macros = r2.macros;
     return r2.macros;
   }
+  var savingMacro = false;
   async function saveMacroForm() {
+    if (savingMacro) return;
     var err = document.getElementById('mbErr');
     var name = document.getElementById('mbName').value.trim().slice(0, 40);
     var expr = document.getElementById('mbExpr').value.trim().slice(0, 60);
@@ -167,13 +174,15 @@
           (scope === 'account' ? 'da conta' : 'deste personagem') + '. Apague uma pra criar outra.';
         return;
       }
-      list.push({ id: 'm' + Date.now().toString(36), name: name, expr: expr });
+      list.push({ id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: name, expr: expr });
     }
+    savingMacro = true;
     try {
       await persistMacros(scope, list);
       renderTrayMacros();
       openMacroManager();
     } catch (e) { err.textContent = e.message; }
+    finally { savingMacro = false; }
   }
   window.deleteMacro = async function (scope, id) {
     var list = scope === 'account' ? accountMacros() : charMacros();
@@ -295,7 +304,7 @@
         ((c.saveProficiencies || {})[k] ? ' ●' : '') + '</small></div>';
     }).join('');
     var skills = SKILLS.map(function (pair) {
-      var lvl = (c.skills || {})[pair[0]] || 0;
+      var lvl = Math.max(0, Math.min(2, (c.skills || {})[pair[0]] || 0));
       var bonus = mod(c.abilities[pair[1]]) + lvl * prof;
       return '<div class="ps-row"><span>' + pair[0] + ' ' + '●'.repeat(lvl) +
         '</span><b>' + fmt(bonus) + '</b></div>';
@@ -335,12 +344,15 @@
       (c.subclass ? ' · ' + esc(c.subclass) : '') + ' nível ' + c.level + ' · ' +
       esc(c.species) + (c.lineage ? ' (' + esc(c.lineage) + ')' : '') + ' · ' +
       esc(c.background || '') + (c.alignment ? ' · ' + esc(c.alignment) : '') + '</p>' +
-      '<p><b>CA</b> ' + c.armorClass + ' · <b>PV</b> ' + c.hpCurrent + '/' + c.hpMax +
+      '<p><b>CA</b> ' + (der ? der.ac.value : c.armorClass) + ' · <b>PV</b> ' + c.hpCurrent + '/' + c.hpMax +
       (c.hpTemp ? ' (+' + c.hpTemp + ' temp)' : '') + ' · <b>Iniciativa</b> ' +
-      fmt(c.initiative || 0) + ' · <b>Proficiência</b> ' + fmt(prof) +
-      ' · <b>Deslocamento</b> ' + esc(c.speed || '9 m') +
-      (c.spellAttackBonus != null ? ' · <b>Magia</b> ' + fmt(c.spellAttackBonus) +
-        ' / CD ' + c.spellSaveDc : '') + '</p>' +
+      fmt(typeof initiativeFor === 'function' ? initiativeFor(c).total
+        : der ? der.initiative : (c.initiative || 0)) +
+      ' · <b>Proficiência</b> ' + fmt(prof) +
+      ' · <b>Deslocamento</b> ' + esc(der ? der.speed : (c.speed || '9 m')) +
+      ((der && der.spellAtk != null) || c.spellAttackBonus != null
+        ? ' · <b>Magia</b> ' + fmt(der && der.spellAtk != null ? der.spellAtk : c.spellAttackBonus) +
+          ' / CD ' + (der && der.spellDc != null ? der.spellDc : c.spellSaveDc) : '') + '</p>' +
       (der ? '<p>Passivas — Percepção ' + der.passivePerception +
         ' · Investigação ' + der.passiveInvestigation + ' · Intuição ' + der.passiveInsight + '</p>' : '') +
       ((c.conditions || []).length || c.concentration

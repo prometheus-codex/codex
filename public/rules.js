@@ -148,7 +148,9 @@ const RULES = (() => {
       else if (c.className === 'Monge') { base = 10 + dex + mod(c.abilities.wis); why = 'Defesa sem Armadura (10+Des+Sab)'; }
       else { base = 10 + dex; why = 'sem armadura (10+Des)'; }
     } else {
-      const cap = armor.dexCap == null ? dex : Math.min(dex, armor.dexCap);
+      // Pesada ignora Destreza por completo: Des negativa não derruba a CA.
+      const cap = armor.kind === 'pesada' ? 0
+        : armor.dexCap == null ? dex : Math.min(dex, armor.dexCap);
       base = armor.base + cap; why = c.equippedArmor + ' ' + armor.base + (cap ? ' + Des ' + cap : '');
       if (c.className === 'Monge') why += ' (monge perde Defesa sem Armadura)';
     }
@@ -241,6 +243,36 @@ const RULES = (() => {
     });
     return c;
   }
+  // Espaços de magia por tipo de conjurador (espelho da tabela do
+  // servidor), pra ficha atualizar os derivados ao trocar de
+  // classe/subclasse sem esperar o próximo descanso/subida.
+  const SLOT_TABLE = {
+    full: [[2],[3],[4,2],[4,3],[4,3,2],[4,3,3],[4,3,3,1],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2,1],[4,3,3,3,2,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1,1],[4,3,3,3,3,1,1,1,1],[4,3,3,3,3,2,1,1,1],[4,3,3,3,3,2,2,1,1]],
+    half: [[2],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2]],
+    pact: [[1],[2],[2],[2],[2],[2],[2],[2],[2],[2],[3],[3],[3],[3],[3],[3],[4],[4],[4],[4]],
+    third: [[],[],[2],[3],[3],[3],[4,2],[4,2],[4,2],[4,3],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1]],
+  };
+  function slotsFor(c, oldSlots) {
+    const cls = classDefOf(c);
+    let kind = cls.cast ? cls.cast.type : null;
+    // Subclasse de terço-conjurador (Cavaleiro Arcano / Trapaceiro Arcano).
+    if (!kind && /arcano/i.test(c.subclass || '') &&
+        ['Guerreiro', 'Ladino'].includes(c.className)) kind = 'third';
+    if (!kind || !SLOT_TABLE[kind]) return [];
+    const level = Math.max(1, Math.min(20, +c.level || 1));
+    const row = SLOT_TABLE[kind][level - 1] || [];
+    const usedOf = (lvl, pact) => {
+      const old = (oldSlots || []).find(x => x.level === lvl && !!x.pact === !!pact);
+      return old ? Math.max(0, parseInt(old.used, 10) || 0) : 0;
+    };
+    if (kind === 'pact') {
+      const lvl = Math.min(5, Math.ceil(level / 2));
+      return row.length ? [{ level: lvl, max: row[0],
+        used: Math.min(usedOf(lvl, false), row[0]) }] : [];
+    }
+    return row.map((max, i) => ({ level: i + 1, max,
+      used: Math.min(usedOf(i + 1, false), max) }));
+  }
   // Efeitos de condições sobre rolagens (vantagem/desvantagem sugerida)
   function conditionMode(c, kind) {
     const conds = c.conditions || [];
@@ -257,5 +289,5 @@ const RULES = (() => {
     return null;
   }
   return { AB, AB_PT, mod, profForLevel, CLASSES, SPECIES, BACKGROUNDS, WEAPONS, ARMORS,
-    CONDITIONS, SPELLS, NAMES, ALIGNMENTS, derive, weaponAttack, refreshAutoAttacks, conditionMode };
+    CONDITIONS, SPELLS, NAMES, ALIGNMENTS, derive, weaponAttack, refreshAutoAttacks, conditionMode, slotsFor };
 })();

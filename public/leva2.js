@@ -9,6 +9,7 @@
   var editingTableId = '', editingItemId = '', editingSessionId = '';
   var lastResult = '', lastTreasure = '';
   var pollTimer = null;
+  var loadGen = 0; // troca de campanha invalida load em voo
 
   function el(id) { return document.getElementById(id); }
   function fmtKg(n) { return (Math.round((Number(n) || 0) * 100) / 100).toString().replace('.', ',') + ' kg'; }
@@ -39,17 +40,21 @@
   // ---------- painel na sala ----------
   async function load(force) {
     if (!campId || !el('leva2Panel')) return;
+    var gen = loadGen, id = campId;
     try {
-      data = await api('/api/leva2?campaignId=' + campId);
+      var fresh = await api('/api/leva2?campaignId=' + id);
+      if (gen !== loadGen || campId !== id) return;
+      data = fresh;
       isOwner = !!data.isOwner;
       if (data.lastTreasure && !lastTreasure) lastTreasure = data.lastTreasure.text;
       render();
-      Music.apply(data.music, campId, data.campaignName);
+      Music.apply(data.music, id, data.campaignName);
     } catch (e) {
-      if (force) fail(e);
+      if (force && gen === loadGen) fail(e);
     }
   }
   function mount(id, owner) {
+    loadGen++;
     campId = id; isOwner = !!owner; data = null;
     editingTableId = ''; editingItemId = ''; editingSessionId = '';
     lastResult = ''; lastTreasure = '';
@@ -66,7 +71,7 @@
       load(false);
     }, 10000);
   }
-  function close() { campId = null; data = null; clearInterval(pollTimer); }
+  function close() { loadGen++; campId = null; data = null; clearInterval(pollTimer); }
   function nextSession() {
     if (!data) return null;
     var now = Date.now();
@@ -322,7 +327,7 @@
   // ---------- motor de áudio gerado + URL sincronizada ----------
   var Music = (function () {
     var ctx = null, master = null, nodes = [], noteNodes = [], timer = null, currentKey = '';
-    var audioEl = null, enabled = false;
+    var audioEl = null, enabled = false, audioError = '';
     var volume = 0.7, muted = false;
     try {
       volume = Math.min(1, Math.max(0, Number(localStorage.getItem('codexMusicVolume') || 0.7)));
@@ -451,7 +456,13 @@
     }
     function startCustom(url, startedAt) {
       stopNodes();
+      audioError = '';
       if (!audioEl) { audioEl = new Audio(); audioEl.loop = true; audioEl.preload = 'auto'; }
+      audioEl.onerror = function () {
+        audioError = '⚠️ Não consegui tocar esse áudio (link quebrado ou formato não suportado).';
+        clearInterval(timer); timer = null;
+        renderMini();
+      };
       audioEl.src = url; audioEl.volume = volume; audioEl.muted = muted;
       var sync = function () {
         if (audioEl.duration && isFinite(audioEl.duration)) {
@@ -462,8 +473,13 @@
           }
         }
       };
-      audioEl.onloadedmetadata = sync;
-      audioEl.play().then(sync).catch(function () { renderMini(); });
+      audioEl.onloadedmetadata = function () { audioError = ''; sync(); renderMini(); };
+      audioEl.play().then(sync).catch(function () {
+        if (!audioError) {
+          audioError = '🔈 Toque em “Ouvir” pra liberar o som neste aparelho.';
+        }
+        renderMini();
+      });
       timer = setInterval(sync, 5000);
     }
     var active = null; // {music, campaignId, campaignName}
@@ -486,17 +502,35 @@
         renderMini();
       }).catch(function () { renderMini(); });
     }
+    var miniSig = '';
     function renderMini() {
       var host = el('leva2MusicMini');
       if (!host) {
         host = document.createElement('div');
         host.id = 'leva2MusicMini';
         document.body.appendChild(host);
+        miniSig = '';
       }
-      if (!active) { host.innerHTML = ''; host.className = 'hidden'; return; }
+      if (!active) {
+        if (miniSig !== 'off') {
+          host.innerHTML = ''; host.className = 'hidden'; miniSig = 'off';
+        }
+        return;
+      }
+      // Não reconstrói a cada poll: interrompia quem arrastava o
+      // volume. Só redesenha se algo visível mudou (e nunca com o
+      // slider em uso).
+      var sig = [active.music.title, active.campaignName,
+        enabled && ctx && ctx.state === 'running', muted,
+        Math.round(volume * 100), audioError].join('|');
+      if (sig === miniSig) return;
+      var ae = document.activeElement;
+      if (ae && host.contains(ae) && ae.type === 'range') return;
+      miniSig = sig;
       host.className = 'leva2-music-mini';
       host.innerHTML = '<span>🎵 <b>' + esc(active.music.title || 'Ambiente') + '</b>' +
-        (active.campaignName ? ' <span class="muted">' + esc(active.campaignName) + '</span>' : '') + '</span>' +
+        (active.campaignName ? ' <span class="muted">' + esc(active.campaignName) + '</span>' : '') +
+        (audioError ? ' <span class="err">' + esc(audioError) + '</span>' : '') + '</span>' +
         '<button class="small" onclick="Leva2.musicEnable()">' +
         (enabled && ctx && ctx.state === 'running' ? '🔊' : '🔈 Ouvir') + '</button>' +
         '<input type="range" min="0" max="100" value="' + Math.round(volume * 100) +
@@ -555,12 +589,15 @@
       (h.text ? '<p class="present-caption" style="white-space:pre-wrap">' + esc(h.text) + '</p>' : '') +
       '<p class="muted">Handout privado do mestre — os outros jogadores não receberam.</p></div>';
   }
+  var pollLiveBusy = false;
   async function pollLive() {
+    if (pollLiveBusy) return;
     var app = el('app');
     var t20app = document.getElementById('tormentaApp');
     if ((!app || app.classList.contains('hidden')) &&
         !(t20app && !t20app.classList.contains('hidden'))) return;
     if (document.hidden) return;
+    pollLiveBusy = true;
     try {
       var d = await api('/api/leva2/live');
       var playing = (d.campaigns || []).filter(function (c) { return c.music && c.music.playing; });
@@ -579,6 +616,7 @@
         renderHandout();
       }
     } catch (e) { /* tenta no próximo ciclo */ }
+    finally { pollLiveBusy = false; }
   }
   window.addEventListener('codex-rt-campaign', function () { pollLive(); });
   var liveTick = 0;

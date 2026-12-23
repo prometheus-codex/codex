@@ -118,10 +118,10 @@
     '.cc-group{margin:16px 0 8px;font-size:1rem}',
     '.cc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}',
     '@media(max-width:560px){.cc-grid{grid-template-columns:1fr}}',
-    '.cc-card{text-align:left;border:2px solid var(--ink,#1c1830);border-radius:12px;background:var(--card,#fff);color:inherit;padding:10px;cursor:pointer;min-height:64px}',
+    '.cc-card{text-align:left;border:2px solid var(--ink,#1c1830);border-radius:12px;background:var(--panel,var(--paper,#fff8ea));color:var(--ink,#1c1830);padding:10px;cursor:pointer;min-height:64px}',
     '.cc-card b{display:block;line-height:1.2}',
     '.cc-card span{display:block;margin-top:4px;opacity:.78;font-size:.9rem;line-height:1.35}',
-    '.cc-card.on{background:var(--yellow-soft,#fff0a6);box-shadow:3px 3px 0 var(--ink,#1c1830)}',
+    '.cc-card.on{background:var(--yellow-soft,#fff0a6);color:#1c1830;box-shadow:3px 3px 0 var(--ink,#1c1830)}',
     '.cc-card:disabled{opacity:.45;cursor:not-allowed}',
     '.cc-custom{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}',
     '.cc-custom input{flex:1;min-width:200px;padding:10px;border:2px solid var(--ink,#1c1830);border-radius:10px;background:var(--paper,#fff);color:inherit}',
@@ -154,11 +154,12 @@
   function pending(defs, values) {
     return (defs || []).filter(function (d) { return !isComplete(d, values || {}); });
   }
-  function close(result) {
+  function close(result, suppressCancel) {
     var ov = typeof document !== 'undefined' &&
       document.getElementById('codexChoicesOverlay');
     if (ov) ov.remove();
-    var cb = state && (result ? state.onApply : state.onCancel);
+    var cb = state && (result ? state.onApply
+      : suppressCancel ? null : state.onCancel);
     var values = state ? state.values : {};
     state = null;
     if (cb) cb(values);
@@ -310,10 +311,17 @@
       state.keepSearchFocus = false;
     }
   }
+  var openingPopup = false;
   function open(opts) {
     opts = opts || {};
     var defs = (opts.choices || []).filter(Boolean);
     if (!defs.length || typeof document === 'undefined') return false;
+    // Segundo pop-up por cima: o primeiro recebe o onCancel dele
+    // (antes era descartado em silêncio e quem esperava travava).
+    if (state && !openingPopup) {
+      openingPopup = true;
+      try { close(false); } finally { openingPopup = false; }
+    }
     var values = {};
     defs.forEach(function (d) {
       var initial = (opts.initial || {})[d.key];
@@ -347,7 +355,7 @@
       if (t.closest('[data-cc-apply]')) { close(true); return; }
       if (t.closest('[data-cc-secondary]')) {
         var cb = state.onSecondary, vals = state.values;
-        close(false);
+        close(false, true); // secundário NÃO é cancelamento
         if (cb) cb(vals);
         return;
       }
@@ -398,6 +406,20 @@
       state.values[def.key] = [name];
     } else if (picked.length < (def.count || 1)) {
       state.values[def.key] = picked.concat(name);
+    }
+    // Bardo/Druida: trocar as escolas refiltra a aba de magias na
+    // hora e tira magias escolhidas de escola que saiu.
+    if (def.key === 'classSchools' && state) {
+      var schools = arr(state.values.classSchools);
+      state.defs.forEach(function (d) {
+        if (d.key === 'classSpells' && d.spellMeta) {
+          d.options = t20SpellOptions(d.spellMeta.circle,
+            d.spellMeta.types, schools, d.spellMeta.exclude);
+          var valid = d.options.map(function (o) { return o.name; });
+          state.values.classSpells = arr(state.values.classSpells)
+            .filter(function (n) { return valid.includes(n); });
+        }
+      });
     }
   }
 
@@ -849,6 +871,8 @@
         shortTitle: 'Magias', count: schedule.count, min: 0,
         required: false, search: true,
         subtitle: 'Até o ' + schedule.circle + 'º círculo neste nível. Pode completar depois na ficha.',
+        spellMeta: { circle: schedule.circle, types: schedule.types,
+          exclude: ctx.excludeSpells || [] },
         options: t20SpellOptions(schedule.circle, schedule.types,
           ctx.schools || [], ctx.excludeSpells || []) });
     }

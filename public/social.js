@@ -14,6 +14,7 @@
   var openMessages = [], openReadAt = 0, pendingNew = 0;
   var drafts = {}; // chatId -> texto não enviado (não perde ao trocar)
   var searchTimer = null, pollTimer = null, started = false;
+  var pollBusy = false; // polls sobrepostos (timer + SSE + foco) não
   var groupPick = {}; // userId -> true (montando grupo novo)
   // Detecção de mensagem nova: última mensagem conhecida por conversa.
   // A primeira carga só monta a base (não avisa do que já estava lá).
@@ -1198,7 +1199,8 @@
   // Visível: 4s. Escondida: continua a cada 15s só pra detectar e
   // notificar (sem marcar nada como lido com a aba em segundo plano).
   async function poll() {
-    if (!loggedIn()) return;
+    if (!loggedIn() || pollBusy) return;
+    pollBusy = true;
     try {
       await loadChats(false);
       if (openChatId && !document.hidden) {
@@ -1216,7 +1218,7 @@
         }
       }
     } catch (e) { /* sem rede: tenta no próximo ciclo */ }
-    finally { schedulePoll(); }
+    finally { pollBusy = false; schedulePoll(); }
   }
   function schedulePoll() {
     clearTimeout(pollTimer);

@@ -571,6 +571,7 @@
     tool: 'token', color: COLORS[1], fogMode: 'cover', snap: true,
     tplKind: 'sphere', tplSize: 4, tplWidth: 1, tplHeight: 8, tplLabel: '', tplAngle: 0,
     selectedId: null, selectedTemplateId: null, queue: [], flushing: false, flushTimer: null,
+    flushPromise: null, flushFailures: 0, gen: 0, channelSelSig: '',
     pollTimer: null, dirty: true, raf: 0, pointers: new Map(),
     gesture: null, measure: null, measureDifficult: false, measureSpeed: 9, fogPreview: null, draftStroke: null,
     pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null,
@@ -855,29 +856,68 @@
 
   // ---------- sincronização: ops com debounce + polling leve ----------
   function queueOp(op) {
-    if (!M.queue.length) M.queueChannelId = M.channelId;
-    M.queue.push(op);
+    // Cada op carrega campanha+canal de origem: trocar de canal com
+    // flush em voo/offline nunca manda op pro canal errado.
+    M.queue.push({ campaignId: M.campaignId, channelId: M.channelId, op });
+    M.queueChannelId = M.channelId;
     setStatus('salvando…');
     clearTimeout(M.flushTimer);
     M.flushTimer = setTimeout(flushOps, 350);
   }
-  async function flushOps() {
-    if (M.flushing || !M.queue.length || !M.campaignId) return;
-    const ops = M.queue.splice(0, M.queue.length);
+  function flushOps() {
+    if (M.flushPromise) return M.flushPromise; // quem troca espera o voo
+    if (!M.queue.length) return Promise.resolve();
     M.flushing = true;
-    try {
-      const r = await api('/api/campaign-map/ops', { campaignId: M.campaignId, channelId: M.queueChannelId, ops });
-      if (r.channelId === M.channelId) M.version = r.version;
-      setStatus(r.rejected && r.rejected.length ? r.rejected[0] : 'sincronizado');
-      if (r.rejected && r.rejected.length) poll(true); // realinha com o servidor
-    } catch (e) {
-      M.queue = ops.concat(M.queue); // tenta de novo no próximo ciclo
-      setStatus('sem conexão — tentando de novo');
-    } finally {
-      M.flushing = false;
-      if (M.queue.length) { clearTimeout(M.flushTimer); M.flushTimer = setTimeout(flushOps, 600); }
-      else if (M.pendingRemote && !M.gesture) { const d = M.pendingRemote; M.pendingRemote = null; if (d.version !== M.version) applyRemote(d); else poll(true); }
-    }
+    M.flushPromise = (async () => {
+      try {
+        while (M.queue.length) {
+          const head = M.queue[0];
+          const batch = [];
+          while (M.queue.length &&
+              M.queue[0].campaignId === head.campaignId &&
+              M.queue[0].channelId === head.channelId) {
+            batch.push(M.queue.shift().op);
+          }
+          try {
+            const r = await api('/api/campaign-map/ops',
+              { campaignId: head.campaignId, channelId: head.channelId, ops: batch });
+            M.flushFailures = 0;
+            if (head.campaignId === M.campaignId &&
+                r.channelId === M.channelId) M.version = r.version;
+            if (M.open && head.campaignId === M.campaignId) {
+              setStatus(r.rejected && r.rejected.length
+                ? r.rejected[0] : 'sincronizado');
+            }
+            if (r.rejected && r.rejected.length &&
+                head.channelId === M.channelId) poll(true);
+          } catch (e) {
+            // Volta pra frente da fila e tenta com backoff — só com
+            // o mapa aberto; fechado, para (retoma ao reabrir).
+            M.queue = batch.map(op => ({ campaignId: head.campaignId,
+              channelId: head.channelId, op })).concat(M.queue);
+            M.flushFailures++;
+            if (M.open) {
+              setStatus('sem conexão — tentando de novo');
+              clearTimeout(M.flushTimer);
+              const wait = Math.min(15000,
+                600 * Math.pow(2, M.flushFailures - 1));
+              M.flushTimer = setTimeout(flushOps, wait);
+            }
+            break;
+          }
+        }
+      } finally {
+        M.flushing = false;
+        M.flushPromise = null;
+        if (!M.queue.length && M.pendingRemote && !M.gesture && M.open) {
+          const d = M.pendingRemote; M.pendingRemote = null;
+          if (d.channelId === M.channelId && d.version !== M.version) {
+            applyRemote(d);
+          } else if (d.channelId === M.channelId) poll(true);
+        }
+      }
+    })();
+    return M.flushPromise;
   }
   // Tempo real (SSE do app.js, quando existir): evento 'map' puxa o
   // poll na hora; o poll periódico vira só rede de segurança.
@@ -895,11 +935,15 @@
   async function poll(force) {
     if (!M.open || document.hidden) return;
     bindRealtime();
+    const gen = M.gen, campId = M.campaignId, chanId = M.channelId;
     try {
-      const q = '/api/campaign-map?campaignId=' + M.campaignId +
-        '&channelId=' + encodeURIComponent(M.channelId || '') +
+      const q = '/api/campaign-map?campaignId=' + campId +
+        '&channelId=' + encodeURIComponent(chanId || '') +
         (force ? '' : '&since=' + M.version + '&channelsVersion=' + M.channelsVersion);
       const d = await api(q);
+      // Poll em voo de canal/campanha antiga não aplica por cima.
+      if (!M.open || gen !== M.gen || campId !== M.campaignId ||
+          chanId !== M.channelId) return;
       if (d.unchanged) {
         updateChannels(d);
         if (!M.queue.length) setStatus('sincronizado');
@@ -916,10 +960,17 @@
     if (d.channelsVersion) M.channelsVersion = d.channelsVersion;
     const sel = overlay && overlay.querySelector('#mapChannelSel');
     if (sel) {
-      const current = M.channelId;
-      sel.innerHTML = M.channels.map(c =>
-        `<option value="${esc(c.id)}">${c.hidden ? '🔒 ' : ''}${esc(c.name)}${c.id === M.activeChannelId ? ' ★' : ''}</option>`).join('');
-      sel.value = current;
+      // Reconstruir a cada poll fechava o dropdown aberto: só
+      // reconstrói se a lista (id/nome/oculto/ativo) mudou.
+      const sig = M.channels.map(c =>
+        c.id + '|' + c.name + '|' + (c.hidden ? 1 : 0)).join(';') +
+        '#' + M.activeChannelId;
+      if (sig !== M.channelSelSig) {
+        M.channelSelSig = sig;
+        sel.innerHTML = M.channels.map(c =>
+          `<option value="${esc(c.id)}">${c.hidden ? '🔒 ' : ''}${esc(c.name)}${c.id === M.activeChannelId ? ' ★' : ''}</option>`).join('');
+      }
+      if (document.activeElement !== sel) sel.value = M.channelId;
     }
     const followBtn = overlay && overlay.querySelector('#mapFollow');
     if (followBtn) followBtn.classList.toggle('hidden', M.following || M.channelId === M.activeChannelId);
@@ -986,9 +1037,15 @@
   async function openMap(campaignId) {
     if (!overlay) buildOverlay();
     const camp = (typeof campaigns !== 'undefined' ? campaigns : []).find(c => c.id === campaignId);
+    M.gen++;
+    const gen = M.gen;
     M.campaignId = campaignId;
     M.campaignName = camp ? camp.name : 'Campanha';
-    M.version = 0; M.imageVersion = -1; M.queue = []; M.selectedId = null; M.selectedTemplateId = null;
+    M.version = 0; M.imageVersion = -1;
+    // Ops offline da mesma campanha sobrevivem; de outra, descartam.
+    M.queue = M.queue.filter(q => q.campaignId === campaignId);
+    M.channelSelSig = '';
+    M.selectedId = null; M.selectedTemplateId = null;
     M.channelId = null; M.channelName = ''; M.channels = []; M.activeChannelId = null;
     M.channelsVersion = 0; M.following = true; M.ai.preview = null; M.ai.error = ''; M.ai.busy = false;
     M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = []; M.image = null; M.imageEl = null;
@@ -1003,9 +1060,11 @@
     setStatus('carregando…');
     try {
       const d = await api('/api/campaign-map?campaignId=' + campaignId); // canal ativo
+      if (gen !== M.gen || !M.open) return;
       applyRemote(d);
       fitView(); requestDraw();
-    } catch (e) { setStatus(e.message); }
+      if (M.queue.length) flushOps();
+    } catch (e) { if (gen === M.gen) setStatus(e.message); }
     bindRealtime();
     clearInterval(M.pollTimer);
     // Sem realtime: poll a cada 2,5s. Com realtime conectado: só 1 em
@@ -1021,8 +1080,10 @@
     if (!overlay) return;
     const campaignId = M.campaignId;
     const wasOpen = M.open;
-    flushOps();
+    M.gen++;
+    flushOps(); // última tentativa; se falhar, sem retry fechado
     M.open = false;
+    clearTimeout(M.flushTimer);
     clearInterval(M.pollTimer);
     closeTokenSheet();
     setMapTop(false);
@@ -1044,7 +1105,9 @@
   // ---------- canais/cenas ----------
   async function switchChannel(channelId, follow, opts) {
     if (!channelId || channelId === M.channelId) { updateChannels({}); return; }
-    await flushOps(); // ops pendentes pertencem ao canal atual
+    const gen = ++M.gen;
+    await flushOps(); // espera o flush em voo (ops têm canal próprio)
+    if (gen !== M.gen || !M.open) return;
     M.following = follow !== false && (follow === true || M.isOwner);
     const target = M.channels.find(c => c.id === channelId);
     const preparing = opts && opts.prepare || (target && target.hidden);
@@ -1055,7 +1118,8 @@
         const r = await api('/api/campaign-map/channels',
           { campaignId: M.campaignId, action: 'activate', channelId });
         M.activeChannelId = r.activeChannelId; M.channelsVersion = r.channelsVersion; M.channels = r.channels;
-      } catch (e) { setStatus(e.message); }
+      } catch (e) { if (gen === M.gen) setStatus(e.message); }
+      if (gen !== M.gen || !M.open) return;
     }
     M.channelId = channelId;
     M.version = 0; M.imageVersion = -1; M.selectedId = null; M.selectedTemplateId = null; M.panel = '';
@@ -1066,9 +1130,10 @@
     try {
       const d = await api('/api/campaign-map?campaignId=' + M.campaignId +
         '&channelId=' + encodeURIComponent(channelId));
+      if (gen !== M.gen || !M.open) return;
       applyRemote(d);
       fitView(); renderPanel(); requestDraw();
-    } catch (e) { setStatus(e.message); }
+    } catch (e) { if (gen === M.gen) setStatus(e.message); }
   }
   window.mapSwitchChannel = switchChannel;
   async function channelCreate() {

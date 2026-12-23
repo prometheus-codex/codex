@@ -16,9 +16,23 @@
   var knownIds = null;
   var freshUntil = {};
   var clearedUpTo = 0;
+  var clearedKey = null;
   var lastCampaign = undefined;
   var fetching = false;
-  try { clearedUpTo = +sessionStorage.getItem('codex-history-cleared') || 0; } catch (e) {}
+  var refreshGen = 0;
+  var sendingChat = null;
+  var lastListHtml = null;
+  function clearedStorageKey() {
+    return 'codex-history-cleared:' + (myName() || '?') + ':' + (campId() || 'todas');
+  }
+  function syncClearedKey() {
+    var key = clearedStorageKey();
+    if (key === clearedKey) return;
+    clearedKey = key;
+    try { clearedUpTo = +sessionStorage.getItem(key) || 0; }
+    catch (e) { clearedUpTo = 0; }
+    lastListHtml = null;
+  }
 
   function loggedIn() {
     var app = document.getElementById('app');
@@ -198,9 +212,10 @@
     };
     panel.querySelector('#rhClear').onclick = function (ev) {
       ev.stopPropagation();
+      syncClearedKey();
       var first = listEl.querySelector('[data-roll-id]');
       clearedUpTo = first ? +first.dataset.rollId : clearedUpTo;
-      try { sessionStorage.setItem('codex-history-cleared', String(clearedUpTo)); } catch (e) {}
+      try { sessionStorage.setItem(clearedKey, String(clearedUpTo)); } catch (e) {}
       refresh(true);
     };
     panel.querySelector('#rhFull').onclick = function (ev) {
@@ -209,8 +224,12 @@
     };
     composerEl.onsubmit = function (ev) {
       ev.preventDefault();
+      if (!inputEl.value.trim()) { inputEl.focus(); return; }
+      if (sendBtn.disabled) return;
+      sendBtn.disabled = true;
       sendChat(inputEl.value).then(function () { inputEl.value = ''; inputEl.focus(); })
-        .catch(function (e) { alert(e.message); });
+        .catch(function (e) { alert(e.message); })
+        .then(function () { syncComposer(); });
     };
   }
 
@@ -286,6 +305,10 @@
   }
 
   function sendChat(text) {
+    if (sendingChat) return sendingChat; // clique duplo não duplica a mensagem
+    if (!String(text || '').trim()) {
+      return Promise.reject(new Error('Escreva uma mensagem antes de enviar.'));
+    }
     var cid = campId();
     if (!cid) return Promise.reject(new Error('Entre numa campanha pra conversar com a mesa.'));
     var characterName = '';
@@ -301,8 +324,11 @@
         return Promise.reject(new Error('Informe o nome do NPC pra falar como ele.'));
       }
     }
-    return api('/api/chat', payload)
-      .then(function (r) { refresh(true); return r; });
+    sendingChat = api('/api/chat', payload)
+      .then(function (r) { refresh(true); return r; })
+      .then(function (r) { sendingChat = null; return r; },
+        function (e) { sendingChat = null; throw e; });
+    return sendingChat;
   }
 
   function openFull() {
@@ -345,9 +371,19 @@
     var fresh = {}, now = Date.now();
     if (knownIds) visible.forEach(function (r) { if (!knownIds[r.id]) freshUntil[r.id] = now + 4000; });
     visible.forEach(function (r) { if (freshUntil[r.id] > now) fresh[r.id] = true; });
-    listEl.innerHTML = visible.length ? visible.map(function (r) {
+    var html = visible.length ? visible.map(function (r) {
       return itemHtml(r, fresh[r.id]);
     }).join('') : '<p class="muted rh-empty">Nenhuma rolagem ou mensagem ainda. Role algo na ficha ou escreva pra mesa.</p>';
+    if (html !== lastListHtml) {
+      var oldTop = listEl.scrollTop, oldHeight = listEl.scrollHeight;
+      listEl.innerHTML = html;
+      lastListHtml = html;
+      // Item novo entra no topo: quem está lendo as antigas (rolado
+      // pra baixo) mantém a posição; quem está no topo vê o novo.
+      if (oldTop > 0) {
+        listEl.scrollTop = oldTop + (listEl.scrollHeight - oldHeight);
+      }
+    }
     knownIds = {};
     rolls.forEach(function (r) { knownIds[r.id] = true; });
     if (Object.keys(fresh).length) {
@@ -362,6 +398,8 @@
     panel.classList.remove('hidden'); document.body.classList.add('has-history'); syncReserve();
     if (fetching && !force) return;
     fetching = true;
+    var gen = ++refreshGen;
+    syncClearedKey();
     var cid = campId();
     if (cid !== lastCampaign) {
       lastCampaign = cid; knownIds = null;
@@ -370,9 +408,9 @@
       loadParticipants(true);
     } else loadParticipants(false);
     api('/api/rolls' + (cid ? '?campaignId=' + cid : ''))
-      .then(function (r) { render(r.rolls || []); })
+      .then(function (r) { if (gen === refreshGen) render(r.rolls || []); })
       .catch(function () {})
-      .then(function () { fetching = false; });
+      .then(function () { if (gen === refreshGen) fetching = false; });
   }
 
   window.RollHistory = {
