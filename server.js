@@ -11,6 +11,7 @@ const worldServer = require('./world-server');
 const leva2Server = require('./leva2-server');
 const socialServer = require('./social-server');
 const discordServer = require('./discord-server');
+const { createLeva3 } = require('./leva3-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 
@@ -18,7 +19,12 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
-let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], seq: 1 };
+let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], homebrew: [], ordemSheets: [], seq: 1 };
+// Leva 3: tempo real SSE, chamada WebRTC (sinalização), ataque mirado,
+// homebrew e Ordem Paranormal. Funções passadas são declarações
+// (hoisted); o estado vai por getter porque initDb pode trocá-lo.
+const leva3 = createLeva3({ state: () => state, send, saveSoon,
+  mapServer, gmServer, rollExpr });
 let pgPool = null;
 // Imagens de mapa hospedadas fora do JSON do estado (tabela codex_images
 // no Postgres ou pasta codex-images/ ao lado do data.json).
@@ -94,6 +100,8 @@ function isAutoPoll(p, method) {
     p === '/api/admin/users' || p === '/api/admin/campaigns' ||
     p === '/api/admin/presence' || p === '/api/admin/presence/stream' ||
     p === '/api/social/chats' || p === '/api/social/chats/messages' ||
+    p === '/api/realtime/stream' || p === '/api/call/peers' ||
+    p === '/api/call/signals' ||
     p.startsWith('/api/map-image/') || p.startsWith('/api/image/');
 }
 function gmShieldLocked(camp, user, token) {
@@ -148,6 +156,8 @@ async function initDb() {
       state.sessions = state.sessions.filter(s => s.userId !== target.id);
       state.rolls = state.rolls.filter(r => r.ownerId !== target.id);
       socialServer.purgeUser(state, target.id);
+      state.homebrew = (state.homebrew || []).filter(x => x.ownerId !== target.id);
+      state.ordemSheets = (state.ordemSheets || []).filter(x => x.ownerId !== target.id);
       await save();
       console.log('ADMIN_RESET: conta ' + target.username + ' apagada (' + chars + ' personagens, ' + camps + ' campanhas). Cadastre-se de novo para nascer admin e remova ADMIN_RESET.');
     } else {
@@ -155,6 +165,7 @@ async function initDb() {
     }
   }
   socialServer.ensureState(state);
+  leva3.ensureState(state);
   state.users.forEach(u => socialServer.ensureProfile(u));
   await imageStore.init();
   // Migração: mapas antigos guardavam a imagem em base64 dentro do estado.
@@ -484,7 +495,8 @@ const CAST_ABILITY = { Bardo:'cha', Bruxo:'cha', Clérigo:'wis', Druida:'wis', F
 // Ataque de magia = proficiência + modificador do atributo de conjuração; CD = 8 + ataque.
 // Só calcula quando a ficha não tem valor manual (spellStatsManual).
 function applySpellStats(c) {
-  const ab = CAST_ABILITY[c.className];
+  const casterEntry = (c.classes || []).find(e => CAST_ABILITY[e.name]);
+  const ab = CAST_ABILITY[c.className] || (casterEntry && CAST_ABILITY[casterEntry.name]);
   if (c.spellStatsManual) { // completa o par manual se só um foi digitado
     if (c.spellAttackBonus == null && c.spellSaveDc != null) c.spellAttackBonus = c.spellSaveDc - 8;
     if (c.spellSaveDc == null && c.spellAttackBonus != null) c.spellSaveDc = 8 + c.spellAttackBonus;
@@ -557,6 +569,72 @@ function slotsFor(className, level) {
   const row = SLOT_TABLE[kind][Math.min(level, 20) - 1] || [];
   if (kind === 'pact') { const lvl = Math.min(5, Math.ceil(level / 2)); return row.length ? [{ level: lvl, max: row[0], used: 0 }] : []; }
   return row.map((max, i) => ({ level: i + 1, max, used: 0 }));
+}
+// Multiclasse (Leva 3): classes:[{name,level,subclass,caster?,hitDie?}].
+// Nível total = soma; espaços pela tabela de conjurador multiclasse
+// (completo = nível, meio = metade pra baixo, Artífice = metade pra
+// cima, terço = um terço pra baixo); pacto do Bruxo fica separado.
+function sanitizeClasses(d) {
+  if (!Array.isArray(d.classes) || !d.classes.length) return null;
+  const out = [];
+  for (const c of d.classes.slice(0, 6)) {
+    const name = String((c && c.name) || '').slice(0, 60).trim();
+    if (!name) continue;
+    out.push({ name,
+      level: Math.max(1, Math.min(20, parseInt(c.level, 10) || 1)),
+      subclass: String(c.subclass || '').slice(0, 60),
+      caster: ['full', 'half', 'third', 'pact', 'artificer', 'none'].includes(c.caster) ? c.caster : undefined,
+      hitDie: [6, 8, 10, 12].includes(Number(c.hitDie)) ? Number(c.hitDie) : undefined });
+  }
+  if (!out.length) return null;
+  // Teto de 20 no total: corta do fim.
+  let total = out.reduce((a, c) => a + c.level, 0);
+  while (total > 20 && out.length) {
+    const last = out[out.length - 1];
+    const cut = Math.min(last.level - 1, total - 20);
+    if (cut <= 0) { total -= last.level; out.pop(); }
+    else { last.level -= cut; total -= cut; }
+  }
+  return out.length ? out : null;
+}
+function casterKindOf(entry) {
+  if (entry.caster) return entry.caster === 'none' ? null : entry.caster;
+  if (CASTER[entry.name]) return CASTER[entry.name];
+  const sub = String(entry.subclass || '').toLowerCase();
+  if ((entry.name === 'Guerreiro' && sub.includes('arcano')) ||
+      (entry.name === 'Ladino' && (sub.includes('trapaceiro') || sub.includes('arcano')))) return 'third';
+  return null;
+}
+function multiclassSlots(classes, oldSlots) {
+  let casterLevel = 0, pactLevel = 0, anyCaster = false;
+  for (const entry of classes) {
+    const kind = casterKindOf(entry);
+    if (!kind) continue;
+    anyCaster = true;
+    if (kind === 'full') casterLevel += entry.level;
+    else if (kind === 'half') casterLevel += Math.floor(entry.level / 2);
+    else if (kind === 'artificer') casterLevel += Math.ceil(entry.level / 2);
+    else if (kind === 'third') casterLevel += Math.floor(entry.level / 3);
+    else if (kind === 'pact') pactLevel += entry.level;
+  }
+  if (!anyCaster) return [];
+  const usedOf = (level, pact) => {
+    const old = (oldSlots || []).find(x => x.level === level && !!x.pact === !!pact);
+    return old ? Math.max(0, parseInt(old.used, 10) || 0) : 0;
+  };
+  const out = [];
+  if (casterLevel > 0) {
+    const row = SLOT_TABLE.full[Math.min(casterLevel, 20) - 1] || [];
+    row.forEach((max, i) => out.push({ level: i + 1, max,
+      used: Math.min(usedOf(i + 1, false), max) }));
+  }
+  if (pactLevel > 0) {
+    for (const s of slotsFor('Bruxo', pactLevel)) {
+      out.push({ level: s.level, max: s.max, pact: true,
+        used: Math.min(usedOf(s.level, true), s.max) });
+    }
+  }
+  return out;
 }
 function rollExpr(expr) {
   // Aceita vários termos: 2d6+3, 1d8+1d6+5 (dano do Golpe Certeiro), 1d20-1.
@@ -765,6 +843,9 @@ async function handle(req, res) {
 
   if (needAuth()) return;
 
+  // ---------- Leva 3: tempo real, chamada, combate, homebrew, Ordem ----------
+  if (leva3.handle(req, res, p, url, body, me)) return;
+
   // ---------- Perfil e conversas privadas ----------
   // Cada conta tem perfil (nome, foto, bio); conversa 1x1 e grupos de
   // amizade. Só participantes leem/enviam — nem o ADM entra em
@@ -839,7 +920,7 @@ async function handle(req, res) {
       else if (p === '/api/social/chats/read') r = socialServer.markRead(state, me, body.chatId);
       else if (p === '/api/social/chats/members') r = socialServer.groupAction(state, me, body, isOnlineUser);
       if (r) {
-        if (!r.error) saveSoon();
+        if (!r.error) { saveSoon(); leva3.broadcast('social', {}); }
         return send(res, r.error ? (r.code || 400) : 200, r);
       }
     }
@@ -1146,7 +1227,7 @@ async function handle(req, res) {
         return send(res, 403, { error: 'Só quem enviou ou o mestre tira esta imagem do ar.' });
       }
       camp.presented = null;
-      saveSoon();
+      saveSoon(); leva3.broadcast('present', { campaignId: camp.id });
       if (previous && previous.uploaded) cleanupImage(previous.imageId);
       return send(res, 200, { ok: true, cleared: true });
     }
@@ -1222,7 +1303,7 @@ async function handle(req, res) {
       title, caption,
       byName: me.username, at: new Date().toISOString()
     };
-    saveSoon();
+    saveSoon(); leva3.broadcast('present', { campaignId: camp.id });
     if (previous && previous.uploaded && previous.imageId !== imageId) cleanupImage(previous.imageId);
     const pub = Object.assign({}, camp.presented); delete pub.senderId;
     return send(res, 200, { ok: true, presentation: pub });
@@ -1271,7 +1352,7 @@ async function handle(req, res) {
       if (payload.uploaded && payload.imageId) cleanupImage(payload.imageId);
       return send(res, r.code || 400, { error: r.error });
     }
-    saveSoon();
+    saveSoon(); leva3.broadcast('campaign', { campaignId: camp.id });
     if (r.removedImageId) cleanupImage(r.removedImageId);
     return send(res, 200, r);
   }
@@ -1295,7 +1376,7 @@ async function handle(req, res) {
       camp.joinRequests.push({ userId: me.id, username: me.username,
         at: new Date().toISOString() });
     }
-    saveSoon();
+    saveSoon(); leva3.broadcast('join', { campaignId: camp.id });
     return send(res, 200, { id: camp.id, name: camp.name, status: 'pending' });
   }
   if (p === '/api/campaigns/join/cancel' && req.method === 'POST') {
@@ -1367,7 +1448,7 @@ async function handle(req, res) {
     } else {
       return send(res, 400, { error: 'Ação inválida.' });
     }
-    saveSoon();
+    saveSoon(); leva3.broadcast('join', { campaignId: camp.id });
     return send(res, 200, Object.assign({ ok: true, action,
       memberCount: camp.memberIds.length, pendingCount: camp.joinRequests.length },
       membershipView(camp)));
@@ -1403,7 +1484,8 @@ async function handle(req, res) {
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha. Entre com o código do mestre.' });
     if (await migrateLegacyImages(camp)) saveSoon();
     const out = mapServer.publicMap(camp, me, url.searchParams.get('channelId'),
-      url.searchParams.get('since'), url.searchParams.get('channelsVersion'));
+      url.searchParams.get('since'), url.searchParams.get('channelsVersion'),
+      state.characters);
     if (!out.unchanged) {
       out.characters = state.characters
         .filter(ch => (ch.campaignIds || []).includes(camp.id))
@@ -1468,7 +1550,7 @@ async function handle(req, res) {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
     const r = mapServer.applyOps(camp, me, body.ops, state.characters, body.channelId);
-    if (r.applied > 0) saveSoon();
+    if (r.applied > 0) { saveSoon(); leva3.broadcast('map', { campaignId: camp.id, channelId: r.channelId }); }
     return send(res, 200, r);
   }
   if (p === '/api/campaign-map/channels' && req.method === 'POST') {
@@ -1476,7 +1558,7 @@ async function handle(req, res) {
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
     const r = mapServer.channelAction(camp, me, body.action, body.channelId, body.name);
     if (r.error) return send(res, r.code || 400, { error: r.error });
-    saveSoon();
+    saveSoon(); leva3.broadcast('map', { campaignId: camp.id });
     if (r.removedImageId) cleanupImage(r.removedImageId);
     return send(res, 200, r);
   }
@@ -1923,6 +2005,7 @@ async function handle(req, res) {
     }
     const roll = { id: state.seq++, ownerId: me.id, campaignId: rollCamp ? rollCamp.id : null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
     state.rolls.push(roll); saveSoon();
+    leva3.broadcast('roll', { campaignId: roll.campaignId });
     return send(res, 200, { roll: publicRoll(roll), dice: result.dice, crit: !!result.crit, fumble: !!result.fumble });
   }
   if (p === '/api/rolls' && req.method === 'GET') {
@@ -2025,7 +2108,7 @@ async function handle(req, res) {
       asNpc, npcName: asNpc ? npcName : '' };
     state.rolls.push(msg);
     if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
-    saveSoon();
+    saveSoon(); leva3.broadcast('chat', { campaignId: camp.id });
     return send(res, 200, { message: publicRoll(msg) });
   }
   if (p === '/api/rollcontrol' && req.method === 'POST') {
@@ -2125,10 +2208,18 @@ async function setSheetPortrait(c, user, image) {
 }
 function applyLevelUp(c, mode) {
   if (c.level >= 20) return { error: 'Nível máximo.', code: 400 };
-  const die = HIT_DIE[c.className] || 8;
+  // Multiclasse: sobe a classe principal (maior nível; empate, a primeira).
+  let upEntry = null;
+  if (Array.isArray(c.classes) && c.classes.length) {
+    upEntry = c.classes.slice().sort((a, b) => b.level - a.level)[0];
+    upEntry.level += 1;
+    c.className = upEntry.name;
+    if (upEntry.subclass) c.subclass = upEntry.subclass;
+  }
+  const die = (upEntry && upEntry.hitDie) || HIT_DIE[c.className] || 8;
   const gain = (mode === 'roll' ? 1 + Math.floor(Math.random() * die) : Math.floor(die / 2) + 1) + mod(c.abilities.con);
   c.level += 1;
-  if (c.hpMode === 'auto') {
+  if (c.hpMode === 'auto' && !(Array.isArray(c.classes) && c.classes.length > 1)) {
     const con = mod(c.abilities.con);
     let hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
     if (c.species === 'Anão') hp += c.level;
@@ -2139,8 +2230,12 @@ function applyLevelUp(c, mode) {
   const featHpGain = c.hpMax - hpBeforeFeats;
   c.proficiencyBonus = profForLevel(c.level);
   applySpellStats(c);
-  const oldUsed = {}; (c.spellSlots || []).forEach(x => oldUsed[x.level] = x.used);
-  c.spellSlots = slotsFor(c.className, c.level).map(x => ({ ...x, used: Math.min(oldUsed[x.level] || 0, x.max) }));
+  if (Array.isArray(c.classes) && c.classes.length) {
+    c.spellSlots = multiclassSlots(c.classes, c.spellSlots);
+  } else {
+    const oldUsed = {}; (c.spellSlots || []).forEach(x => oldUsed[x.level] = x.used);
+    c.spellSlots = slotsFor(c.className, c.level).map(x => ({ ...x, used: Math.min(oldUsed[x.level] || 0, x.max) }));
+  }
   const hpGain = Math.max(1, gain) + featHpGain;
   c.levelHistory = (c.levelHistory || []).concat([{ level: c.level, hpGain, at: new Date().toISOString() }]);
   return { character: c, hpGain };
@@ -2163,7 +2258,9 @@ function applyRest(c, kind, hitDice) {
   } else {
     const SHORT_RESOURCES = ['canalizar', 'forma', 'folego', 'foco', 'inspiracao'];
     SHORT_RESOURCES.forEach(k => delete c.resourceState[k]);
-    if (CASTER[c.className] === 'pact') (c.spellSlots || []).forEach(x => x.used = 0);
+    if (CASTER[c.className] === 'pact' || (c.classes || []).some(e => casterKindOf(e) === 'pact')) {
+      (c.spellSlots || []).forEach(x => { if (x.pact || CASTER[c.className] === 'pact') x.used = 0; });
+    }
     const want = Math.max(0, Math.min(c.level - (c.hitDiceUsed || 0), parseInt(hitDice || 0, 10) || 0));
     for (let i = 0; i < want; i++) {
       healed += Math.max(0, 1 + Math.floor(Math.random() * die) + mod(c.abilities.con));
@@ -2245,8 +2342,24 @@ function sanitizeChar(d) {
     choices: (d.choices && typeof d.choices === 'object' && !Array.isArray(d.choices)) ? Object.fromEntries(Object.entries(d.choices).slice(0, 20).map(([k, v]) => [String(k).slice(0, 40), Array.isArray(v) ? v.map(x => String(x).slice(0, 80)).slice(0, 30) : []])) : {},
     inspiration: !!d.inspiration,
     // Macros de rolagem favorita do personagem (nome + expressão).
-    macros: sanitizeMacros(d.macros)
+    macros: sanitizeMacros(d.macros),
+    // Multiclasse (Leva 3) e tipos de dano (ataque mirado).
+    classes: sanitizeClasses(d) || undefined,
+    resistances: leva3.sanitizeDamageTypes(d.resistances),
+    vulnerabilities: leva3.sanitizeDamageTypes(d.vulnerabilities),
+    immunities: leva3.sanitizeDamageTypes(d.immunities)
   };
+  if (c.classes) {
+    // Nível total, classe principal (a de maior nível) e espaços
+    // combinados derivam da lista — a ficha antiga de uma classe só
+    // continua igual (sem classes, nada muda).
+    c.level = c.classes.reduce((a, e) => a + e.level, 0);
+    const main = c.classes.slice().sort((a, b) => b.level - a.level)[0];
+    c.className = main.name;
+    if (main.subclass) c.subclass = main.subclass;
+    c.proficiencyBonus = profForLevel(c.level);
+    c.spellSlots = multiclassSlots(c.classes, d.spellSlots);
+  }
   // CA automática a partir de armadura/escudo/Destreza (espelho de rules.js)
   if (c.acMode === 'auto') {
     const ARMOR_BASE = { 'Acolchoada':[11,99],'Couro':[11,99],'Couro Batido':[12,99],'Pele':[12,2],'Camisão de Malha':[13,2],'Cota de Escamas':[14,2],'Peitoral':[14,2],'Meia Placa':[15,2],'Cota de Anéis':[14,0],'Cota de Malha':[16,0],'Talas':[17,0],'Placas':[18,0] };
@@ -2264,7 +2377,20 @@ function sanitizeChar(d) {
   if (c.hpMode === 'auto') {
     const die = HIT_DIE[c.className] || 8;
     const con = mod(c.abilities.con);
-    let hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
+    let hp;
+    if (c.classes && c.classes.length > 1) {
+      // Primeiro nível: dado cheio da primeira classe; demais níveis,
+      // média do dado de cada classe + Constituição.
+      hp = 0;
+      c.classes.forEach((entry, i) => {
+        const d = entry.hitDie || HIT_DIE[entry.name] || 8;
+        const first = i === 0 ? 1 : 0;
+        if (first) hp += Math.max(1, d + con);
+        hp += Math.max(1, Math.floor(d / 2) + 1 + con) * (entry.level - first);
+      });
+    } else {
+      hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
+    }
     if (c.species === 'Anão') hp += c.level;
     const diff = hp - c.hpMax;
     c.hpMax = hp;

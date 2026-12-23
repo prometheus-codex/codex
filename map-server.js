@@ -40,6 +40,19 @@ function sanitizeConditions(v) {
   }
   return out;
 }
+// Tipos de dano (resistência/vulnerabilidade/imunidade do token),
+// normalizados sem acento pra comparar com o tipo do ataque.
+function sanitizeDamageTypes(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const x of v) {
+    const t = String(x || '').toLowerCase().normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '').trim().slice(0, 30);
+    if (t && !out.includes(t)) out.push(t);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
 // Modelos de área (templates): cone/esfera/cubo/linha/cilindro.
 // size/width/height em QUADRADOS (1 quadrado = 1,5 m): cone e linha têm
 // size = comprimento a partir da origem (ponta/início) na direção de
@@ -75,6 +88,7 @@ function defaultChannel(name) {
     hidden: false, // canal oculto: cenário em preparo, só o mestre vê
     version: 1, imageVersion: 0, updatedAt: Date.now(),
     grid: { cell: 70, on: true },
+    dynamicLight: false, // iluminação dinâmica: jogador só vê no raio de visão/luz
     tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [], targets: [],
     image: null // {id,w,h,name,bytes,mime,source} — bytes no armazenamento de imagens
   };
@@ -88,12 +102,20 @@ function normalizeChannel(ch) {
   ch.grid = ch.grid && typeof ch.grid === 'object' ? ch.grid : { cell: 70, on: true };
   ch.grid.cell = num(ch.grid.cell, 70, 24, 200);
   ch.grid.on = ch.grid.on !== false;
+  ch.dynamicLight = !!ch.dynamicLight;
   for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates', 'targets']) {
     if (!Array.isArray(ch[k])) ch[k] = [];
   }
   ch.templates = ch.templates.slice(0, LIMITS.templates)
     .map(t => sanitizeTemplate(t, null, t)).filter(Boolean);
-  for (const t of ch.tokens) if (t && typeof t === 'object') t.conditions = sanitizeConditions(t.conditions);
+  for (const t of ch.tokens) if (t && typeof t === 'object') {
+    t.conditions = sanitizeConditions(t.conditions);
+    t.vision = num(t.vision, 0, 0, 60); t.light = num(t.light, 0, 0, 60);
+    t.ac = t.ac == null ? null : num(t.ac, 10, 0, 40);
+    t.resistances = sanitizeDamageTypes(t.resistances);
+    t.vulnerabilities = sanitizeDamageTypes(t.vulnerabilities);
+    t.immunities = sanitizeDamageTypes(t.immunities);
+  }
   // Alvos: um por usuário (quem está mirando em qual token).
   const seenTargetUsers = new Set();
   ch.targets = ch.targets.filter(t => t && typeof t === 'object' && id(t.tokenId) &&
@@ -124,6 +146,7 @@ function ensureChannels(campaign) {
       ch.version = num(old.version, 1, 1, 1e9);
       ch.imageVersion = num(old.imageVersion, 0, 0, 1e9);
       ch.grid = old.grid || ch.grid;
+      ch.dynamicLight = !!old.dynamicLight;
       for (const k of ['tokens', 'fog', 'strokes', 'texts', 'pings', 'templates', 'targets']) {
         if (Array.isArray(old[k])) ch[k] = old[k];
       }
@@ -262,7 +285,15 @@ function sanitizeToken(t, user, existing) {
     revealed: t.revealed != null ? !!t.revealed : !!base.revealed,
     hidden: t.hidden != null ? !!t.hidden : !!base.hidden,
     locked: t.locked != null ? !!t.locked : !!base.locked,
-    conditions: sanitizeConditions(t.conditions != null ? t.conditions : base.conditions)
+    conditions: sanitizeConditions(t.conditions != null ? t.conditions : base.conditions),
+    // Visão/luz em quadrados (0 = sem), CA e tipos de dano pro ataque mirado.
+    vision: num(t.vision != null ? t.vision : base.vision, 0, 0, 60),
+    light: num(t.light != null ? t.light : base.light, 0, 0, 60),
+    ac: (t.ac != null ? t.ac : base.ac) == null ? null
+      : num(t.ac != null ? t.ac : base.ac, 10, 0, 40),
+    resistances: sanitizeDamageTypes(t.resistances != null ? t.resistances : base.resistances),
+    vulnerabilities: sanitizeDamageTypes(t.vulnerabilities != null ? t.vulnerabilities : base.vulnerabilities),
+    immunities: sanitizeDamageTypes(t.immunities != null ? t.immunities : base.immunities)
   };
 }
 function sanitizeRect(r) {
@@ -317,7 +348,7 @@ function applyOps(campaign, user, ops, characters, channelId) {
         const ownChar = !!linked && linked.ownerId === user.id;
         if (!owner && !ownChar) { rejected.push('só o mestre adiciona tokens livres'); break; }
         if (m.tokens.length >= LIMITS.tokens) { rejected.push('limite de tokens'); break; }
-        if (!owner) { t.hidden = false; t.locked = false; t.monsterEn = ''; t.npcId = ''; t.npcSheetId = null; t.revealed = false; t.imageId = ''; }
+        if (!owner) { t.hidden = false; t.locked = false; t.monsterEn = ''; t.npcId = ''; t.npcSheetId = null; t.revealed = false; t.imageId = ''; t.ac = null; t.resistances = []; t.vulnerabilities = []; t.immunities = []; }
         m.tokens = m.tokens.filter(x => x.id !== t.id);
         m.tokens.push(t); ok = true; break;
       }
@@ -349,7 +380,7 @@ function applyOps(campaign, user, ops, characters, channelId) {
         const merged = sanitizeToken(Object.assign({}, t, patch), user, t);
         if (!owner) { merged.hidden = t.hidden; merged.locked = t.locked;
           merged.monsterEn = t.monsterEn; merged.npcId = t.npcId; merged.npcSheetId = t.npcSheetId || null; merged.revealed = t.revealed;
-          merged.imageId = t.imageId || ''; }
+          merged.imageId = t.imageId || ''; merged.ac = t.ac != null ? t.ac : null; merged.resistances = t.resistances || []; merged.vulnerabilities = t.vulnerabilities || []; merged.immunities = t.immunities || []; }
         Object.assign(t, merged); ok = true; break;
       }
       case 'token.remove': {
@@ -358,6 +389,11 @@ function applyOps(campaign, user, ops, characters, channelId) {
         if (!owner && t.ownerId !== user.id) { rejected.push('sem permissão no token'); break; }
         m.tokens = m.tokens.filter(x => x.id !== t.id);
         m.targets = (m.targets || []).filter(x => x.tokenId !== t.id); ok = true; break;
+      }
+      case 'light.set': {
+        if (!owner) { rejected.push('só o mestre liga a iluminação dinâmica'); break; }
+        m.dynamicLight = !!op.on;
+        ok = true; break;
       }
       case 'grid.set': {
         if (!owner) { rejected.push('só o mestre muda a grade'); break; }
@@ -496,12 +532,37 @@ function setImageRef(campaign, user, channelId, imageRef) {
     image: ch.image, previousImageId };
 }
 
+// Iluminação dinâmica: com ela ligada, o jogador só RECEBE tokens
+// dentro do raio de visão dos tokens dele ou de uma fonte de luz —
+// fora disso o token nem sai do servidor. Mestre vê tudo. Sem token
+// próprio no canal, não filtra (senão o jogador ficaria cego sem
+// saber por quê; o cliente ainda escurece fora da visão).
+function visibleTokens(ch, user, owner, characters) {
+  const visible = ch.tokens.filter(t => owner || !t.hidden);
+  if (owner || !ch.dynamicLight || !user) return visible;
+  const myCharIds = new Set((characters || [])
+    .filter(c => c.ownerId === user.id).map(c => c.id));
+  const sources = visible.filter(t => t.ownerId === user.id ||
+    (t.charId && myCharIds.has(t.charId)));
+  if (!sources.length) return visible;
+  const cell = ch.grid.cell || 70;
+  const center = t => [t.x + (t.size || 1) * cell / 2, t.y + (t.size || 1) * cell / 2];
+  const inRadius = (t, src, radius) => {
+    if (!radius) return false;
+    const [x1, y1] = center(t), [x2, y2] = center(src);
+    return Math.hypot(x1 - x2, y1 - y2) / cell <= radius + (t.size || 1) / 2;
+  };
+  return visible.filter(t =>
+    sources.includes(t) ||
+    sources.some(src => inRadius(t, src, src.vision || 0)) ||
+    visible.some(src => inRadius(t, src, src.light || 0)));
+}
 // Visão de um canal para um usuário: jogador não recebe tokens ocultos;
 // a imagem vai só como referência + URL cacheável, nunca em base64.
 // `since`/`clientChannelsVersion` iguais aos atuais => unchanged (polling
 // leve), mas canal ativo/lista sempre acompanham para o cliente seguir o
 // mestre quando ele troca de canal.
-function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
+function publicMap(campaign, user, channelId, since, clientChannelsVersion, characters) {
   const ch = visibleChannel(campaign, user, channelId);
   const owner = isOwner(campaign, user);
   const base = { version: ch.version, imageVersion: ch.imageVersion, isOwner: owner,
@@ -514,9 +575,10 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
   }
   return Object.assign(base, {
     grid: { cell: ch.grid.cell, on: ch.grid.on },
+    dynamicLight: !!ch.dynamicLight,
     // Jogador não recebe a identidade secreta do token (monstro/NPC) —
     // só depois que o mestre revela a ficha daquele token.
-    tokens: ch.tokens.filter(t => owner || !t.hidden).map(t => {
+    tokens: visibleTokens(ch, user, owner, characters).map(t => {
       if (owner || t.revealed) return t;
       const copy = Object.assign({}, t);
       delete copy.monsterEn; delete copy.npcId; delete copy.npcSheetId;
@@ -533,4 +595,4 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
   });
 }
 
-module.exports = { LIMITS, CONDITIONS, TEMPLATE_KINDS, sanitizeConditions, sanitizeTemplate, ensureChannels, getChannel, visibleChannel, channelList, channelAction, ensureCode, isOwner, canAccess, applyOps, setImageRef, publicMap };
+module.exports = { LIMITS, CONDITIONS, TEMPLATE_KINDS, sanitizeConditions, sanitizeDamageTypes, visibleTokens, sanitizeTemplate, ensureChannels, getChannel, visibleChannel, channelList, channelAction, ensureCode, isOwner, canAccess, applyOps, setImageRef, publicMap };

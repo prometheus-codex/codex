@@ -111,6 +111,8 @@ alguns minutos antes da sessão resolve.
 | `DISCORD_CLIENT_ID` | Opcional: Application ID do app do Discord (vincular perfil) |
 | `DISCORD_CLIENT_SECRET` | Opcional: Client Secret do mesmo app (segredo, só no ambiente) |
 | `DISCORD_REDIRECT_URI` | Opcional: URI de retorno do OAuth; padrão `<origem do site>/api/discord/callback` |
+| `TURN_URL` | Opcional: servidor TURN da chamada de voz/vídeo (ex.: `turn:host:3478`); sem ele, só STUN público |
+| `TURN_USERNAME` / `TURN_CREDENTIAL` | Opcional: credenciais do TURN (só no ambiente) |
 
 A conta admin (primeiro cadastro com o login de `ADMIN_USERNAME`, enquanto
 não houver nenhum admin) tem personagens ilimitados e o painel discreto de controle do
@@ -593,3 +595,57 @@ e só os handouts dele), e a importação saneia tudo de novo.
   conforme o texto, **Enter envia** e Shift+Enter pula linha;
   rascunho não enviado fica guardado ao trocar de conversa.
   Celular e PC, nos 4 temas. PWA `codex-v18`.
+
+## Leva 3 (itens 14–19)
+
+- **📞 Chamada de voz/vídeo na campanha** (`public/call.js` +
+  sinalização em `leva3-server.js`): WebRTC em malha (mesh) entre os
+  navegadores, grupo pequeno (~4–6 pessoas; cada um manda o vídeo pra
+  todos, então celular fraco sofre com muita gente). Entrar/sair,
+  mudo, câmera liga/desliga e só-voz; grade de vídeos no celular e no
+  PC, nos 4 temas. Só membro da campanha entra (servidor confere).
+  Sem TURN configurado usa STUN público: em rede comum conecta; em
+  rede muito fechada (CGNAT/NAT simétrico, alguns 4G) pode não
+  conectar — aí defina `TURN_URL`/`TURN_USERNAME`/`TURN_CREDENTIAL`
+  no ambiente (serviço TURN próprio ou contratado). O áudio/vídeo
+  vai direto entre os aparelhos; o servidor só sinaliza.
+- **⚔ Ataque mirado aplicando dano sozinho**: no token alvo, escolher
+  atacante (meu token/personagem; mestre, qualquer um), arma da ficha
+  ou manual (bônus/dano/tipo), vantagem/desvantagem — o servidor rola
+  contra a CA do alvo (token, ficha, NPC ou ficha de NPC), crítico
+  dobra os dados de dano, resistência corta metade, vulnerabilidade
+  dobra, imunidade zera, PV temporário absorve primeiro e a CD de
+  concentração aparece quando o alvo está concentrando. Resultado no
+  feed da campanha e PV atualizado na ficha e no token.
+- **👁 Visão do token / iluminação dinâmica**: cada token tem raio de
+  visão e de luz (em quadrados), CA e tipos de dano no painel. O
+  mestre liga a iluminação do canal: jogador só enxerga dentro da
+  visão dos tokens dele e das fontes de luz (o resto escurece no
+  mapa e token fora da visão nem sai do servidor); mestre vê tudo
+  com véu leve. Versão simples, sem paredes/portas — círculo de
+  visão, como combinado na pesquisa.
+- **⚡ Tempo real (SSE)**: um fluxo `/api/realtime/stream` empurra
+  aviso de mudança (rolagem, chat, mapa, apresentação, conversa,
+  pedido de entrada, chamada) e a tela atualiza na hora; os polls
+  antigos viram reserva lenta enquanto o SSE está vivo e voltam ao
+  ritmo normal se ele cair. O evento leva só o tipo e a campanha —
+  sussurro, conversa privada e segredo do escudo continuam filtrados
+  nas rotas de sempre (nem o ADM recebe conteúdo alheio).
+- **🧪 Homebrew** (aba Oficina): criar/editar magia, item, talento e
+  classe simples próprios, compartilhar com uma campanha (membros
+  veem, só o dono edita/apaga) e mandar pra ficha aberta com
+  **＋ ficha**. Classe homebrew entra nas opções de multiclasse.
+- **Multiclasse**: personagem com várias classes (nível total =
+  soma, proficiência pelo total, espaços pela tabela de conjurador
+  multiclasse e pacto do Bruxo separado, PV automático somando os
+  dados de vida). Resistências/vulnerabilidades/imunidades editáveis
+  na ficha e usadas pelo ataque mirado.
+- **🌀 Ficha de Ordem Paranormal** (aba Oficina): agente completo —
+  classe/origem/trilha/NEX, atributos, PV/PE/SAN, Defesa, perícias
+  com grau (treinado/veterano/expert), rituais com custo de PE,
+  poderes, inventário e notas. Tocar na perícia rola no padrão do
+  sistema (atributo N = N#d20 mantém o maior; 0 = 2#d20 mantém o
+  menor, + grau), ritual gasta PE e a rolagem pode ir pro feed da
+  campanha ligada. Ficha é da conta (não conta no limite de 5
+  personagens de D&D).
+- PWA `codex-v20` (precache inclui `call.js` e `leva3.js`).
