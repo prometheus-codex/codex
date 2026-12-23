@@ -184,6 +184,169 @@ window.loadClassDetails = () => {
 $('registerBtn').onclick = () => auth('register');
 $('logoutBtn').onclick = async () => { await api('/api/logout', {}); location.reload(); };
 
+
+// ---------- Entrada na mesa: pedido, aprovação, banimento ----------
+// Entrar pelo código vira pedido: o jogador fica "aguardando aprovação"
+// e o mestre é notificado aqui no site (aviso + selo na aba Campanhas e
+// na gaveta) pra permitir ou recusar no cartão Jogadores da mesa.
+let membershipPrev = null, membershipTimer = null;
+function campToast(text, actionLabel, action) {
+  const box = $('campToasts'); if (!box) return;
+  const el = document.createElement('div');
+  el.className = 'camp-toast'; el.setAttribute('role', 'alert');
+  const span = document.createElement('span'); span.textContent = text;
+  el.appendChild(span);
+  if (actionLabel && action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'small'; b.textContent = actionLabel;
+    b.onclick = () => { el.remove(); action(); };
+    el.appendChild(b);
+  }
+  const x = document.createElement('button');
+  x.type = 'button'; x.className = 'small ghost'; x.textContent = '✕';
+  x.setAttribute('aria-label', 'Fechar aviso');
+  x.onclick = () => el.remove();
+  el.appendChild(x);
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 20000);
+}
+function pendingTotal(list) {
+  return (list || []).reduce((n, c) => n + (c.isOwner ? (c.pendingCount || 0) : 0), 0);
+}
+function updateJoinBadges() {
+  const total = pendingTotal(campaigns);
+  const tab = $('campTabBadge');
+  if (tab) { tab.textContent = total || ''; tab.classList.toggle('hidden', !total); }
+  const open = campaigns.find(c => c.id === openCampaignId);
+  const openPending = open && open.isOwner ? (open.pendingCount || 0) : 0;
+  const drawerTab = $('drawerTabBadge');
+  if (drawerTab) { drawerTab.textContent = openPending || '';
+    drawerTab.classList.toggle('hidden', !openPending); }
+  const nav = $('drawerMembersBadge');
+  if (nav) { nav.textContent = openPending || '';
+    nav.classList.toggle('hidden', !openPending); }
+}
+function membershipSnapshot(list) {
+  const snap = {};
+  for (const c of list || []) snap[c.id] = {
+    status: c.status || 'member', name: c.name,
+    pending: (c.pendingRequests || []).map(r => r.userId + ':' + r.username),
+    members: (c.members || []).map(m => m.userId),
+    banned: (c.bannedMembers || []).map(b => b.userId),
+    memberCount: c.memberCount || 0 };
+  return snap;
+}
+function membershipSignature(list) { return JSON.stringify(membershipSnapshot(list)); }
+// Compara com o retrato anterior: avisa pedido novo pro mestre, e
+// aprovado/recusado pro jogador. Sem retrato anterior, não avisa
+// (o resumo inicial é feito no login).
+function noteMembership(list, notify) {
+  const snap = membershipSnapshot(list);
+  if (notify && membershipPrev) {
+    for (const c of list || []) {
+      const prev = membershipPrev[c.id];
+      if (c.isOwner && c.pendingRequests) {
+        const before = new Set(prev ? prev.pending : []);
+        for (const r of c.pendingRequests) {
+          if (!before.has(r.userId + ':' + r.username)) {
+            campToast('🔔 ' + r.username + ' pediu pra entrar na mesa ' +
+              c.name + '. Você permite?', 'Ver pedido', () => {
+                const tabBtn = document.querySelector('.tabs button[data-tab="campaigns"]');
+                if (tabBtn) tabBtn.click();
+                enterCampaign(c.id);
+                campaignDrawerJump('members');
+              });
+          }
+        }
+      }
+      if (prev && prev.status === 'pending' && c.status === 'member') {
+        campToast('✅ O mestre permitiu: você entrou na mesa ' + c.name + '.', 'Entrar', () => {
+          const tabBtn = document.querySelector('.tabs button[data-tab="campaigns"]');
+          if (tabBtn) tabBtn.click();
+          enterCampaign(c.id);
+        });
+      } else if (prev && prev.status === 'pending' && c.status === 'denied') {
+        campToast('🚫 O mestre recusou seu pedido pra entrar na mesa ' + c.name + '.');
+      }
+    }
+  }
+  membershipPrev = snap;
+  updateJoinBadges();
+}
+async function pollMembership() {
+  if (!me || document.hidden) return;
+  try {
+    const cp = await api('/api/campaigns');
+    let list = cp.campaigns;
+    // ADM acompanhando campanha alheia: ela não vem na lista dele e
+    // não pode sumir da tela por causa do poll.
+    if (openCampaignId && me.isAdmin && !list.some(c => c.id === openCampaignId)) {
+      const open = campaigns.find(c => c.id === openCampaignId);
+      if (open) list = list.concat([open]);
+    }
+    const changed = membershipSignature(list) !== membershipSignature(campaigns);
+    noteMembership(list, true);
+    if (!changed) return;
+    const wasOpen = openCampaignId;
+    campaigns = list;
+    renderCampaigns();
+    if (wasOpen && !campaigns.some(c => c.id === wasOpen)) {
+      // Banido/removido (ou mesa apagada) com a mesa aberta: sai dela.
+      exitCampaign();
+      campToast('Você não está mais nesta mesa.');
+    } else if (wasOpen) renderCampRoom();
+    updateJoinBadges();
+  } catch (e) { /* sem rede: tenta no próximo ciclo */ }
+}
+function startMembershipPoll() {
+  if (membershipTimer) return;
+  membershipTimer = setInterval(pollMembership, 8000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pollMembership();
+  });
+}
+window.cancelJoinRequest = async id => {
+  try { await api('/api/campaigns/join/cancel', { id }); await refresh(); }
+  catch (e) { alert(e.message); }
+};
+function memberName(campId, userId) {
+  const c = campaigns.find(x => x.id === campId) || {};
+  const hit = [...(c.pendingRequests || []), ...(c.members || []),
+    ...(c.bannedMembers || [])].find(x => x.userId === userId);
+  return hit ? hit.username : 'Jogador';
+}
+window.campaignMemberAction = async (campId, userId, action) => {
+  const username = memberName(campId, userId);
+  try {
+    await api('/api/campaigns/members', { campaignId: campId, userId, action });
+    await refresh();
+    if (action === 'approve') campToast('✅ ' + username + ' entrou na mesa.');
+    if (action === 'deny') campToast('Pedido de ' + username + ' recusado.');
+    if (action === 'unban') campToast(username + ' desbanido. Pra voltar, ele pede de novo pelo código e você aprova.');
+  } catch (e) { alert(e.message); }
+};
+// Banir é bem escondido e opcional: pergunta de novo e exige escrever
+// "aceitar" — o servidor confere a mesma palavra.
+window.banCampaignMember = async (campId, userId) => {
+  const username = memberName(campId, userId);
+  if (!confirm('Quer realmente banir ' + username + ' desta mesa?\n\n' +
+    'Ele perde o acesso na hora, as fichas dele desvinculam e o código ' +
+    'não deixa ele pedir pra entrar de novo. Dá pra desbanir depois.')) return;
+  const typed = prompt('Pra confirmar o banimento de ' + username +
+    ', escreva exatamente: aceitar');
+  if (typed === null) return;
+  if (typed.trim().toLowerCase() !== 'aceitar') {
+    alert('Banimento cancelado: era preciso escrever "aceitar".');
+    return;
+  }
+  try {
+    await api('/api/campaigns/members',
+      { campaignId: campId, userId, action: 'ban', confirmText: typed });
+    await refresh();
+    campToast('🚫 ' + username + ' foi banido desta mesa.');
+  } catch (e) { alert(e.message); }
+};
+
 async function showApp() {
   $('authCard').classList.add('hidden'); $('app').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden');
   $('who').textContent = me.username + (me.isAdmin ? ' (admin)' : '');
@@ -196,6 +359,10 @@ async function showApp() {
   // recarregar a página nem redesenhar a lista — ver startAdminPresence.
   if (me.isAdmin) startAdminPresence();
   await refresh();
+  startMembershipPoll();
+  const waiting = pendingTotal(campaigns);
+  if (waiting) campToast('🔔 Você tem ' + waiting +
+    ' pedido(s) de entrada aguardando na sua mesa. Abra a campanha e veja em Jogadores da mesa.');
   // Biblioteca só renderiza quando aberta (antes renderizava escondida
   // a cada login). Detalhes de classe entram com o aparelho ocioso.
   const idle = window.requestIdleCallback || (fn => setTimeout(fn, 2500));
@@ -216,6 +383,7 @@ async function refresh() {
     <button class="small ghost" onclick="delChar(${ch.id})">Apagar</button></div></div></div>`).join('')
     : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
   const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
+  noteMembership(campaigns, false);
   renderCampaigns();
   if (openCampaignId) renderCampRoom();
   if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; if (window.__sheetBody) renderSheet(); } else if (current.npcSheet && window.__sheetBody) renderSheet(); }
@@ -1082,6 +1250,7 @@ window.campaignDrawerJump = section => {
   if (section === 'notes') targetId = 'campNotesCard';
   else if (section === 'world') targetId = 'worldPanel';
   else if (section === 'sheets') targetId = 'campSheetsCard';
+  else if (section === 'members') targetId = 'campMembersCard';
   else if (section === 'present') targetId = 'campPresentCard';
   else if (section === 'chat') targetId = 'campChatCard';
   else if (section === 'gm') {
@@ -1194,22 +1363,51 @@ $('campCreateBtn').onclick = async () => {
 };
 $('campJoin').onclick = async () => {
   try { const r = await api('/api/campaigns/join', { code: $('campJoinCode').value.trim() });
-    $('campJoinCode').value = ''; await refresh(); enterCampaign(r.id);
+    $('campJoinCode').value = ''; await refresh();
+    if (r.status === 'pending') {
+      alert('Pedido enviado pra mesa ' + r.name + '.\n\nVocê está aguardando aprovação: ' +
+        'o mestre foi notificado e precisa permitir sua entrada. ' +
+        'Quando ele aprovar, a campanha abre pra você aqui.');
+      return;
+    }
+    enterCampaign(r.id);
     alert('Você entrou na campanha ' + r.name + '. Ligue seu personagem nela para aparecer no mapa.'); }
   catch (e) { alert(e.message); }
 };
 function renderCampaigns() {
-  $('campList').innerHTML = campaigns.length ? campaigns.map(c => `
-    <button type="button" class="camp-folder" onclick="enterCampaign(${c.id})" aria-label="Entrar na campanha ${esc(c.name)}">
+  $('campList').innerHTML = campaigns.length ? campaigns.map(c => {
+    if (c.status === 'pending' || c.status === 'denied') {
+      const pending = c.status === 'pending';
+      return `<div class="camp-folder ${c.status}" aria-label="Campanha ${esc(c.name)}">
+      <b>${esc(c.name)}</b>
+      <span class="folder-meta">Mestre: ${esc(c.ownerName || '')}${c.description ? '<br>' + esc(c.description) : ''}</span>
+      <span class="folder-wait">${pending ? '⏳ Aguardando aprovação do mestre' : '🚫 Pedido recusado pelo mestre'}</span>
+      <p class="muted">${pending
+        ? 'Seu pedido foi enviado e o mestre foi notificado. Você só entra na mesa quando ele permitir.'
+        : 'Você não entrou nesta mesa. Se quiser, peça de novo com o código do mestre.'}</p>
+      <div class="row"><button type="button" class="small ghost" onclick="cancelJoinRequest(${c.id})">${pending ? 'Cancelar pedido' : 'Dispensar aviso'}</button></div>
+    </div>`;
+    }
+    return `<button type="button" class="camp-folder" onclick="enterCampaign(${c.id})" aria-label="Entrar na campanha ${esc(c.name)}">
       ${activeCampaign === c.id ? '<span class="folder-active">ativa</span>' : ''}
       <b>${esc(c.name)}</b>
       <span class="folder-meta">${c.isOwner ? 'Você é o mestre' : 'Mestre: ' + esc(c.ownerName || '')}
         · ${c.memberCount || 0} jogador(es)${c.description ? '<br>' + esc(c.description) : ''}</span>
+      ${c.isOwner && c.pendingCount ? `<span class="folder-pending-count">🔔 ${c.pendingCount} pedido(s) de entrada aguardando</span><br>` : ''}
       <span class="folder-open">Entrar direto no mapa →</span>
-    </button>`).join('')
+    </button>`;
+  }).join('')
     : '<p class="muted">Nenhuma campanha ainda. Toque em “Nova campanha” pra criar a sua ou entrar com o código de um mestre.</p>';
+  updateJoinBadges();
 }
 window.enterCampaign = id => {
+  const target = campaigns.find(x => x.id === id);
+  if (target && (target.status === 'pending' || target.status === 'denied')) {
+    alert(target.status === 'pending'
+      ? 'Você está aguardando aprovação do mestre pra entrar nesta mesa.'
+      : 'O mestre recusou seu pedido pra entrar nesta mesa.');
+    return;
+  }
   if (openCampaignId !== id) { campNotes = null; campNoteKind = 'private'; }
   openCampaignId = id; activeCampaign = id;
   if (window.GmPanel) GmPanel.onCampaignChange(id);
@@ -1251,6 +1449,8 @@ function renderCampRoom() {
   const drawerScroll = drawerBody ? drawerBody.scrollTop : 0;
   if ($('campaignDrawerTitle')) $('campaignDrawerTitle').textContent = c.name;
   if ($('drawerSheetsBtn')) $('drawerSheetsBtn').classList.toggle('hidden', !c.isOwner);
+  if ($('drawerMembersBtn')) $('drawerMembersBtn').classList.toggle('hidden', !c.isOwner);
+  updateJoinBadges();
   if ($('drawerGmBtn')) $('drawerGmBtn').textContent =
     c.isOwner ? '🛡️ Escudo' : '📜 Revelado';
   // Preserva o Escudo aberto e a senha digitada ao atualizar a sala.
@@ -1283,6 +1483,35 @@ function renderCampRoom() {
         presentButtonHtml({ campaignId: c.id, characterId: ch.id, title: ch.name,
           label: '📣 Mostrar ' + ch.name + ' pra mesa' })).join('')}</div>` : ''}
     </div>
+
+    ${c.isOwner ? `
+    <div class="card" id="campMembersCard" aria-label="Jogadores da mesa">
+      <h2>👥 Jogadores da mesa</h2>
+      ${(c.pendingRequests || []).length ? `<h3>🔔 Pedidos de entrada</h3>
+      ${c.pendingRequests.map(r => `<div class="member-row">
+        <span class="who"><b>${esc(r.username)}</b> pediu pra entrar${r.requestedAt ? ' <span class="muted">em ' + new Date(r.requestedAt).toLocaleString('pt-BR') + '</span>' : ''}</span>
+        <button class="small" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'approve')">✅ Permitir</button>
+        <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'deny')">Recusar</button>
+      </div>`).join('')}` : '<p class="muted">Nenhum pedido de entrada aguardando. Quem usar o código da mesa aparece aqui pra você permitir ou recusar.</p>'}
+      <h3>Na mesa</h3>
+      ${(c.members || []).length ? c.members.map(m =>
+        `<div class="member-row"><span class="who">🎲 <b>${esc(m.username)}</b></span></div>`).join('')
+        : '<p class="muted">Nenhum jogador dentro ainda.</p>'}
+      ${(c.bannedMembers || []).length ? `<h3>Banidos</h3>
+      ${c.bannedMembers.map(b => `<div class="member-row">
+        <span class="who">🚫 <b>${esc(b.username)}</b></span>
+        <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${b.userId}, 'unban')">Desbanir</button>
+      </div>`).join('')}
+      <p class="muted">Desbanir não coloca de volta na mesa: a pessoa pede de novo pelo código e você aprova de novo.</p>` : ''}
+      ${(c.members || []).length ? `<details class="ban-details">
+        <summary>···</summary>
+        <p class="muted" style="font-size:12px">Opções avançadas: banir tira o jogador da mesa na hora e impede ele de pedir entrada de novo pelo código.</p>
+        ${c.members.map(m => `<div class="member-row">
+          <span class="who" style="font-size:13px">${esc(m.username)}</span>
+          <button type="button" class="ghost ban-tiny" onclick="banCampaignMember(${c.id}, ${m.userId})">banir</button>
+        </div>`).join('')}
+      </details>` : ''}
+    </div>` : ''}
     ${c.isOwner ? `
     <div class="card" id="campSheetsCard" aria-label="Fichas do grupo">
       <h2>👁 Fichas do grupo — acompanhamento do mestre</h2>
