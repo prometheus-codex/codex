@@ -1,0 +1,188 @@
+// CODEX — ficha como janela flutuante (estilo Foundry): barra de título,
+// arrastar, redimensionar, minimizar para caixinha arrastável, várias fichas.
+(function () {
+  const wins = new Map(); // charId -> {el, chip, minimized, x,y,w,h}
+  let zTop = 300, focusedId = null;
+
+  const layer = document.createElement('div');
+  layer.id = 'sheetLayer';
+  document.body.appendChild(layer);
+
+  function savePos(id) {
+    const w = wins.get(id); if (!w) return;
+    try { sessionStorage.setItem('codex-win-' + id, JSON.stringify({ x: w.x, y: w.y, w: w.w, h: w.h, cx: w.cx, cy: w.cy })); } catch (e) {}
+  }
+  function loadPos(id) {
+    try { return JSON.parse(sessionStorage.getItem('codex-win-' + id) || 'null'); } catch (e) { return null; }
+  }
+  function charOf(id) { return (typeof characters !== 'undefined' ? characters : []).find(c => c.id === id); }
+
+  function chipLabel(c) {
+    return `<span class="chip-name">${esc(c.name)}</span><span class="chip-stats">PV ${c.hpCurrent}/${c.hpMax} · CA ${c.armorClass}</span>`;
+  }
+  function refreshChips() {
+    wins.forEach((w, id) => {
+      const c = charOf(id); if (!c) return;
+      if (w.chip) w.chip.querySelector('.chip-body').innerHTML = chipLabel(c);
+      const t = w.el.querySelector('.win-title-text');
+      if (t) t.textContent = c.name + ' — ' + c.className + ' ' + c.level;
+    });
+  }
+
+  function makeDraggable(handle, target, opts) {
+    opts = opts || {};
+    handle.addEventListener('pointerdown', e => {
+      if (e.target.closest('button,select,input,a')) return;
+      const startX = e.clientX, startY = e.clientY;
+      const rect = target.getBoundingClientRect();
+      const origX = rect.left, origY = rect.top;
+      let moved = false;
+      handle.setPointerCapture(e.pointerId);
+      const move = ev => {
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+        if (!moved) return;
+        const x = Math.max(-rect.width + 90, Math.min(window.innerWidth - 70, origX + dx));
+        const y = Math.max(0, Math.min(window.innerHeight - 46, origY + dy));
+        target.style.left = x + 'px'; target.style.top = y + 'px';
+        target.style.right = 'auto'; target.style.bottom = 'auto';
+        if (opts.onMove) opts.onMove(x, y);
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        if (!moved && opts.onClick) opts.onClick();
+        if (opts.onDrop) opts.onDrop(moved);
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+    });
+  }
+
+  function focus(id) {
+    const w = wins.get(id); if (!w) return;
+    focusedId = id;
+    w.el.style.zIndex = ++zTop;
+    wins.forEach((other, oid) => other.el.classList.toggle('focused', oid === id));
+    const c = charOf(id); if (!c) return;
+    current = c;
+    window.__sheetBody = w.el.querySelector('.win-body');
+    showTray(true); restoreTray();
+    renderSheet();
+    refreshChips();
+  }
+  function unfocusBodies(exceptId) {
+    // Só a janela focada mantém a ficha completa (evita IDs duplicados);
+    // as outras mostram um resumo clicável.
+    wins.forEach((w, id) => {
+      if (id === exceptId || w.minimized) return;
+      const c = charOf(id); if (!c) return;
+      w.el.querySelector('.win-body').innerHTML =
+        `<div class="card" style="margin:8px"><h3>${esc(c.name)}</h3>
+         <p class="muted">${esc(c.className)} nível ${c.level} · PV ${c.hpCurrent}/${c.hpMax} · CA ${c.armorClass}</p>
+         <button class="small" onclick="SheetWindows.focus(${id})">Focar esta ficha</button></div>`;
+    });
+  }
+
+  function open(id) {
+    const c = charOf(id); if (!c) return;
+    if (wins.has(id)) {
+      const w = wins.get(id);
+      if (w.minimized) restore(id); else { unfocusBodies(id); focus(id); }
+      return;
+    }
+    const pos = loadPos(id) || {};
+    const el = document.createElement('section');
+    el.className = 'sheet-win';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Ficha de ' + c.name);
+    const mobile = window.matchMedia('(max-width:640px)').matches;
+    const wdt = pos.w || Math.min(860, window.innerWidth - 24);
+    const hgt = pos.h || Math.min(760, window.innerHeight - 90);
+    el.style.width = wdt + 'px'; el.style.height = hgt + 'px';
+    el.style.left = (pos.x != null ? pos.x : Math.max(8, (window.innerWidth - wdt) / 2)) + 'px';
+    el.style.top = (pos.y != null ? pos.y : 54) + 'px';
+    el.innerHTML = `
+      <div class="win-title">
+        <span class="win-grip" aria-hidden="true">⠿</span>
+        <span class="win-title-text"></span>
+        <span class="win-btns">
+          <button type="button" class="win-btn" data-act="min" title="Minimizar" aria-label="Minimizar ficha">▁</button>
+          <button type="button" class="win-btn" data-act="max" title="Maximizar/restaurar" aria-label="Maximizar ficha">▢</button>
+          <button type="button" class="win-btn" data-act="close" title="Fechar" aria-label="Fechar ficha">✕</button>
+        </span>
+      </div>
+      <div class="win-body"></div>`;
+    layer.appendChild(el);
+    const rec = { el, chip: null, minimized: false, x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: wdt, h: hgt, cx: pos.cx, cy: pos.cy, maxed: false };
+    wins.set(id, rec);
+    el.querySelector('[data-act="min"]').onclick = () => minimize(id);
+    el.querySelector('[data-act="close"]').onclick = () => close(id);
+    el.querySelector('[data-act="max"]').onclick = () => toggleMax(id);
+    el.addEventListener('pointerdown', () => { if (focusedId !== id && !rec.minimized) { unfocusBodies(id); focus(id); } }, true);
+    makeDraggable(el.querySelector('.win-title'), el, {
+      onMove: (x, y) => { rec.x = x; rec.y = y; },
+      onDrop: () => savePos(id),
+    });
+    new ResizeObserver(() => {
+      if (!rec.maxed && !rec.minimized) { rec.w = el.offsetWidth; rec.h = el.offsetHeight; savePos(id); }
+    }).observe(el);
+    if (mobile) toggleMax(id, true);
+    unfocusBodies(id);
+    focus(id);
+  }
+  function toggleMax(id, force) {
+    const w = wins.get(id); if (!w) return;
+    w.maxed = force === true ? true : !w.maxed;
+    w.el.classList.toggle('maxed', w.maxed);
+  }
+  function minimize(id) {
+    const w = wins.get(id); if (!w || w.minimized) return;
+    const c = charOf(id);
+    w.minimized = true;
+    w.el.classList.add('hidden');
+    const chip = document.createElement('div');
+    chip.className = 'sheet-chip';
+    chip.setAttribute('role', 'button');
+    chip.setAttribute('aria-label', 'Reabrir ficha de ' + (c ? c.name : ''));
+    chip.innerHTML = `<span class="chip-grip" aria-hidden="true">⠿</span><span class="chip-body">${c ? chipLabel(c) : ''}</span>`;
+    const idx = [...wins.values()].filter(x => x.minimized).length - 1;
+    chip.style.left = (w.cx != null ? w.cx : 12 + idx * 16) + 'px';
+    chip.style.top = (w.cy != null ? w.cy : window.innerHeight - 210 - idx * 58) + 'px';
+    chip.style.zIndex = ++zTop;
+    layer.appendChild(chip);
+    w.chip = chip;
+    makeDraggable(chip, chip, {
+      onMove: (x, y) => { w.cx = x; w.cy = y; },
+      onClick: () => restore(id),
+      onDrop: () => savePos(id),
+    });
+    if (focusedId === id) {
+      focusedId = null; window.__sheetBody = null;
+      const next = [...wins.entries()].find(([, x]) => !x.minimized);
+      if (next) focus(next[0]); else showTray(false);
+    }
+  }
+  function restore(id) {
+    const w = wins.get(id); if (!w) return;
+    w.minimized = false;
+    if (w.chip) { w.chip.remove(); w.chip = null; }
+    w.el.classList.remove('hidden');
+    unfocusBodies(id);
+    focus(id);
+  }
+  function close(id) {
+    const w = wins.get(id); if (!w) return;
+    w.el.remove(); if (w.chip) w.chip.remove();
+    wins.delete(id);
+    if (focusedId === id) {
+      focusedId = null; window.__sheetBody = null; current = null;
+      const next = [...wins.entries()].find(([, x]) => !x.minimized);
+      if (next) focus(next[0]); else showTray(false);
+    }
+  }
+  window.SheetWindows = { open, close, minimize, restore, focus, refreshChips,
+    isOpen: id => wins.has(id), focused: () => focusedId };
+  // Abrir ficha = abrir janela (substitui a rolagem até a ficha na página)
+  window.openSheet = id => open(id);
+})();
