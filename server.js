@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const mapServer = require('./map-server');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -361,22 +362,80 @@ async function handle(req, res) {
     return send(res, 200, { character: c });
   }
   if (p === '/api/campaigns' && req.method === 'GET') {
-    return send(res, 200, { campaigns: state.campaigns.filter(c => c.ownerId === me.id) });
+    // Campanhas próprias + as que o jogador entrou com código (mapa/feed compartilhados).
+    const list = state.campaigns.filter(c => mapServer.canAccess(c, me));
+    let changed = false;
+    const campaigns = list.map(c => {
+      if (!c.code) changed = true;
+      mapServer.ensureCode(c);
+      const owner = state.users.find(u => u.id === c.ownerId);
+      return { id: c.id, name: c.name, description: c.description, ownerId: c.ownerId,
+        ownerName: owner ? owner.username : '', isOwner: mapServer.isOwner(c, me),
+        code: mapServer.isOwner(c, me) ? c.code : undefined,
+        memberCount: (c.memberIds || []).length };
+    });
+    if (changed) saveSoon();
+    return send(res, 200, { campaigns });
   }
   if (p === '/api/campaigns' && req.method === 'POST') {
     if (!body.name) return send(res, 400, { error: 'Nome da campanha obrigatório.' });
-    const c = { id: state.seq++, ownerId: me.id, name: String(body.name).slice(0, 80), description: String(body.description || '').slice(0, 500) };
+    const c = { id: state.seq++, ownerId: me.id, name: String(body.name).slice(0, 80), description: String(body.description || '').slice(0, 500), memberIds: [] };
+    mapServer.ensureCode(c);
     state.campaigns.push(c); saveSoon();
-    return send(res, 200, { id: c.id });
+    return send(res, 200, { id: c.id, code: c.code });
+  }
+  if (p === '/api/campaigns/join' && req.method === 'POST') {
+    const code = String(body.code || '').trim().toUpperCase();
+    const camp = state.campaigns.find(c => { mapServer.ensureCode(c); return c.code === code; });
+    if (!camp) return send(res, 404, { error: 'Código não encontrado. Confira com o mestre.' });
+    camp.memberIds = camp.memberIds || [];
+    if (camp.ownerId !== me.id && !camp.memberIds.includes(me.id)) camp.memberIds.push(me.id);
+    saveSoon();
+    return send(res, 200, { id: camp.id, name: camp.name });
   }
   if (p === '/api/campaigns/delete' && req.method === 'POST') {
-    state.campaigns = state.campaigns.filter(x => !(x.id === body.id && x.ownerId === me.id));
-    state.characters.forEach(ch => ch.campaignIds = (ch.campaignIds || []).filter(id => id !== body.id));
+    const camp = state.campaigns.find(x => x.id === body.id);
+    if (camp && mapServer.isOwner(camp, me) && camp.ownerId === me.id) {
+      state.campaigns = state.campaigns.filter(x => x.id !== body.id);
+      state.characters.forEach(ch => ch.campaignIds = (ch.campaignIds || []).filter(id => id !== body.id));
+    } else if (camp) { // jogador: sair da campanha
+      camp.memberIds = (camp.memberIds || []).filter(id => id !== me.id);
+      state.characters.forEach(ch => { if (ch.ownerId === me.id) ch.campaignIds = (ch.campaignIds || []).filter(id => id !== body.id); });
+    }
     saveSoon(); return send(res, 200, { ok: true });
+  }
+  // ---------- Mapa da campanha (sincronização por ops + polling) ----------
+  if (p === '/api/campaign-map' && req.method === 'GET') {
+    const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha. Entre com o código do mestre.' });
+    const out = mapServer.publicMap(camp, me, url.searchParams.get('since'), url.searchParams.get('imageVersion'));
+    if (!out.unchanged) {
+      out.characters = state.characters
+        .filter(ch => (ch.campaignIds || []).includes(camp.id))
+        .map(ch => { const o = state.users.find(u => u.id === ch.ownerId);
+          return { id: ch.id, name: ch.name, hpCurrent: ch.hpCurrent, hpMax: ch.hpMax,
+            ownerId: ch.ownerId, ownerName: o ? o.username : '', mine: ch.ownerId === me.id }; });
+    }
+    return send(res, 200, out);
+  }
+  if (p === '/api/campaign-map/ops' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    const r = mapServer.applyOps(camp, me, body.ops, state.characters);
+    if (r.applied > 0) saveSoon();
+    return send(res, 200, r);
+  }
+  if (p === '/api/campaign-map/image' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    const r = mapServer.setImage(camp, me, body.image === undefined ? null : body.image);
+    if (r.error) return send(res, r.code || 400, { error: r.error });
+    saveSoon();
+    return send(res, 200, r);
   }
   if (p === '/api/link' && req.method === 'POST') {
     const ch = state.characters.find(x => x.id === body.characterId && x.ownerId === me.id);
-    const camp = state.campaigns.find(x => x.id === body.campaignId && x.ownerId === me.id);
+    const camp = state.campaigns.find(x => x.id === body.campaignId && mapServer.canAccess(x, me));
     if (!ch || !camp) return send(res, 404, { error: 'Não encontrado.' });
     ch.campaignIds = ch.campaignIds || [];
     if (body.link === false) ch.campaignIds = ch.campaignIds.filter(id => id !== camp.id);
@@ -403,13 +462,19 @@ async function handle(req, res) {
       result = { dice, bonus, total: kept + bonus, kept, crit: kept === 20, fumble: kept === 1 };
       detail = `d20 [${dice.join(', ')}]${bonus ? (bonus > 0 ? '+' : '') + bonus : ''}${result.crit ? ' — CRÍTICO' : result.fumble ? ' — FALHA NATURAL' : ''}`;
     }
-    const roll = { id: state.seq++, ownerId: me.id, campaignId: body.campaignId || null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
+    const rollCamp = body.campaignId ? state.campaigns.find(c => c.id === body.campaignId && mapServer.canAccess(c, me)) : null;
+    const roll = { id: state.seq++, ownerId: me.id, campaignId: rollCamp ? rollCamp.id : null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
     state.rolls.push(roll); saveSoon();
     return send(res, 200, { roll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble });
   }
   if (p === '/api/rolls' && req.method === 'GET') {
     const campId = parseInt(url.searchParams.get('campaignId') || '0', 10);
-    const rolls = state.rolls.filter(r => r.ownerId === me.id && (!campId || r.campaignId === campId)).slice(-100).reverse();
+    const camp = campId ? state.campaigns.find(c => c.id === campId) : null;
+    // Feed da campanha é compartilhado entre mestre e jogadores que entraram.
+    const rolls = (camp && mapServer.canAccess(camp, me)
+      ? state.rolls.filter(r => r.campaignId === campId)
+      : state.rolls.filter(r => r.ownerId === me.id && (!campId || r.campaignId === campId)))
+      .slice(-100).reverse();
     return send(res, 200, { rolls });
   }
   if (p === '/api/rollcontrol' && req.method === 'POST') {
