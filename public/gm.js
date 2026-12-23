@@ -30,8 +30,8 @@
       (sub ? '<p class="muted">' + esc(sub) + '</p>' : '');
   }
   function fail(e) { alert(e.message); }
-  function gmToken() {
-    try { return sessionStorage.getItem('gmToken:' + campId) || ''; } catch (e) { return ''; }
+  function gmToken(forCampId) {
+    try { return sessionStorage.getItem('gmToken:' + (forCampId || campId)) || ''; } catch (e) { return ''; }
   }
   function setGmToken(t) {
     try {
@@ -41,14 +41,14 @@
   }
   // Toda chamada do escudo leva o token de desbloqueio; se a sessão de
   // 30 min venceu, o servidor responde 423 e voltamos pra tela de senha.
-  function apiGm(path, body) {
+  function apiGm(path, body, forCampId) {
     var p;
     if (body) {
-      body = Object.assign({}, body, { gmToken: gmToken() });
+      body = Object.assign({}, body, { gmToken: gmToken(forCampId || body.campaignId) });
       p = api(path, body);
     } else {
       p = api(path + (path.indexOf('?') >= 0 ? '&' : '?') +
-        'gmToken=' + encodeURIComponent(gmToken()));
+        'gmToken=' + encodeURIComponent(gmToken(forCampId)));
     }
     return p.catch(function (e) {
       if (e.status === 423 && mode === 'gm') { setGmToken(''); renderLocked(e.data || {}); }
@@ -177,6 +177,37 @@
       '<button class="small ghost" onclick="GmPanel.npcToMap(this)">♟ Token no mapa</button>' +
       '<button class="small ghost" onclick="GmPanel.npcAction(this,\'delete\')">Apagar</button></div></div>';
   }
+
+  function npcSheetCard(c) {
+    var img = window.portraitImg ? portraitImg(c, 'portrait-img portrait-list') : '';
+    return '<div class="card gm-card"><div class="row" style="align-items:flex-start">' + img +
+      '<div style="flex:1"><b>' + esc(c.name) + '</b> <span class="feat-badge">ficha completa</span>' +
+      '<p class="muted" style="margin:4px 0">' + esc(c.className || '') +
+      (c.subclass ? ' · ' + esc(c.subclass) : '') + ' nível ' + c.level + ' · ' +
+      esc(c.species || '') + ' · CA ' + c.armorClass + ' · PV ' + c.hpCurrent + '/' + c.hpMax + '</p>' +
+      '<div class="row"><button class="small" onclick="GmPanel.openNpcSheet(' + c.id + ')">Abrir / editar ficha</button>' +
+      '<button class="small ghost" onclick="GmPanel.npcSheetToMap(' + c.id + ')">♟ Token no mapa</button>' +
+      '<button class="small ghost" onclick="GmPanel.npcSheetToInitiative(' + c.id + ')">⚔ Iniciativa</button>' +
+      '<button class="small ghost" onclick="GmPanel.deleteNpcSheet(' + c.id + ')">Apagar</button></div>' +
+      '</div></div></div>';
+  }
+  function npcFolderHtml(d) {
+    var sheets = d.npcSheets || [];
+    return '<div class="card gm-card"><p style="margin:0 0 8px"><b>Montar ficha de NPC</b> — ' +
+      'escolha o formato. As fichas ficam nesta campanha, só você vê/edita, ' +
+      'sem limite de quantidade e sem contar no limite de 5 personagens da sua conta.</p>' +
+      '<div class="row"><button class="small" onclick="GmPanel.newNpcSheetGuided()">🧭 Ficha completa — criação guiada</button>' +
+      '<button class="small" onclick="GmPanel.newNpcSheetBlank()">✏️ Ficha completa — do zero</button></div>' +
+      '<div class="row" style="margin-top:8px"><input id="gmNewNpcName" placeholder="Nome do NPC (ficha simplificada)" style="flex:1">' +
+      '<button class="small ghost" onclick="GmPanel.newNpc()">🗒️ Ficha simplificada pra NPC</button></div>' +
+      '<p class="muted">Completa = mesma ficha de jogador (atributos, perícias, magias, talentos, retrato, descanso e subida de nível). ' +
+      'Simplificada = cartão rápido com PV, CA, ataque e notas secretas/públicas.</p></div>' +
+      (sheets.length ? '<h4 style="color:var(--yellow-soft)">Fichas completas (' + sheets.length + ')</h4>' +
+        sheets.map(npcSheetCard).join('') : '<p class="muted">Nenhuma ficha completa de NPC ainda.</p>') +
+      '<h4 style="color:var(--yellow-soft)">Fichas simplificadas (' + d.npcs.length + ')</h4>' +
+      (d.npcs.length ? d.npcs.map(npcCard).join('')
+        : '<p class="muted">Nenhuma ficha simplificada ainda.</p>');
+  }
   function partyHtml(d) {
     if (!d.party.length) return '<p class="muted">Nenhum personagem ligado a esta campanha ainda.</p>';
     return d.party.map(function (p) {
@@ -240,7 +271,9 @@
         '<button class="small ghost" onclick="GmPanel.reloadPanel()">Atualizar</button></div></div>';
     }
     var npcOpts = d.npcs.map(function (n) {
-      return '<option value="npc:' + esc(n.id) + '">NPC: ' + esc(n.name) + '</option>';
+      return '<option value="npc:' + esc(n.id) + '">NPC simplificado: ' + esc(n.name) + '</option>';
+    }).join('') + (d.npcSheets || []).map(function (c) {
+      return '<option value="npcSheet:' + c.id + '">NPC ficha completa: ' + esc(c.name) + '</option>';
     }).join('');
     var partyOpts = d.party.map(function (p) {
       return '<option value="character:' + p.id + '">Personagem: ' + esc(p.name) + '</option>';
@@ -300,6 +333,7 @@
     'Planta': ['🌿', '#1e8449'], 'Morto-vivo': ['💀', '#2c3e50'] };
   var SIZE_PT = { T: 'Minúsculo', S: 'Pequeno', M: 'Médio', L: 'Grande', H: 'Enorme', G: 'Imenso' };
   var bestiaryPromise = null, bestiaryList = null, bestiaryQuery = '', bestiaryOpen = null;
+  var bestiaryCr = '', bestiaryType = '', bestiaryLimit = 60;
   function loadBestiary() {
     if (bestiaryPromise) return bestiaryPromise;
     var files = ['libdata-monsters.js', 'libdata-monster-stats.js'];
@@ -325,33 +359,110 @@
   function normTxt(t) {
     return String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   }
+  // ND exato (fração vira número) e faixa de poder — mesmas faixas da Biblioteca.
+  function monsterCr(m) {
+    var raw = ((m.tag || '').split('·')[0] || '').trim().replace(/^ND\s*/i, '');
+    if (!raw) return 999;
+    if (raw.indexOf('/') >= 0) {
+      var parts = raw.split('/').map(Number);
+      return parts[1] ? parts[0] / parts[1] : 999;
+    }
+    var n = parseFloat(raw.replace(',', '.'));
+    return isNaN(n) ? 999 : n;
+  }
+  function monsterCrLabel(m) { return ((m.tag || '').split('·')[0] || '').trim(); }
+  function monsterType(m) { return ((m.tag || '').split('·')[1] || '').trim(); }
+  function monsterBand(m) {
+    var cr = monsterCr(m);
+    if (cr < 1) return 'ND 0 a 1/2 · ameaça leve';
+    if (cr <= 4) return 'ND 1 a 4 · ameaça comum';
+    if (cr <= 10) return 'ND 5 a 10 · ameaça séria';
+    if (cr <= 16) return 'ND 11 a 16 · ameaça maior';
+    if (cr <= 20) return 'ND 17 a 20 · ameaça lendária';
+    return 'ND 21+ · ameaça mítica';
+  }
+  function monsterImageId(en) {
+    return data && data.monsterImages ? (data.monsterImages[en] || '') : '';
+  }
   function bestiaryHtml() {
     return '<div class="card gm-card"><div class="row">' +
-      '<input id="gmBeastSearch" placeholder="Buscar monstro (português ou inglês)…" style="flex:1" ' +
-      'value="' + esc(bestiaryQuery) + '" oninput="GmPanel.bestiarySearch(this.value)"></div>' +
-      '<div id="gmBeastResults"><p class="muted">503 monstros com ficha resumida e token pronto. ' +
-      'Só você coloca monstro no mapa.</p></div></div>';
+      '<input id="gmBeastSearch" placeholder="Buscar monstro (português ou inglês)…" style="flex:2" ' +
+      'value="' + esc(bestiaryQuery) + '" oninput="GmPanel.bestiarySearch(this.value)">' +
+      '<select id="gmBeastCr" style="flex:1" onchange="GmPanel.bestiaryCr(this.value)" aria-label="Filtrar por ND">' +
+      '<option value="">ND: todos</option></select>' +
+      '<select id="gmBeastType" style="flex:1" onchange="GmPanel.bestiaryType(this.value)" aria-label="Filtrar por tipo">' +
+      '<option value="">Tipo: todos</option></select></div>' +
+      '<div id="gmBeastResults"><p class="muted">503 monstros separados por nível de poder (ND), ' +
+      'com ficha resumida e token pronto. Só você coloca monstro no mapa e troca a imagem dele.</p></div></div>';
+  }
+  function fillBestiaryFilters() {
+    var crSel = document.getElementById('gmBeastCr');
+    var typeSel = document.getElementById('gmBeastType');
+    if (!crSel || !typeSel || !bestiaryList) return;
+    var crs = [], types = [];
+    bestiaryList.forEach(function (m) {
+      var cr = monsterCrLabel(m), type = monsterType(m);
+      if (cr && crs.indexOf(cr) < 0) crs.push(cr);
+      if (type && types.indexOf(type) < 0) types.push(type);
+    });
+    crs.sort(function (a, b) {
+      return monsterCr({ tag: a }) - monsterCr({ tag: b });
+    });
+    types.sort(function (a, b) { return a.localeCompare(b, 'pt-BR'); });
+    crSel.innerHTML = '<option value="">ND: todos</option>' + crs.map(function (cr) {
+      return '<option value="' + esc(cr) + '"' + (cr === bestiaryCr ? ' selected' : '') + '>' + esc(cr) + '</option>';
+    }).join('');
+    typeSel.innerHTML = '<option value="">Tipo: todos</option>' + types.map(function (type) {
+      return '<option value="' + esc(type) + '"' + (type === bestiaryType ? ' selected' : '') + '>' + esc(type) + '</option>';
+    }).join('');
   }
   function renderBestiary() {
     var box = document.getElementById('gmBeastResults');
     if (!box || !bestiaryList) return;
+    fillBestiaryFilters();
     var q = normTxt(bestiaryQuery);
     var hits = bestiaryList.filter(function (m) {
-      return !q || normTxt(m.pt).indexOf(q) >= 0 || normTxt(m.en).indexOf(q) >= 0 ||
-        normTxt(m.tag).indexOf(q) >= 0;
-    }).slice(0, 30);
-    if (!hits.length) { box.innerHTML = '<p class="muted">Nenhum monstro com esse nome.</p>'; return; }
-    box.innerHTML = hits.map(function (m) {
+      return (!q || normTxt(m.pt).indexOf(q) >= 0 || normTxt(m.en).indexOf(q) >= 0 ||
+        normTxt(m.tag).indexOf(q) >= 0) &&
+        (!bestiaryCr || monsterCrLabel(m) === bestiaryCr) &&
+        (!bestiaryType || monsterType(m) === bestiaryType);
+    }).sort(function (a, b) {
+      return monsterCr(a) - monsterCr(b) || a.pt.localeCompare(b.pt, 'pt-BR');
+    });
+    if (!hits.length) { box.innerHTML = '<p class="muted">Nenhum monstro com esses filtros.</p>'; return; }
+    var bandTotals = {};
+    hits.forEach(function (m) { var b = monsterBand(m); bandTotals[b] = (bandTotals[b] || 0) + 1; });
+    var shown = hits.slice(0, bestiaryLimit);
+    var lastBand = '';
+    box.innerHTML = shown.map(function (m) {
       var st = monsterStats(m.en);
-      var type = (m.tag.split('·')[1] || '').trim();
+      var type = monsterType(m);
       var icon = (TYPE_ICON[type] || ['👾'])[0];
-      var headRow = '<div class="skill"><span>' + icon + ' <b>' + esc(m.pt) + '</b> ' +
+      var imageId = monsterImageId(m.en);
+      var thumb = imageId
+        ? '<img src="/api/image/' + esc(imageId) + '" alt="Imagem de ' + esc(m.pt) + '" ' +
+          'style="width:42px;height:42px;object-fit:cover;border-radius:50%;border:2px solid var(--ink);vertical-align:middle;margin-right:6px">'
+        : '<span aria-hidden="true">' + icon + '</span> ';
+      var band = monsterBand(m);
+      var heading = '';
+      if (band !== lastBand) {
+        lastBand = band;
+        heading = '<h4 style="margin:14px 0 6px">' + esc(band) +
+          ' <span class="muted">(' + bandTotals[band] + ')</span></h4>';
+      }
+      var headRow = heading + '<div class="skill"><span>' + thumb + '<b>' + esc(m.pt) + '</b> ' +
         '<span class="muted">' + esc(m.tag) + (st ? ' · CA ' + st[0] + ' · PV ' + st[1] : '') +
         '</span></span><button class="small ghost" onclick="GmPanel.bestiaryToggle(\'' +
         esc(m.en).replace(/'/g, "\\'") + '\')">' +
         (bestiaryOpen === m.en ? 'Fechar' : 'Ficha') + '</button></div>';
       if (bestiaryOpen !== m.en) return headRow;
-      var detail = '<p style="margin:6px 0">' + esc(m.summary) + '</p>';
+      var detail = '';
+      if (imageId) {
+        detail += '<p style="margin:6px 0"><img src="/api/image/' + esc(imageId) +
+          '" alt="Imagem de ' + esc(m.pt) + '" style="width:96px;height:96px;object-fit:cover;' +
+          'border-radius:50%;border:3px solid var(--ink)"></p>';
+      }
+      detail += '<p style="margin:6px 0">' + esc(m.summary) + '</p>';
       if (st) {
         var ab = ['FOR', 'DES', 'CON', 'INT', 'SAB', 'CAR'];
         detail += '<p style="margin:4px 0"><b>CA ' + st[0] + ' · PV ' + st[1] +
@@ -370,18 +481,24 @@
         }
       }
       var en = esc(m.en).replace(/'/g, "\\'");
+      detail += '<div class="row"><label class="btnlike small" style="cursor:pointer;margin:0">🖼 ' +
+        (imageId ? 'Trocar imagem do token' : 'Enviar imagem do token') +
+        '<input type="file" accept="image/*" class="hidden" onchange="GmPanel.monsterImage(\'' + en + '\', this)"></label>' +
+        (imageId ? '<button class="small ghost" onclick="GmPanel.monsterImageRemove(\'' + en + '\')">Remover imagem</button>' : '') +
+        '<span class="muted">vale pro token no mapa e pra esta ficha; sem imagem, fica o ícone do tipo</span></div>';
       detail += '<div class="row"><input id="gmBeastQty" type="number" value="1" min="1" max="20" ' +
         'style="width:64px" aria-label="Quantidade">' +
         '<label style="display:inline;font-weight:normal;margin:0">' +
         '<input type="checkbox" id="gmBeastHidden" style="width:auto"> token oculto</label>' +
         '<button class="small" onclick="GmPanel.monsterToMap(\'' + en + '\')">♟ Colocar no mapa</button>' +
         '<button class="small ghost" onclick="GmPanel.monsterToInitiative(\'' + en + '\')">⚔ Iniciativa</button>' +
-        '<button class="small ghost" onclick="GmPanel.monsterToNpc(\'' + en + '\')">Salvar como NPC</button>' +
+        '<button class="small ghost" onclick="GmPanel.monsterToNpc(\'' + en + '\')">Salvar como NPC simplificado</button>' +
         '<a class="small" target="_blank" rel="noopener" href="https://5e.tools/' +
         esc(m.path) + '">Ficha completa ↗</a></div>';
       return headRow + '<div class="card" style="margin:0 0 8px">' + detail + '</div>';
-    }).join('') + (hits.length === 30
-      ? '<p class="muted">Mostrando 30 — refine a busca.</p>' : '');
+    }).join('') + (hits.length > shown.length
+      ? '<p class="muted">Mostrando ' + shown.length + ' de ' + hits.length + '.</p>' +
+        '<button class="small ghost" onclick="GmPanel.bestiaryMore()">Mostrar mais</button>' : '');
   }
   function secretRollsHtml(d) {
     var list = (d.secretRolls || []).length ? d.secretRolls.map(function (r) {
@@ -408,11 +525,7 @@
       '<textarea id="gmNewNoteText" rows="3" placeholder="Escreva o segredo..."></textarea>' +
       '<p><button class="small" onclick="GmPanel.newNote()">Adicionar nota secreta</button></p></div>' +
       d.notes.map(noteCard).join('') +
-      '<h3>NPCs e monstros secretos</h3>' +
-      '<div class="card gm-card"><div class="row"><input id="gmNewNpcName" placeholder="Nome do NPC/monstro" style="flex:1">' +
-      '<button class="small" onclick="GmPanel.newNpc()">Adicionar NPC secreto</button></div>' +
-      '<p class="muted">Depois ajuste PV, CA, ataque e notas no cartão dele. Rolagem dele é secreta.</p></div>' +
-      d.npcs.map(npcCard).join('') +
+      '<h3>📁 Pasta de fichas de NPC</h3>' + npcFolderHtml(d) +
       '<h3>Grupo ligado — fichas e atalhos do mestre</h3>' +
       '<p class="muted">👁 Ver ficha abre a ficha do jogador em só leitura, pra acompanhar PV e estado. Quem edita é o dono.</p>' + partyHtml(d) +
       '<h3>Iniciativa e encontro</h3>' + initiativeHtml(d) +
@@ -515,6 +628,83 @@
         return reload();
       }).catch(fail);
     },
+    // ---------- Pasta de fichas completas de NPC ----------
+    newNpcSheetGuided: function () {
+      if (window.Wizard) Wizard.open({ npcCampaignId: campId });
+    },
+    newNpcSheetBlank: function () {
+      if (window.charForm) charForm({}, 'Nova ficha completa de NPC — do zero', 'modal',
+        { npcCampaignId: campId });
+    },
+    createNpcSheet: function (campaignId, sheetData) {
+      return apiGm('/api/gm/npc-sheets',
+        { campaignId: campaignId, action: 'create', data: sheetData }, campaignId)
+        .then(function (r) {
+          if (campId === campaignId && mode === 'gm') reload().catch(function () {});
+          return r;
+        });
+    },
+    updateNpcSheet: function (campaignId, id, sheetData) {
+      return apiGm('/api/gm/npc-sheets',
+        { campaignId: campaignId, action: 'update', id: id, data: sheetData }, campaignId)
+        .then(function (r) {
+          if (campId === campaignId && mode === 'gm') reload().catch(function () {});
+          return r;
+        });
+    },
+    saveNpcSheet: function (sheet) {
+      return apiGm('/api/gm/npc-sheets',
+        { campaignId: sheet.npcCampaignId, action: 'update', id: sheet.id, data: sheet },
+        sheet.npcCampaignId).then(function (r) {
+          if (r.portraitId != null) sheet.portraitId = r.portraitId;
+          if (data && campId === sheet.npcCampaignId && r.character) {
+            var i = (data.npcSheets || []).findIndex(function (x) { return x.id === sheet.id; });
+            if (i >= 0) data.npcSheets[i] = r.character;
+          }
+          return r;
+        });
+    },
+    npcSheetAction: function (sheet, action, extra) {
+      return apiGm('/api/gm/npc-sheets', Object.assign(
+        { campaignId: sheet.npcCampaignId, action: action, id: sheet.id }, extra || {}),
+        sheet.npcCampaignId);
+    },
+    portraitNpcSheet: function (campaignId, id, image) {
+      return apiGm('/api/gm/npc-sheets',
+        { campaignId: campaignId, action: 'portrait', id: id, image: image }, campaignId);
+    },
+    openNpcSheet: function (id) {
+      var sheet = ((data && data.npcSheets) || []).find(function (x) { return x.id === id; });
+      if (!sheet || !window.SheetWindows) return;
+      try { activeCampaign = campId; } catch (e) {}
+      SheetWindows.openData(Object.assign({}, sheet,
+        { npcSheet: true, npcCampaignId: campId, readonly: false }), { readonly: false });
+    },
+    deleteNpcSheet: function (id) {
+      var sheet = ((data && data.npcSheets) || []).find(function (x) { return x.id === id; });
+      if (!confirm('Apagar a ficha completa de ' + (sheet ? sheet.name : 'NPC') + '?')) return;
+      apiGm('/api/gm/npc-sheets', { campaignId: campId, action: 'delete', id: id })
+        .then(function () {
+          if (window.SheetWindows) SheetWindows.close(id);
+          return reload();
+        }).catch(fail);
+    },
+    npcSheetToMap: function (id) {
+      var sheet = ((data && data.npcSheets) || []).find(function (x) { return x.id === id; });
+      if (!sheet) return;
+      apiGm('/api/gm/monster-token', { campaignId: campId, qty: 1, token: {
+        name: sheet.name, size: 1, color: '#7b2cbf', icon: '🎭',
+        npcSheetId: sheet.id, hp: sheet.hpCurrent, hpMax: sheet.hpMax,
+        hidden: true } })
+        .then(function (r) {
+          alert('♟ Token oculto de ' + sheet.name + ' no mapa (canal ' + r.channelName +
+            '). Toque nele no mapa pra abrir a ficha completa; mostre o token pros jogadores verem o NPC.');
+        }).catch(fail);
+    },
+    npcSheetToInitiative: function (id) {
+      apiGm('/api/gm/initiative', { campaignId: campId, action: 'add',
+        kind: 'npcSheet', refId: id, secret: true }).then(reload).catch(fail);
+    },
     partyIds: function () {
       return Array.prototype.map.call(
         document.querySelectorAll('.gm-party-check:checked'),
@@ -614,12 +804,16 @@
       var kindVal = document.getElementById('gmIniKind').value;
       var parts = kindVal.split(':');
       var total = document.getElementById('gmIniTotal').value;
+      var bonusVal = parseInt(document.getElementById('gmIniBonus').value, 10) || 0;
       apiGm('/api/gm/initiative', { campaignId: campId, action: 'add',
         kind: parts[0], refId: parts[1] || null,
         name: document.getElementById('gmIniName').value,
-        bonus: parseInt(document.getElementById('gmIniBonus').value, 10) || 0,
+        // NPC/personagem selecionado: bônus 0 = usa o da ficha; secreto
+        // desmarcado = padrão da ficha (NPC nasce secreto).
+        bonus: parts[0] === 'manual' || bonusVal !== 0 ? bonusVal : null,
         total: total === '' ? null : parseInt(total, 10),
-        secret: document.getElementById('gmIniSecret').checked })
+        secret: document.getElementById('gmIniSecret').checked
+          ? true : (parts[0] === 'manual' ? false : null) })
         .then(reload).catch(fail);
     },
     encounterStart: function () {
@@ -640,8 +834,41 @@
         }).catch(fail);
     },
     bestiarySearch: function (q) {
-      bestiaryQuery = q;
+      bestiaryQuery = q; bestiaryLimit = 60;
       loadBestiary().then(renderBestiary);
+    },
+    bestiaryCr: function (v) { bestiaryCr = v; bestiaryLimit = 60; renderBestiary(); },
+    bestiaryType: function (v) { bestiaryType = v; bestiaryLimit = 60; renderBestiary(); },
+    bestiaryMore: function () { bestiaryLimit += 60; renderBestiary(); },
+    monsterImage: function (en, input) {
+      var file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      var compress = window.compressPortrait
+        ? window.compressPortrait(file)
+        : Promise.reject(new Error('Compressão de imagem indisponível.'));
+      compress.then(function (image) {
+        return apiGm('/api/gm/monster-image',
+          { campaignId: campId, monsterEn: en, image: image });
+      }).then(function (r) {
+        if (data) {
+          data.monsterImages = data.monsterImages || {};
+          if (r.imageId) data.monsterImages[en] = r.imageId;
+          else delete data.monsterImages[en];
+        }
+        renderBestiary();
+        alert('🖼 Imagem do monstro atualizada no bestiário e em ' +
+          r.updatedTokens + ' token(s) no mapa.');
+      }).catch(fail);
+    },
+    monsterImageRemove: function (en) {
+      if (!confirm('Remover a imagem personalizada deste monstro? Volta o ícone do tipo.')) return;
+      apiGm('/api/gm/monster-image', { campaignId: campId, monsterEn: en, image: null })
+        .then(function (r) {
+          if (data && data.monsterImages) delete data.monsterImages[en];
+          renderBestiary();
+          alert('Imagem removida de ' + r.updatedTokens + ' token(s); voltou o ícone do tipo.');
+        }).catch(fail);
     },
     bestiaryToggle: function (en) {
       bestiaryOpen = bestiaryOpen === en ? null : en;
