@@ -1,0 +1,862 @@
+// CODEX — Mapa da campanha estilo Owlbear Rodeo, feito para celular.
+// Canvas único, devicePixelRatio limitado a 2, redesenho só quando algo
+// muda (requestAnimationFrame sob demanda), imagem comprimida no cliente
+// e sincronização por polling leve enviando só operações (ops).
+(function () {
+  'use strict';
+
+  // ---------- helpers puros (testáveis fora do navegador) ----------
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  // Plano de compressão: maior lado no máximo 2048px, proporção mantida.
+  function planCompression(w, h, maxSide) {
+    maxSide = maxSide || 2048;
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)), scaled: scale < 1 };
+  }
+  // Simplifica traço: descarta pontos colados e quase colineares.
+  function simplifyPoints(points, minDist) {
+    minDist = minDist || 4;
+    if (points.length < 3) return points.slice();
+    const out = [points[0]];
+    for (let i = 1; i < points.length - 1; i++) {
+      const last = out[out.length - 1], p = points[i], next = points[i + 1];
+      const d = Math.hypot(p[0] - last[0], p[1] - last[1]);
+      if (d < minDist) continue;
+      const cross = Math.abs((p[0] - last[0]) * (next[1] - last[1]) - (p[1] - last[1]) * (next[0] - last[0]));
+      const len = Math.hypot(next[0] - last[0], next[1] - last[1]) || 1;
+      if (cross / len < 1.2 && d < minDist * 4) continue;
+      out.push(p);
+    }
+    out.push(points[points.length - 1]);
+    return out;
+  }
+  // Revelar névoa: subtrai um retângulo da lista, fatiando os que cruzam.
+  function subtractRect(rects, cut) {
+    const out = [];
+    for (const r of rects) {
+      const ix = Math.max(r.x, cut.x), iy = Math.max(r.y, cut.y);
+      const ix2 = Math.min(r.x + r.w, cut.x + cut.w), iy2 = Math.min(r.y + r.h, cut.y + cut.h);
+      if (ix >= ix2 || iy >= iy2) { out.push(r); continue; }
+      const parts = [
+        { x: r.x, y: r.y, w: ix - r.x, h: r.h },
+        { x: ix2, y: r.y, w: r.x + r.w - ix2, h: r.h },
+        { x: ix, y: r.y, w: ix2 - ix, h: iy - r.y },
+        { x: ix, y: iy2, w: ix2 - ix, h: r.y + r.h - iy2 }
+      ];
+      for (const p of parts) if (p.w >= 4 && p.h >= 4) out.push(Object.assign({ id: uid('f') }, p));
+    }
+    return out;
+  }
+  function measureInfo(a, b, cell) {
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const squares = dist / cell;
+    return { squares, meters: squares * 1.5, label: squares.toFixed(1).replace('.', ',') + ' quadrados · ' + (squares * 1.5).toFixed(1).replace('.', ',') + ' m' };
+  }
+  function strokeBBox(points) {
+    let x = Infinity, y = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const p of points) { if (p[0] < x) x = p[0]; if (p[1] < y) y = p[1]; if (p[0] > x2) x2 = p[0]; if (p[1] > y2) y2 = p[1]; }
+    return { x, y, x2, y2 };
+  }
+
+  // ---------- render (um canvas, culling por viewport) ----------
+  // view: {x,y} = mundo no canto superior esquerdo; scale = px de tela / px de mundo.
+  function renderScene(ctx, scene, view, opts) {
+    opts = opts || {};
+    const W = view.w, H = view.h, s = view.scale;
+    const cell = scene.grid.cell;
+    const sx = wx => (wx - view.x) * s;
+    const sy = wy => (wy - view.y) * s;
+    const viewX2 = view.x + W / s, viewY2 = view.y + H / s;
+    const inView = (x, y, pad) => x > view.x - pad && x < viewX2 + pad && y > view.y - pad && y < viewY2 + pad;
+
+    ctx.fillStyle = '#2b2b3a';
+    ctx.fillRect(0, 0, W, H);
+
+    // Mapa (imagem em cache) ou tabuleiro quadriculado padrão 30×20
+    const img = scene.image;
+    const boardW = img ? img.w : cell * 30;
+    const boardH = img ? img.h : cell * 20;
+    if (img && img.el) {
+      ctx.drawImage(img.el, sx(0), sy(0), img.w * s, img.h * s);
+    } else {
+      ctx.fillStyle = '#fff6d8';
+      ctx.fillRect(sx(0), sy(0), boardW * s, boardH * s);
+    }
+    ctx.strokeStyle = '#141414'; ctx.lineWidth = 3;
+    ctx.strokeRect(sx(0), sy(0), boardW * s, boardH * s);
+
+    // Grade (só linhas visíveis)
+    if (scene.grid.on && cell * s >= 8) {
+      ctx.strokeStyle = img ? 'rgba(20,20,20,.35)' : 'rgba(20,20,20,.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const gx0 = Math.max(0, Math.floor(view.x / cell) * cell);
+      const gy0 = Math.max(0, Math.floor(view.y / cell) * cell);
+      for (let x = gx0; x <= Math.min(boardW, viewX2); x += cell) { ctx.moveTo(sx(x), sy(Math.max(0, view.y))); ctx.lineTo(sx(x), sy(Math.min(boardH, viewY2))); }
+      for (let y = gy0; y <= Math.min(boardH, viewY2); y += cell) { ctx.moveTo(sx(Math.max(0, view.x)), sy(y)); ctx.lineTo(sx(Math.min(boardW, viewX2)), sy(y)); }
+      ctx.stroke();
+    }
+
+    // Traços
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const st of scene.strokes) {
+      const bb = st.bbox || (st.bbox = strokeBBox(st.points));
+      if (bb.x2 < view.x || bb.x > viewX2 || bb.y2 < view.y || bb.y > viewY2) continue;
+      ctx.strokeStyle = st.color; ctx.lineWidth = Math.max(1, st.width * s);
+      ctx.beginPath();
+      st.points.forEach((p, i) => i ? ctx.lineTo(sx(p[0]), sy(p[1])) : ctx.moveTo(sx(p[0]), sy(p[1])));
+      ctx.stroke();
+    }
+    if (opts.draftStroke && opts.draftStroke.points.length > 1) {
+      const st = opts.draftStroke;
+      ctx.strokeStyle = st.color; ctx.lineWidth = Math.max(1, st.width * s);
+      ctx.beginPath();
+      st.points.forEach((p, i) => i ? ctx.lineTo(sx(p[0]), sy(p[1])) : ctx.moveTo(sx(p[0]), sy(p[1])));
+      ctx.stroke();
+    }
+
+    // Textos/notas
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const t of scene.texts) {
+      if (!inView(t.x, t.y, 200)) continue;
+      const fs = clamp(18 * s, 11, 30);
+      ctx.font = '700 ' + fs + 'px "Comic Neue", sans-serif';
+      const w = ctx.measureText(t.label).width + 14;
+      ctx.fillStyle = 'rgba(255,246,216,.92)';
+      ctx.fillRect(sx(t.x) - w / 2, sy(t.y) - fs * 0.75, w, fs * 1.5);
+      ctx.strokeStyle = '#141414'; ctx.lineWidth = 2;
+      ctx.strokeRect(sx(t.x) - w / 2, sy(t.y) - fs * 0.75, w, fs * 1.5);
+      ctx.fillStyle = t.color || '#141414';
+      ctx.fillText(t.label, sx(t.x), sy(t.y));
+    }
+
+    // Tokens
+    for (const t of scene.tokens) {
+      const r = cell * t.size / 2;
+      if (!inView(t.x, t.y, r + cell)) continue;
+      const cx = sx(t.x), cy = sy(t.y), rr = Math.max(8, r * 0.92 * s);
+      if (opts.selectedId === t.id) {
+        ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(cx, cy, rr + 5, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.globalAlpha = t.hidden ? 0.55 : 1;
+      ctx.fillStyle = t.color;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#141414'; ctx.lineWidth = 3; ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = '700 ' + clamp(rr * 0.95, 12, 44) + 'px "Comic Neue", sans-serif';
+      ctx.fillText((t.name || '?').trim().charAt(0).toUpperCase(), cx, cy + 1);
+      ctx.globalAlpha = 1;
+      // nome
+      const nfs = clamp(14 * s, 10, 20);
+      ctx.font = '700 ' + nfs + 'px "Comic Neue", sans-serif';
+      const nw = ctx.measureText(t.name).width + 10;
+      ctx.fillStyle = 'rgba(20,20,20,.78)';
+      ctx.fillRect(cx - nw / 2, cy + rr + 3, nw, nfs + 6);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(t.name, cx, cy + rr + 3 + (nfs + 6) / 2);
+      // barrinha de PV
+      if (t.hpMax > 0 && t.hp != null) {
+        const bw = rr * 2, frac = clamp(t.hp / t.hpMax, 0, 1);
+        ctx.fillStyle = '#141414'; ctx.fillRect(cx - bw / 2 - 1, cy - rr - 11, bw + 2, 8);
+        ctx.fillStyle = frac > 0.5 ? '#2a9d3f' : frac > 0.25 ? '#ff8500' : '#d62828';
+        ctx.fillRect(cx - bw / 2, cy - rr - 10, bw * frac, 6);
+      }
+      if (t.locked || t.hidden) {
+        ctx.fillStyle = '#141414';
+        ctx.beginPath(); ctx.arc(cx + rr * 0.78, cy - rr * 0.78, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffd60a'; ctx.font = '700 11px sans-serif';
+        ctx.fillText(t.locked ? '🔒' : '👁', cx + rr * 0.78, cy - rr * 0.78);
+      }
+    }
+
+    // Névoa por cima dos tokens (jogador: opaca; mestre: translúcida)
+    for (const r of scene.fog) {
+      if (r.x + r.w < view.x || r.x > viewX2 || r.y + r.h < view.y || r.y > viewY2) continue;
+      ctx.fillStyle = opts.isOwner ? 'rgba(30,27,75,.45)' : 'rgba(24,22,48,.96)';
+      ctx.fillRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
+      if (opts.isOwner) {
+        ctx.strokeStyle = 'rgba(255,214,10,.8)'; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+        ctx.strokeRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
+        ctx.setLineDash([]);
+      }
+    }
+    if (opts.fogPreview) {
+      const r = opts.fogPreview;
+      ctx.fillStyle = opts.fogMode === 'reveal' ? 'rgba(42,157,63,.35)' : 'rgba(30,27,75,.55)';
+      ctx.fillRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
+      ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2;
+      ctx.strokeRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
+    }
+
+    // Medição
+    if (opts.measure) {
+      const a = opts.measure.a, b = opts.measure.b;
+      ctx.strokeStyle = '#d62828'; ctx.lineWidth = 3; ctx.setLineDash([8, 5]);
+      ctx.beginPath(); ctx.moveTo(sx(a.x), sy(a.y)); ctx.lineTo(sx(b.x), sy(b.y)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#d62828';
+      ctx.beginPath(); ctx.arc(sx(a.x), sy(a.y), 5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx(b.x), sy(b.y), 5, 0, Math.PI * 2); ctx.fill();
+      const info = measureInfo(a, b, cell);
+      ctx.font = '700 15px "Comic Neue", sans-serif';
+      const w = ctx.measureText(info.label).width + 16;
+      const mx = (sx(a.x) + sx(b.x)) / 2, my = (sy(a.y) + sy(b.y)) / 2 - 20;
+      ctx.fillStyle = '#fff6d8'; ctx.fillRect(mx - w / 2, my - 13, w, 26);
+      ctx.strokeStyle = '#141414'; ctx.lineWidth = 2; ctx.strokeRect(mx - w / 2, my - 13, w, 26);
+      ctx.fillStyle = '#141414'; ctx.fillText(info.label, mx, my);
+    }
+
+    // Pings (anel expandindo, somem em ~3s)
+    const now = opts.now || Date.now();
+    for (const p of scene.pings) {
+      const age = (now - p.at) / 1000;
+      if (age < 0 || age > 3 || !inView(p.x, p.y, 100)) continue;
+      const frac = age / 3;
+      ctx.strokeStyle = p.color; ctx.globalAlpha = 1 - frac; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 10 + frac * 55, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 5, 0, Math.PI * 2); ctx.fillStyle = p.color; ctx.fill();
+      if (p.name) {
+        ctx.globalAlpha = 1 - frac * 0.6;
+        ctx.font = '700 13px "Comic Neue", sans-serif';
+        ctx.fillStyle = '#fff'; ctx.fillText(p.name, sx(p.x), sy(p.y) - 22 - frac * 12);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  const api_ = { clamp, planCompression, simplifyPoints, subtractRect, measureInfo, strokeBBox, renderScene };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api_;
+  if (typeof document === 'undefined') return;
+  window.CodexMap = api_;
+
+  // ---------- estado do cliente ----------
+  const COLORS = ['#d62828', '#1d7fd1', '#2a9d3f', '#ff8500', '#7b2cbf', '#ef476f', '#0aa6a6', '#141414'];
+  const M = {
+    open: false, campaignId: null, campaignName: '', isOwner: false,
+    version: 0, imageVersion: -1,
+    grid: { cell: 70, on: true }, tokens: [], fog: [], strokes: [], texts: [], pings: [],
+    image: null, imageEl: null, characters: [],
+    view: { x: 0, y: 0, scale: 1, w: 300, h: 300 },
+    tool: 'token', color: COLORS[1], fogMode: 'cover', snap: true,
+    selectedId: null, queue: [], flushing: false, flushTimer: null,
+    pollTimer: null, dirty: true, raf: 0, pointers: new Map(),
+    gesture: null, measure: null, fogPreview: null, draftStroke: null,
+    pendingRemote: null, lastMoveSent: 0, panel: ''
+  };
+  let overlay, canvas, ctx, statusEl, panelEl, titleEl;
+
+  function buildOverlay() {
+    overlay = document.createElement('div');
+    overlay.id = 'mapOverlay'; overlay.className = 'hidden';
+    overlay.innerHTML = `
+      <div class="map-top">
+        <button class="small ghost" id="mapBack">← Voltar</button>
+        <span class="map-title" id="mapTitle">Mapa</span>
+        <span class="map-status" id="mapStatus"></span>
+        <span class="map-top-btns">
+          <button class="small ghost" data-mappanel="add">+ Token</button>
+          <button class="small ghost" data-mappanel="settings">Grade</button>
+          <button class="small ghost" id="mapFit">Ajustar</button>
+          <button class="small ghost" id="mapZoomOut">−</button>
+          <button class="small ghost" id="mapZoomIn">+</button>
+        </span>
+      </div>
+      <canvas id="mapCanvas"></canvas>
+      <div class="map-panel hidden" id="mapPanel"></div>
+      <div class="map-dock" id="mapDock" role="toolbar" aria-label="Ferramentas do mapa">
+        <button data-tool="hand"><span>✋</span>Mão</button>
+        <button data-tool="token" class="on"><span>♟</span>Token</button>
+        <button data-tool="fog"><span>🌫</span>Névoa</button>
+        <button data-tool="draw"><span>✏️</span>Desenhar</button>
+        <button data-tool="measure"><span>📏</span>Medir</button>
+        <button data-tool="ping"><span>📍</span>Ponteiro</button>
+        <button data-tool="text"><span>💬</span>Texto</button>
+      </div>`;
+    document.body.appendChild(overlay);
+    canvas = overlay.querySelector('#mapCanvas');
+    ctx = canvas.getContext('2d');
+    statusEl = overlay.querySelector('#mapStatus');
+    panelEl = overlay.querySelector('#mapPanel');
+    titleEl = overlay.querySelector('#mapTitle');
+    overlay.querySelector('#mapBack').onclick = closeMap;
+    overlay.querySelector('#mapFit').onclick = () => { fitView(); requestDraw(); };
+    overlay.querySelector('#mapZoomIn').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1.3);
+    overlay.querySelector('#mapZoomOut').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1 / 1.3);
+    overlay.querySelectorAll('[data-mappanel]').forEach(b => b.onclick = () => togglePanel(b.dataset.mappanel));
+    overlay.querySelectorAll('#mapDock button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('wheel', e => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.12 : 1 / 1.12); }, { passive: false });
+    window.addEventListener('resize', () => { if (M.open) { resizeCanvas(); requestDraw(); } });
+    if (window.ResizeObserver) new ResizeObserver(() => { if (M.open) { resizeCanvas(); requestDraw(); } }).observe(canvas);
+    document.addEventListener('keydown', e => { if (M.open && e.key === 'Escape') closeMap(); });
+  }
+
+  function setStatus(t) { if (statusEl) statusEl.textContent = t; }
+  function scene() {
+    return {
+      grid: M.grid, tokens: M.tokens, fog: M.fog, strokes: M.strokes,
+      texts: M.texts, pings: M.pings,
+      image: M.image ? { w: M.image.w, h: M.image.h, el: M.imageEl } : null
+    };
+  }
+  function requestDraw() {
+    M.dirty = true;
+    if (!M.raf) M.raf = requestAnimationFrame(frame);
+  }
+  function frame() {
+    M.raf = 0;
+    if (!M.open) return;
+    const now = Date.now();
+    M.pings = M.pings.filter(p => now - p.at < 3200);
+    if (M.dirty || M.pings.length) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderScene(ctx, scene(), M.view, {
+        isOwner: M.isOwner, selectedId: M.selectedId, measure: M.measure,
+        fogPreview: M.fogPreview, fogMode: M.fogMode, draftStroke: M.draftStroke, now
+      });
+      M.dirty = false;
+    }
+    if (M.pings.length) M.raf = requestAnimationFrame(frame); // anima só o ping
+  }
+  function resizeCanvas() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    M.view.w = Math.max(50, r.width); M.view.h = Math.max(50, r.height);
+    canvas.width = Math.round(M.view.w * dpr);
+    canvas.height = Math.round(M.view.h * dpr);
+  }
+  function boardSize() {
+    return M.image ? { w: M.image.w, h: M.image.h } : { w: M.grid.cell * 30, h: M.grid.cell * 20 };
+  }
+  function fitView() {
+    const b = boardSize();
+    M.view.scale = clamp(Math.min(M.view.w / b.w, M.view.h / b.h) * 0.98, 0.05, 3);
+    M.view.x = (b.w - M.view.w / M.view.scale) / 2;
+    M.view.y = (b.h - M.view.h / M.view.scale) / 2;
+  }
+  function zoomAt(px, py, factor) {
+    const before = screenToWorld(px, py);
+    M.view.scale = clamp(M.view.scale * factor, 0.05, 4);
+    M.view.x = before.x - px / M.view.scale;
+    M.view.y = before.y - py / M.view.scale;
+    requestDraw();
+  }
+  function screenToWorld(px, py) {
+    return { x: M.view.x + px / M.view.scale, y: M.view.y + py / M.view.scale };
+  }
+  function eventPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { px: e.clientX - r.left, py: e.clientY - r.top };
+  }
+  function snapPos(p, size) {
+    if (!M.snap) return p;
+    const cell = M.grid.cell, off = (size % 2 === 0) ? 0 : cell / 2;
+    return {
+      x: Math.round((p.x - off) / cell) * cell + off,
+      y: Math.round((p.y - off) / cell) * cell + off
+    };
+  }
+  function tokenAt(w) {
+    for (let i = M.tokens.length - 1; i >= 0; i--) {
+      const t = M.tokens[i], r = M.grid.cell * t.size / 2;
+      if (Math.hypot(w.x - t.x, w.y - t.y) <= Math.max(r, 26 / M.view.scale)) return t;
+    }
+    return null;
+  }
+
+  // ---------- sincronização: ops com debounce + polling leve ----------
+  function queueOp(op) {
+    M.queue.push(op);
+    setStatus('salvando…');
+    clearTimeout(M.flushTimer);
+    M.flushTimer = setTimeout(flushOps, 350);
+  }
+  async function flushOps() {
+    if (M.flushing || !M.queue.length || !M.campaignId) return;
+    const ops = M.queue.splice(0, M.queue.length);
+    M.flushing = true;
+    try {
+      const r = await api('/api/campaign-map/ops', { campaignId: M.campaignId, ops });
+      M.version = r.version;
+      setStatus(r.rejected && r.rejected.length ? r.rejected[0] : 'sincronizado');
+      if (r.rejected && r.rejected.length) poll(true); // realinha com o servidor
+    } catch (e) {
+      M.queue = ops.concat(M.queue); // tenta de novo no próximo ciclo
+      setStatus('sem conexão — tentando de novo');
+    } finally {
+      M.flushing = false;
+      if (M.queue.length) { clearTimeout(M.flushTimer); M.flushTimer = setTimeout(flushOps, 600); }
+      else if (M.pendingRemote && !M.gesture) { const d = M.pendingRemote; M.pendingRemote = null; if (d.version !== M.version) applyRemote(d); else poll(true); }
+    }
+  }
+  async function poll(force) {
+    if (!M.open || document.hidden) return;
+    try {
+      const q = '/api/campaign-map?campaignId=' + M.campaignId +
+        (force ? '' : '&since=' + M.version) + '&imageVersion=' + M.imageVersion;
+      const d = await api(q);
+      if (d.unchanged) { if (!M.queue.length) setStatus('sincronizado'); return; }
+      if (M.gesture || M.queue.length) { M.pendingRemote = d; return; } // não puxa o tapete de quem está arrastando
+      applyRemote(d);
+    } catch (e) { setStatus('sem conexão'); }
+  }
+  function applyRemote(d) {
+    M.version = d.version; M.isOwner = d.isOwner;
+    M.grid = d.grid; M.tokens = d.tokens; M.fog = d.fog;
+    M.strokes = d.strokes; M.texts = d.texts;
+    const known = new Set(M.pings.map(p => p.id));
+    for (const p of d.pings || []) if (!known.has(p.id)) { p.at = Date.now(); M.pings.push(p); } // anima a partir da chegada (polling atrasa)
+    if (d.characters) M.characters = d.characters;
+    if (d.imageVersion !== M.imageVersion) {
+      M.imageVersion = d.imageVersion;
+      M.image = d.image || null;
+      M.imageEl = null;
+      if (d.imageDataUrl) {
+        const img = new Image();
+        img.onload = () => { M.imageEl = img; requestDraw(); };
+        img.src = d.imageDataUrl;
+      }
+    } else if (d.image) M.image = d.image;
+    if (M.selectedId && !M.tokens.find(t => t.id === M.selectedId)) M.selectedId = null;
+    setStatus('sincronizado');
+    renderPanel();
+    requestDraw();
+  }
+
+  // ---------- abrir/fechar ----------
+  async function openMap(campaignId) {
+    if (!overlay) buildOverlay();
+    const camp = (typeof campaigns !== 'undefined' ? campaigns : []).find(c => c.id === campaignId);
+    M.campaignId = campaignId;
+    M.campaignName = camp ? camp.name : 'Campanha';
+    M.version = 0; M.imageVersion = -1; M.queue = []; M.selectedId = null;
+    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.image = null; M.imageEl = null;
+    titleEl.textContent = 'Mapa · ' + M.campaignName;
+    overlay.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    M.open = true;
+    resizeCanvas();
+    setStatus('carregando…');
+    try {
+      const d = await api('/api/campaign-map?campaignId=' + campaignId + '&imageVersion=-1');
+      applyRemote(d);
+      fitView(); requestDraw();
+    } catch (e) { setStatus(e.message); }
+    clearInterval(M.pollTimer);
+    M.pollTimer = setInterval(() => poll(false), 2500);
+  }
+  function closeMap() {
+    flushOps();
+    M.open = false;
+    clearInterval(M.pollTimer);
+    overlay.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+  window.openCampaignMap = openMap;
+  window.closeCampaignMap = closeMap;
+
+  // ---------- ferramentas e painéis ----------
+  function setTool(tool) {
+    if (tool === 'fog' && !M.isOwner) { setStatus('névoa é só do mestre'); }
+    M.tool = tool;
+    overlay.querySelectorAll('#mapDock button').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+    M.measure = null; M.fogPreview = null;
+    renderPanel(); requestDraw();
+  }
+  function togglePanel(name) {
+    M.panel = M.panel === name ? '' : name;
+    renderPanel();
+  }
+  function colorSwatches(current, fn) {
+    return COLORS.map(c => `<button class="map-swatch${c === current ? ' on' : ''}" style="background:${c}" onclick="${fn}('${c}')" aria-label="cor ${c}"></button>`).join('');
+  }
+  window.mapSetColor = c => { M.color = c; renderPanel(); };
+  window.mapSetFogMode = m => { M.fogMode = m; renderPanel(); };
+  function renderPanel() {
+    if (!panelEl) return;
+    let html = '';
+    const sel = M.tokens.find(t => t.id === M.selectedId);
+    if (M.panel === 'add') {
+      const chars = M.characters.length
+        ? M.characters.map(ch => `<button class="small ghost" onclick="mapAddCharToken(${ch.id})">${esc(ch.name)}${ch.mine ? '' : ' (' + esc(ch.ownerName || '') + ')'}</button>`).join(' ')
+        : '<span class="muted">Nenhum personagem ligado a esta campanha.</span>';
+      html = `<div class="map-panel-title">Adicionar token</div>
+        <div class="row">${chars}</div>
+        <div class="row" style="margin-top:8px">
+          <input id="mtName" placeholder="Token livre (ex.: Goblin)" style="flex:2">
+          <select id="mtSize" style="flex:1"><option value="1">1×1</option><option value="2">2×2</option><option value="3">3×3</option></select>
+          <input id="mtHp" type="number" placeholder="PV" style="flex:1">
+        </div>
+        <div class="row" style="margin-top:8px">${colorSwatches(M.color, 'mapSetColor')}
+          <button class="small" onclick="mapAddFreeToken()">Adicionar</button></div>
+        ${M.isOwner ? '' : '<p class="muted">Jogador adiciona o token do próprio personagem; tokens livres são do mestre.</p>'}`;
+    } else if (M.panel === 'settings') {
+      html = `<div class="map-panel-title">Grade e mapa</div>
+        <div class="row">
+          <label style="margin:0">Célula <input id="mgCell" type="range" min="30" max="140" step="2" value="${M.grid.cell}" style="width:130px" ${M.isOwner ? '' : 'disabled'}> <b id="mgCellVal">${M.grid.cell}</b>px</label>
+          <label style="margin:0"><input type="checkbox" id="mgOn" style="width:auto" ${M.grid.on ? 'checked' : ''} ${M.isOwner ? '' : 'disabled'}> grade</label>
+          <label style="margin:0"><input type="checkbox" id="mgSnap" style="width:auto" ${M.snap ? 'checked' : ''}> encaixar na grade</label>
+        </div>
+        ${M.isOwner ? `<div class="row" style="margin-top:8px">
+          <label class="btnlike" style="cursor:pointer;margin:0">Enviar imagem do mapa<input id="mgFile" type="file" accept="image/*" class="hidden"></label>
+          ${M.image ? '<button class="small ghost" onclick="mapRemoveImage()">Remover imagem</button>' : ''}
+          <span class="muted">a imagem é comprimida no celular (máx. 2048px) antes de enviar</span></div>`
+        : '<p class="muted">Grade e imagem são do mestre; o encaixe é preferência sua.</p>'}`;
+    } else if (sel && (M.tool === 'token' || M.tool === 'hand')) {
+      html = `<div class="map-panel-title">${esc(sel.name)}${sel.locked ? ' · travado' : ''}${sel.hidden ? ' · oculto' : ''}</div>
+        <div class="row">
+          <input id="mtEditName" value="${esc(sel.name)}" style="flex:2">
+          <select id="mtEditSize" style="flex:1">${[1, 2, 3].map(n => `<option value="${n}" ${sel.size === n ? 'selected' : ''}>${n}×${n}</option>`).join('')}</select>
+          <label style="margin:0">PV <input id="mtEditHp" type="number" value="${sel.hp == null ? '' : sel.hp}" style="width:64px"> /
+          <input id="mtEditHpMax" type="number" value="${sel.hpMax == null ? '' : sel.hpMax}" style="width:64px"></label>
+        </div>
+        <div class="row" style="margin-top:8px">${colorSwatches(sel.color, 'mapTokenColor')}
+          <button class="small" onclick="mapSaveToken()">Salvar</button>
+          ${M.isOwner ? `<button class="small ghost" onclick="mapToggleTokenFlag('locked')">${sel.locked ? 'Destravar' : 'Travar'}</button>
+          <button class="small ghost" onclick="mapToggleTokenFlag('hidden')">${sel.hidden ? 'Mostrar' : 'Esconder'}</button>` : ''}
+          <button class="small ghost" onclick="mapDeleteToken()">Apagar</button></div>`;
+    } else if (M.tool === 'fog') {
+      html = M.isOwner
+        ? `<div class="row"><button class="small${M.fogMode === 'cover' ? '' : ' ghost'}" onclick="mapSetFogMode('cover')">Cobrir</button>
+           <button class="small${M.fogMode === 'reveal' ? '' : ' ghost'}" onclick="mapSetFogMode('reveal')">Revelar</button>
+           <button class="small ghost" onclick="mapClearFog()">Limpar névoa</button>
+           <span class="muted">arraste um retângulo no mapa</span></div>`
+        : '<p class="muted" style="margin:0">A névoa é controlada pelo mestre.</p>';
+    } else if (M.tool === 'draw') {
+      html = `<div class="row">${colorSwatches(M.color, 'mapSetColor')}
+        <button class="small ghost" onclick="mapClearStrokes(false)">Apagar meus desenhos</button>
+        ${M.isOwner ? '<button class="small ghost" onclick="mapClearStrokes(true)">Apagar todos</button>' : ''}</div>`;
+    } else if (M.tool === 'measure') {
+      html = '<p class="muted" style="margin:0">Arraste para medir: 1 quadrado = 1,5 m.</p>';
+    } else if (M.tool === 'ping') {
+      html = '<p class="muted" style="margin:0">Toque no mapa para apontar — todo mundo vê.</p>';
+    } else if (M.tool === 'text') {
+      html = '<p class="muted" style="margin:0">Toque no mapa para escrever uma nota. Toque numa nota para apagar.</p>';
+    }
+    panelEl.innerHTML = html;
+    panelEl.classList.toggle('hidden', !html);
+    const cellInput = panelEl.querySelector('#mgCell');
+    if (cellInput) {
+      cellInput.oninput = () => { panelEl.querySelector('#mgCellVal').textContent = cellInput.value; M.grid.cell = +cellInput.value; requestDraw(); };
+      cellInput.onchange = () => queueOp({ type: 'grid.set', cell: +cellInput.value, on: M.grid.on });
+    }
+    const onInput = panelEl.querySelector('#mgOn');
+    if (onInput) onInput.onchange = () => { M.grid.on = onInput.checked; queueOp({ type: 'grid.set', cell: M.grid.cell, on: M.grid.on }); requestDraw(); };
+    const snapInput = panelEl.querySelector('#mgSnap');
+    if (snapInput) snapInput.onchange = () => { M.snap = snapInput.checked; };
+    const fileInput = panelEl.querySelector('#mgFile');
+    if (fileInput) fileInput.onchange = () => { if (fileInput.files[0]) uploadMapImage(fileInput.files[0]); };
+  }
+
+  function centerWorld() { return screenToWorld(M.view.w / 2, M.view.h / 2); }
+  window.mapAddCharToken = charId => {
+    const ch = M.characters.find(c => c.id === charId);
+    if (!ch) return;
+    const p = snapPos(centerWorld(), 1);
+    const token = {
+      id: uid('t'), name: ch.name, x: p.x, y: p.y, size: 1,
+      color: COLORS[Math.abs(charId) % COLORS.length], charId,
+      hp: ch.hpCurrent, hpMax: ch.hpMax, hidden: false, locked: false
+    };
+    M.tokens.push(token); M.selectedId = token.id; M.panel = '';
+    queueOp({ type: 'token.add', token });
+    renderPanel(); requestDraw();
+  };
+  window.mapAddFreeToken = () => {
+    const name = (document.getElementById('mtName').value || '').trim() || 'Token';
+    const size = +document.getElementById('mtSize').value || 1;
+    const hp = document.getElementById('mtHp').value;
+    const p = snapPos(centerWorld(), size);
+    const token = {
+      id: uid('t'), name, x: p.x, y: p.y, size, color: M.color, charId: null,
+      hp: hp === '' ? null : +hp, hpMax: hp === '' ? null : +hp, hidden: false, locked: false
+    };
+    M.tokens.push(token); M.selectedId = token.id; M.panel = '';
+    queueOp({ type: 'token.add', token });
+    renderPanel(); requestDraw();
+  };
+  window.mapTokenColor = c => {
+    const t = M.tokens.find(x => x.id === M.selectedId);
+    if (!t) return;
+    t.color = c;
+    queueOp({ type: 'token.update', id: t.id, patch: { color: c } });
+    renderPanel(); requestDraw();
+  };
+  window.mapSaveToken = () => {
+    const t = M.tokens.find(x => x.id === M.selectedId);
+    if (!t) return;
+    const hp = document.getElementById('mtEditHp').value;
+    const hpMax = document.getElementById('mtEditHpMax').value;
+    const patch = {
+      name: document.getElementById('mtEditName').value.trim() || t.name,
+      size: +document.getElementById('mtEditSize').value || 1,
+      hp: hp === '' ? null : +hp, hpMax: hpMax === '' ? null : +hpMax
+    };
+    Object.assign(t, patch);
+    queueOp({ type: 'token.update', id: t.id, patch });
+    renderPanel(); requestDraw();
+  };
+  window.mapToggleTokenFlag = flag => {
+    const t = M.tokens.find(x => x.id === M.selectedId);
+    if (!t) return;
+    t[flag] = !t[flag];
+    queueOp({ type: 'token.update', id: t.id, patch: { [flag]: t[flag] } });
+    renderPanel(); requestDraw();
+  };
+  window.mapDeleteToken = () => {
+    const t = M.tokens.find(x => x.id === M.selectedId);
+    if (!t || !confirm('Apagar o token ' + t.name + '?')) return;
+    M.tokens = M.tokens.filter(x => x.id !== t.id);
+    M.selectedId = null;
+    queueOp({ type: 'token.remove', id: t.id });
+    renderPanel(); requestDraw();
+  };
+  window.mapClearFog = () => {
+    if (!confirm('Limpar toda a névoa do mapa?')) return;
+    M.fog = [];
+    queueOp({ type: 'fog.clear' });
+    requestDraw();
+  };
+  window.mapClearStrokes = all => {
+    M.strokes = all ? [] : M.strokes; // servidor decide o que é "meu"; realinha no poll
+    queueOp({ type: 'strokes.clear', all: !!all });
+    setTimeout(() => poll(true), 700);
+    requestDraw();
+  };
+  window.mapRemoveImage = async () => {
+    if (!confirm('Remover a imagem e voltar ao tabuleiro quadriculado?')) return;
+    try {
+      const r = await api('/api/campaign-map/image', { campaignId: M.campaignId, image: null });
+      M.version = r.version; M.imageVersion = r.imageVersion;
+      M.image = null; M.imageEl = null;
+      fitView(); renderPanel(); requestDraw();
+    } catch (e) { setStatus(e.message); }
+  };
+
+  // ---------- compressão de imagem no cliente ----------
+  async function compressImage(file) {
+    let bmp = null;
+    if (window.createImageBitmap) { try { bmp = await createImageBitmap(file); } catch (e) { bmp = null; } }
+    let srcW, srcH, draw;
+    if (bmp) { srcW = bmp.width; srcH = bmp.height; draw = (c, w, h) => c.drawImage(bmp, 0, 0, w, h); }
+    else {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      srcW = img.naturalWidth; srcH = img.naturalHeight;
+      draw = (c, w, h) => c.drawImage(img, 0, 0, w, h);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+    let plan = planCompression(srcW, srcH, 2048);
+    let quality = 0.8, blob = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const c = document.createElement('canvas');
+      c.width = plan.w; c.height = plan.h;
+      draw(c.getContext('2d'), plan.w, plan.h);
+      blob = await new Promise(res => c.toBlob(res, 'image/webp', quality));
+      if (!blob || blob.type !== 'image/webp') blob = await new Promise(res => c.toBlob(res, 'image/jpeg', quality));
+      if (blob && blob.size <= 1800000) break;
+      if (quality > 0.5) quality -= 0.12;
+      else plan = planCompression(plan.w, plan.h, Math.round(Math.max(plan.w, plan.h) * 0.75));
+    }
+    if (!blob) throw new Error('Não consegui comprimir essa imagem.');
+    if (blob.size > 1900000) throw new Error('Imagem continua grande demais (' + Math.round(blob.size / 1024) + ' KB). Tente uma menor.');
+    const dataUrl = await new Promise((res, rej) => {
+      const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob);
+    });
+    return { dataUrl, w: plan.w, h: plan.h, bytes: blob.size, type: blob.type, originalBytes: file.size };
+  }
+  window.CodexMap.compressImage = compressImage;
+  async function uploadMapImage(file) {
+    setStatus('comprimindo imagem…');
+    try {
+      const img = await compressImage(file);
+      setStatus('enviando ' + Math.round(img.bytes / 1024) + ' KB (original ' + Math.round(img.originalBytes / 1024) + ' KB)…');
+      const r = await api('/api/campaign-map/image', {
+        campaignId: M.campaignId,
+        image: { dataUrl: img.dataUrl, w: img.w, h: img.h, name: file.name }
+      });
+      M.version = r.version; M.imageVersion = r.imageVersion;
+      M.image = { w: img.w, h: img.h, name: file.name };
+      const el = new Image();
+      el.onload = () => { M.imageEl = el; fitView(); requestDraw(); };
+      el.src = img.dataUrl;
+      M.panel = '';
+      setStatus('mapa atualizado · ' + img.w + '×' + img.h + ' · ' + Math.round(img.bytes / 1024) + ' KB');
+      renderPanel(); requestDraw();
+    } catch (e) { setStatus(e.message); }
+  }
+
+  // ---------- toque/mouse: pan, pinça, arrastar ----------
+  function onPointerDown(e) {
+    canvas.setPointerCapture(e.pointerId);
+    const { px, py } = eventPos(e);
+    M.pointers.set(e.pointerId, { px, py });
+    if (M.pointers.size === 2) {
+      const pts = [...M.pointers.values()];
+      M.gesture = {
+        kind: 'pinch',
+        dist: Math.hypot(pts[0].px - pts[1].px, pts[0].py - pts[1].py),
+        mid: { px: (pts[0].px + pts[1].px) / 2, py: (pts[0].py + pts[1].py) / 2 },
+        scale: M.view.scale, viewX: M.view.x, viewY: M.view.y
+      };
+      M.draftStroke = null; M.fogPreview = null;
+      return;
+    }
+    const w = screenToWorld(px, py);
+    const tool = M.tool;
+    if (tool === 'ping') {
+      const ping = { id: uid('p'), x: w.x, y: w.y, color: M.color, name: (typeof me !== 'undefined' && me) ? me.username : '', at: Date.now() };
+      M.pings.push(ping);
+      queueOp({ type: 'ping', id: ping.id, x: w.x, y: w.y, color: M.color });
+      requestDraw();
+      M.gesture = { kind: 'none' };
+      return;
+    }
+    if (tool === 'text') {
+      const hit = M.texts.find(t => Math.hypot(t.x - w.x, t.y - w.y) < 40 / M.view.scale + 20);
+      if (hit) {
+        if (confirm('Apagar a nota "' + hit.label + '"?')) {
+          M.texts = M.texts.filter(t => t.id !== hit.id);
+          queueOp({ type: 'text.remove', id: hit.id });
+          requestDraw();
+        }
+      } else {
+        const label = prompt('Texto da nota:');
+        if (label && label.trim()) {
+          const t = { id: uid('x'), label: label.trim().slice(0, 80), x: w.x, y: w.y, color: M.color };
+          M.texts.push(t);
+          queueOp({ type: 'text.add', text: t });
+          requestDraw();
+        }
+      }
+      M.gesture = { kind: 'none' };
+      return;
+    }
+    if (tool === 'draw') {
+      M.draftStroke = { color: M.color, width: 4, points: [[Math.round(w.x), Math.round(w.y)]] };
+      M.gesture = { kind: 'draw' };
+      return;
+    }
+    if (tool === 'measure') {
+      M.measure = { a: w, b: w };
+      M.gesture = { kind: 'measure' };
+      requestDraw();
+      return;
+    }
+    if (tool === 'fog') {
+      if (!M.isOwner) { M.gesture = { kind: 'pan', px, py, viewX: M.view.x, viewY: M.view.y }; return; }
+      M.gesture = { kind: 'fog', start: w };
+      M.fogPreview = { x: w.x, y: w.y, w: 0, h: 0 };
+      return;
+    }
+    if (tool === 'token') {
+      const t = tokenAt(w);
+      if (t) {
+        M.selectedId = t.id; M.panel = '';
+        renderPanel();
+        if (t.locked && !M.isOwner) { setStatus('token travado pelo mestre'); M.gesture = { kind: 'none' }; requestDraw(); return; }
+        M.gesture = { kind: 'token', id: t.id, dx: t.x - w.x, dy: t.y - w.y, moved: false };
+        requestDraw();
+        return;
+      }
+      M.selectedId = null; renderPanel();
+    }
+    // mão (ou token em área vazia): pan com um dedo
+    M.gesture = { kind: 'pan', px, py, viewX: M.view.x, viewY: M.view.y };
+  }
+  function onPointerMove(e) {
+    if (!M.pointers.has(e.pointerId)) return;
+    const { px, py } = eventPos(e);
+    M.pointers.set(e.pointerId, { px, py });
+    const g = M.gesture;
+    if (!g) return;
+    if (g.kind === 'pinch' && M.pointers.size >= 2) {
+      const pts = [...M.pointers.values()];
+      const dist = Math.hypot(pts[0].px - pts[1].px, pts[0].py - pts[1].py);
+      const mid = { px: (pts[0].px + pts[1].px) / 2, py: (pts[0].py + pts[1].py) / 2 };
+      const worldAtMid = { x: g.viewX + g.mid.px / g.scale, y: g.viewY + g.mid.py / g.scale };
+      M.view.scale = clamp(g.scale * (dist / (g.dist || dist)), 0.05, 4);
+      M.view.x = worldAtMid.x - mid.px / M.view.scale;
+      M.view.y = worldAtMid.y - mid.py / M.view.scale;
+      requestDraw();
+      return;
+    }
+    const w = screenToWorld(px, py);
+    if (g.kind === 'pan') {
+      M.view.x = g.viewX - (px - g.px) / M.view.scale;
+      M.view.y = g.viewY - (py - g.py) / M.view.scale;
+      requestDraw();
+    } else if (g.kind === 'token') {
+      const t = M.tokens.find(x => x.id === g.id);
+      if (!t) return;
+      t.x = w.x + g.dx; t.y = w.y + g.dy; g.moved = true;
+      const now = Date.now();
+      if (now - M.lastMoveSent > 700) { // os outros veem o arrasto andando
+        M.lastMoveSent = now;
+        queueOp({ type: 'token.move', id: t.id, x: t.x, y: t.y });
+      }
+      requestDraw();
+    } else if (g.kind === 'draw' && M.draftStroke) {
+      const pts = M.draftStroke.points, last = pts[pts.length - 1];
+      if (Math.hypot(w.x - last[0], w.y - last[1]) >= 4 / M.view.scale) {
+        pts.push([Math.round(w.x), Math.round(w.y)]);
+        requestDraw();
+      }
+    } else if (g.kind === 'measure' && M.measure) {
+      M.measure.b = w;
+      requestDraw();
+    } else if (g.kind === 'fog') {
+      M.fogPreview = {
+        x: Math.min(g.start.x, w.x), y: Math.min(g.start.y, w.y),
+        w: Math.abs(w.x - g.start.x), h: Math.abs(w.y - g.start.y)
+      };
+      requestDraw();
+    }
+  }
+  function onPointerUp(e) {
+    M.pointers.delete(e.pointerId);
+    const g = M.gesture;
+    if (M.pointers.size > 0) return; // ainda tem dedo na pinça
+    M.gesture = null;
+    if (g) {
+      if (g.kind === 'token' && g.moved) {
+        const t = M.tokens.find(x => x.id === g.id);
+        if (t) {
+          const p = snapPos(t, t.size);
+          t.x = p.x; t.y = p.y;
+          queueOp({ type: 'token.move', id: t.id, x: t.x, y: t.y });
+        }
+      } else if (g.kind === 'draw' && M.draftStroke) {
+        const points = simplifyPoints(M.draftStroke.points, 4 / M.view.scale);
+        if (points.length > 1) {
+          const stroke = { id: uid('s'), color: M.draftStroke.color, width: M.draftStroke.width, points };
+          stroke.bbox = strokeBBox(points);
+          M.strokes.push(stroke);
+          queueOp({ type: 'stroke.add', stroke: { id: stroke.id, color: stroke.color, width: stroke.width, points } });
+        }
+        M.draftStroke = null;
+      } else if (g.kind === 'fog' && M.fogPreview && M.fogPreview.w >= 4 && M.fogPreview.h >= 4) {
+        if (M.fogMode === 'cover') {
+          const rect = Object.assign({ id: uid('f') }, M.fogPreview);
+          M.fog.push(rect);
+          queueOp({ type: 'fog.add', rect });
+        } else {
+          M.fog = subtractRect(M.fog, M.fogPreview);
+          queueOp({ type: 'fog.set', rects: M.fog });
+        }
+        M.fogPreview = null;
+      } else if (g.kind === 'measure') {
+        // mantém a medição na tela até trocar de ferramenta
+      }
+    }
+    if (M.pendingRemote && !M.queue.length) { const d = M.pendingRemote; M.pendingRemote = null; applyRemote(d); }
+    requestDraw();
+  }
+})();
