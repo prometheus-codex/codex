@@ -700,3 +700,42 @@ precisa estar ligado à campanha e ser participante dela; ficha completa
 de NPC conjura só pelo mestre, com o Escudo desbloqueado, e a mensagem
 sai como NPC. Funciona na ficha-janela e na ficha aberta pelo token no
 mapa, celular e PC, nos 4 temas. Cache `codex-v23`.
+
+## Nick estilizado e comunidade de homebrew
+
+- **✍️ Nick estilizado** (em **Configurações ⚙️**, junto de temas e
+  molduras, sincronizado com o perfil): editor com texto base, prévia
+  ao vivo e grade de estilos de letras especiais Unicode — negrito,
+  itálico, negrito itálico, gótico, gótico negrito, script, script
+  negrito, traço duplo, sans (e negrito/itálico), monoespaçada,
+  bolha, bolha cheia, quadrado, quadrado cheio, largo, pequeno,
+  sobrescrito, riscado, sublinhado e espaçado. Tocar num estilo
+  aplica e salva num toque; também dá pra ajustar o nick final na
+  mão ou remover. Acentos sobrevivem à troca de estilo. O nick
+  aparece no lugar do nome no perfil, na busca, nas conversas e
+  grupos (inclusive toast/notificação), no chat da campanha
+  (histórico, feed, sussurro e participantes), nos membros/pedidos
+  da mesa, no cabeçalho, na chamada e na aba ADM — o @login e o nome
+  de exibição continuam existindo (busca acha pelo nome comum, sem
+  precisar digitar as letras especiais). Limite de 40 caracteres
+  visíveis e saneamento no servidor (`sanitizeNick` em
+  `social-server.js`): sem caracteres de controle, bidi/zero-width
+  nem pilha de acentos combinantes (zalgo). Falando como NPC, o nick
+  não sai no payload, igual ao login.
+- **🌐 Comunidade de homebrew** (subaba da Oficina): publicar é
+  escolha do criador, nunca automático — botão **🌐 Publicar** no
+  cartão do homebrew (ou a caixa "Publicar na comunidade" no
+  formulário); **Despublicar** tira da comunidade na hora e o
+  homebrew continua na Oficina do dono. A página da comunidade tem
+  **busca** (nome, descrição, detalhes e criador, sem precisar de
+  acento) e filtro por categoria, e só mostra o que está publicado
+  (conferido no servidor: não publicado não aparece nem na busca e
+  copiar um não publicado devolve 404). Quem encontra pode
+  **📥 Pegar pra minha Oficina** — cópia própria respeitando o limite
+  de 10/categoria, com **crédito ao criador original** guardado na
+  cópia (selo no cartão, crédito ao colocar na ficha e na criação
+  guiada; pegar de novo não duplica) — ou **🧭 Usar na guiada**,
+  que abre a criação guiada já com a criação pré-selecionada no
+  passo certo (raça, classe, magia, item ou talento), também com
+  crédito nas características/descrição da ficha montada. Cache
+  `codex-v26`.

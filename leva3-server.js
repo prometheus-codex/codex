@@ -17,6 +17,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const socialServer = require('./social-server');
 
 const str = (v, max) => String(v == null ? '' : v).slice(0, max);
 const num = (v, def, min, max) => {
@@ -100,11 +101,11 @@ function createLeva3(ctx) {
     for (const [pid, peer] of r) if (peer.userId === me.id) r.delete(pid);
     const peerId = 'p' + crypto.randomBytes(8).toString('hex');
     const peers = peerList(camp.id, peerId);
-    r.set(peerId, { peerId, userId: me.id, name: me.username, at: Date.now(), queue: [] });
+    r.set(peerId, { peerId, userId: me.id, name: socialServer.shownName(me), at: Date.now(), queue: [] });
     // Quem já estava recebe o aviso pra criar a oferta pro novo.
     for (const p of peers) {
       broadcast('call-signal', { campaignId: camp.id, kind: 'join',
-        fromPeerId: peerId, fromUserId: me.id, fromName: me.username }, p.userId);
+        fromPeerId: peerId, fromUserId: me.id, fromName: socialServer.shownName(me) }, p.userId);
     }
     broadcast('call', { campaignId: camp.id });
     return { peerId, peers, iceServers: iceServers() };
@@ -119,7 +120,7 @@ function createLeva3(ctx) {
     const kind = ['offer', 'answer', 'ice', 'bye'].includes(body.kind) ? body.kind : null;
     if (!kind) return { error: 'Sinal inválido.', code: 400 };
     const msg = { campaignId: camp.id, kind, fromPeerId: from.peerId,
-      fromUserId: me.id, fromName: me.username,
+      fromUserId: me.id, fromName: socialServer.shownName(me),
       payload: body.payload == null ? null : body.payload };
     // Fila de reserva (poll) + empurrão SSE pro destinatário.
     to.queue.push(msg);
@@ -135,7 +136,7 @@ function createLeva3(ctx) {
       r.delete(p.peerId);
       for (const other of r.values()) {
         broadcast('call-signal', { campaignId: camp.id, kind: 'leave',
-          fromPeerId: p.peerId, fromUserId: me.id, fromName: me.username }, other.userId);
+          fromPeerId: p.peerId, fromUserId: me.id, fromName: socialServer.shownName(me) }, other.userId);
       }
     }
     broadcast('call', { campaignId: camp.id });
@@ -346,19 +347,109 @@ function createLeva3(ctx) {
         const c = state.campaigns.find(x => x.id === id);
         return c && ctx.mapServer.canAccess(c, me);
       }).slice(0, 20);
+    // Publicar na comunidade é escolha do criador (nunca automático):
+    // o formulário manda published; sem mandar, mantém o que estava.
+    const published = body.published !== undefined
+      ? !!body.published : !!(existing && existing.published);
     return { item: {
       id: existing ? existing.id : state.seq++,
       ownerId: me.id, kind, name,
       description: str(body.description, 4000),
       data, campaignIds,
+      published,
+      publishedAt: published
+        ? ((existing && existing.published && existing.publishedAt) || new Date().toISOString())
+        : null,
+      // Crédito ao criador original quando é cópia da comunidade:
+      // nasce na cópia e editar a cópia não apaga o crédito.
+      copiedFromId: existing ? (existing.copiedFromId || null) : null,
+      creditOwnerId: existing ? (existing.creditOwnerId || null) : null,
+      creditName: existing ? (existing.creditName || '') : '',
       createdAt: existing ? existing.createdAt : new Date().toISOString(),
       updatedAt: new Date().toISOString()
     } };
   }
   function homebrewView(state, me, item) {
     const owner = state.users.find(u => u.id === item.ownerId);
-    return Object.assign({}, item, { ownerName: owner ? owner.username : '',
+    const credit = item.creditOwnerId
+      ? state.users.find(u => u.id === item.creditOwnerId) : null;
+    return Object.assign({}, item, { ownerName: owner ? socialServer.shownName(owner) : '',
+      published: !!item.published,
+      // Crédito ao criador original: nome atual dele (nick incluso)
+      // se a conta existe; senão o nome guardado na hora da cópia.
+      creditName: credit ? socialServer.shownName(credit) : (item.creditName || ''),
       mine: item.ownerId === me.id });
+  }
+  // ---------- Comunidade de homebrew ----------
+  // Página pública dentro do site: só entra o que o criador escolheu
+  // publicar (published). Despublicar tira de lá na hora. Quem acha
+  // pode copiar pra própria Oficina (respeitando o limite de
+  // 10/categoria, com crédito ao criador original) ou usar direto
+  // na criação guiada. Não publicado não aparece nem na busca.
+  const hbNorm = s => String(s || '').toLowerCase().normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '');
+  function communityList(state, me, query, kind) {
+    ensureState(state);
+    const q = hbNorm(query).trim();
+    const items = state.homebrew
+      .filter(item => item.published && (!kind || item.kind === kind))
+      .filter(item => {
+        if (!q) return true;
+        const owner = state.users.find(u => u.id === item.ownerId);
+        const hay = hbNorm(item.name + ' ' + (item.description || '') + ' ' +
+          Object.values(item.data || {}).join(' ') + ' ' +
+          (owner ? socialServer.shownName(owner) + ' ' + owner.username : ''));
+        return q.split(/\s+/).every(word => hay.includes(word));
+      })
+      .sort((a, b) => String(b.publishedAt || b.updatedAt || '')
+        .localeCompare(String(a.publishedAt || a.updatedAt || '')))
+      .slice(0, 200)
+      .map(item => {
+        const view = homebrewView(state, me, item);
+        delete view.campaignIds; // comunidade não vaza com quem compartilhou
+        return view;
+      });
+    return { items, total: items.length,
+      limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) };
+  }
+  function copyFromCommunity(state, me, sourceId) {
+    ensureState(state);
+    const source = state.homebrew.find(x => x.id === Number(sourceId));
+    // Só publicado pode ser copiado; não publicado nem existe aqui
+    // (404 igual a inexistente, sem vazar que ele existe).
+    if (!source || !source.published) {
+      return { error: 'Homebrew não encontrado na comunidade.', code: 404 };
+    }
+    if (source.ownerId === me.id) {
+      return { error: 'Esse homebrew já é seu — ele já está na sua Oficina.', code: 400 };
+    }
+    const already = state.homebrew.find(x =>
+      x.ownerId === me.id && x.copiedFromId === source.id);
+    if (already) {
+      return { item: homebrewView(state, me, already), already: true,
+        limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) };
+    }
+    const limitErr = homebrewLimitError(state, me, source.kind, null);
+    if (limitErr) return limitErr;
+    const owner = state.users.find(u => u.id === source.ownerId);
+    let name = source.name;
+    const clash = state.homebrew.some(x => x.ownerId === me.id &&
+      x.kind === source.kind && x.name.toLowerCase() === name.toLowerCase());
+    if (clash) name = (name + ' (cópia)').slice(0, 80);
+    const now = new Date().toISOString();
+    const item = {
+      id: state.seq++, ownerId: me.id, kind: source.kind, name,
+      description: source.description || '',
+      data: JSON.parse(JSON.stringify(source.data || {})),
+      campaignIds: [], published: false, publishedAt: null,
+      copiedFromId: source.id,
+      creditOwnerId: source.ownerId,
+      creditName: owner ? socialServer.shownName(owner) : '',
+      createdAt: now, updatedAt: now
+    };
+    state.homebrew.push(item);
+    return { item: homebrewView(state, me, item), already: false,
+      limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) };
   }
   function homebrewList(state, me, campaignId) {
     ensureState(state);
@@ -536,6 +627,35 @@ function createLeva3(ctx) {
       broadcast('campaign', {});
       send(res, 200, { item: homebrewView(state, me, existing || r.item),
         limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) });
+      return true;
+    }
+    if (p === '/api/homebrew/community' && req.method === 'GET') {
+      const kind = HB_KINDS.includes(url.searchParams.get('kind'))
+        ? url.searchParams.get('kind') : '';
+      send(res, 200, communityList(state, me,
+        url.searchParams.get('q') || '', kind));
+      return true;
+    }
+    if (p === '/api/homebrew/publish' && req.method === 'POST') {
+      const item = state.homebrew.find(x => x.id === body.id && x.ownerId === me.id);
+      if (!item) {
+        send(res, 404, { error: 'Homebrew não encontrado (só o dono publica/despublica).' });
+        return true;
+      }
+      item.published = !!body.published;
+      item.publishedAt = item.published
+        ? (item.publishedAt || new Date().toISOString()) : null;
+      item.updatedAt = new Date().toISOString();
+      ctx.saveSoon();
+      broadcast('campaign', {});
+      send(res, 200, { item: homebrewView(state, me, item),
+        limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) });
+      return true;
+    }
+    if (p === '/api/homebrew/copy' && req.method === 'POST') {
+      const r = copyFromCommunity(state, me, body.id);
+      if (!r.error) { ctx.saveSoon(); broadcast('campaign', {}); }
+      send(res, r.error ? (r.code || 400) : 200, r);
       return true;
     }
     if (p === '/api/homebrew/delete' && req.method === 'POST') {

@@ -7,6 +7,7 @@
 // entram no feed nem no histórico sempre visível dos jogadores.
 'use strict';
 const mapServer = require('./map-server');
+const socialServer = require('./social-server');
 
 const LIMITS = { notes: 200, npcs: 200, secretRolls: 200, initiative: 100,
   encounters: 100, encounterEntries: 50, encounterParty: 12, encounterCreatures: 100 };
@@ -85,7 +86,7 @@ function partySummary(campaign, characters, users) {
       const owner = (users || []).find(u => u.id === ch.ownerId);
       return {
         id: ch.id, name: ch.name, ownerId: ch.ownerId,
-        ownerName: owner ? owner.username : '',
+        ownerName: owner ? socialServer.shownName(owner) : '',
         className: ch.className, subclass: ch.subclass || '',
         species: ch.species || '', level: ch.level,
         hpCurrent: ch.hpCurrent, hpMax: ch.hpMax, hpTemp: ch.hpTemp || 0,

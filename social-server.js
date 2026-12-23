@@ -1,15 +1,47 @@
 // CODEX — Perfil e conversas privadas: cada conta tem um perfil
-// (nome de exibição, foto/avatar e bio curta), perfis conversam 1x1
+// (nome de exibição, nick estilizado com letras especiais Unicode,
+// foto/avatar e bio curta), perfis conversam 1x1
 // e criam grupos de amizade. Segurança no servidor: só participantes
 // leem/enviam numa conversa — nem o ADM entra numa conversa alheia
 // (mesma regra da anotação privada e do sussurro).
 'use strict';
 
 const LIMITS = {
-  displayName: 60, bio: 300, groupName: 80, message: 2000,
+  displayName: 60, nick: 40, bio: 300, groupName: 80, message: 2000,
   groupMembers: 50, messagesPerChat: 1000, searchResults: 50
 };
 const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+// Nick estilizado: letras especiais Unicode são bem-vindas (negrito
+// matemático, gótico, script, bolha, quadrado...), mas sem truque de
+// layout — fora caracteres de controle, bidi/zero-width (que invertem
+// ou escondem texto), quebras de linha e pilha de acentos combinantes
+// (zalgo estoura a linha dos outros). Limite de 40 caracteres
+// visíveis (code points, sem contar os combinantes de acento).
+function sanitizeNick(v) {
+  let s = String(v == null ? '' : v)
+    .replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // No máximo 2 combinantes seguidos (acento + riscado, por exemplo).
+  s = s.replace(/([\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u0610-\u061A\u064B-\u065F\u20D0-\u20F0\uFE20-\uFE2F]{2})[\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u0610-\u061A\u064B-\u065F\u20D0-\u20F0\uFE20-\uFE2F]+/g, '$1');
+  const out = [];
+  let visible = 0;
+  for (const ch of s) {
+    const combining = /[\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u0610-\u061A\u064B-\u065F\u20D0-\u20F0\uFE20-\uFE2F]/.test(ch);
+    if (!combining) {
+      if (visible >= LIMITS.nick) break;
+      visible++;
+    } else if (!out.length) continue; // combinante solto no começo some
+    out.push(ch);
+  }
+  return out.join('').trim();
+}
+// Nome que aparece pros outros: nick estilizado se tiver, senão o
+// nome de exibição, senão o @login.
+function shownName(user) {
+  const p = ensureProfile(user);
+  return p.nick || p.displayName || user.username;
+}
 const imageIdOk = v => /^img_[a-zA-Z0-9_-]{6,64}$/.test(String(v || ''));
 const err = (code, error) => ({ error, code });
 // Molduras/auras do avatar: escolhidas no perfil, aparecem em todo
@@ -56,6 +88,7 @@ function ensureProfile(user) {
   if (!user.profile || typeof user.profile !== 'object') user.profile = {};
   const p = user.profile;
   p.displayName = str(p.displayName, LIMITS.displayName);
+  p.nick = sanitizeNick(p.nick);
   p.bio = str(p.bio, LIMITS.bio);
   p.avatarId = imageIdOk(p.avatarId) ? p.avatarId : '';
   p.frame = frameOk(p.frame, user);
@@ -68,7 +101,7 @@ function publicProfile(user, isOnline) {
   const p = ensureProfile(user);
   return {
     id: user.id, username: user.username,
-    displayName: p.displayName || user.username,
+    displayName: p.displayName || user.username, nick: p.nick,
     bio: p.bio, avatarId: p.avatarId, frame: p.frame,
     avatarUrl: p.avatarId ? '/api/image/' + p.avatarId : '',
     discord: p.discord
@@ -80,20 +113,23 @@ function publicProfile(user, isOnline) {
 function updateProfile(user, body) {
   const p = ensureProfile(user);
   if (body.displayName !== undefined) p.displayName = str(body.displayName, LIMITS.displayName);
+  if (body.nick !== undefined) p.nick = sanitizeNick(body.nick);
   if (body.bio !== undefined) p.bio = str(body.bio, LIMITS.bio);
   if (body.frame !== undefined) p.frame = frameOk(body.frame, user);
   return p;
 }
 function searchUsers(state, me, query, isOnline) {
   const q = str(query, 80).toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
   return state.users
     .filter(u => u.id !== me.id)
     .filter(u => {
       if (!q) return true;
       const p = ensureProfile(u);
-      const hay = (u.username + ' ' + p.displayName + ' ' + p.bio)
-        .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      // NFKD destila as letras especiais do nick (𝐏𝐫𝐨 -> Pro,
+      // Ⓐ -> A) pra busca pelo nome comum continuar achando.
+      const hay = (u.username + ' ' + p.displayName + ' ' + p.nick + ' ' + p.bio)
+        .toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
       return hay.includes(q);
     })
     .sort((a, b) => {
@@ -120,14 +156,14 @@ function chatTitle(state, chat, me) {
   if (chat.kind === 'group') return chat.name || 'Grupo de amizade';
   const otherId = chat.memberIds.find(id => id !== me.id);
   const other = state.users.find(u => u.id === otherId);
-  return other ? publicProfile(other).displayName : 'Conversa';
+  return other ? shownName(other) : 'Conversa';
 }
 function messageView(state, m, isOnline) {
   const author = state.users.find(u => u.id === m.ownerId);
   return {
     id: m.id, ownerId: m.ownerId, text: m.text, at: m.at,
     author: author ? publicProfile(author, isOnline)
-      : { id: m.ownerId, username: '?', displayName: 'Conta apagada', bio: '', avatarId: '', avatarUrl: '', frame: '', discord: null, online: false }
+      : { id: m.ownerId, username: '?', displayName: 'Conta apagada', nick: '', bio: '', avatarId: '', avatarUrl: '', frame: '', discord: null, online: false }
   };
 }
 function chatSummary(state, chat, me, isOnline) {
@@ -297,7 +333,7 @@ function purgeUser(state, userId) {
 }
 
 module.exports = {
-  LIMITS, FRAMES, ADMIN_FRAMES, ensureState, ensureProfile, publicProfile, updateProfile,
+  LIMITS, FRAMES, ADMIN_FRAMES, sanitizeNick, shownName, ensureState, ensureProfile, publicProfile, updateProfile,
   searchUsers, listChats, getMessages, createDirect, createGroup,
   sendMessage, markRead, groupAction, avatarReferenced, purgeUser
 };
