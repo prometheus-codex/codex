@@ -885,6 +885,34 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
   #diceTray .free button{min-height:44px}
   #trayMacros .muted{font-size:13px}
 }
+
+/* Bandeja bem compacta (pedido seguinte): resultado ainda legível e
+   botões principais com 38px+ de toque; macros viram chips baixos. */
+#diceTray{border-top-width:3px}
+#diceTray .inner{padding:5px 10px;gap:8px}
+#trayBurst{width:72px;height:60px}
+#trayTotal{font-size:34px;inset:4px}
+#trayPow{font-size:22px;right:-9px}
+#trayLabel{font-size:17px;padding:0 8px}
+#trayDetail{font-size:13px;margin-top:2px}
+#diceTray .modes button{font-size:14px;padding:4px 9px 3px;min-height:38px}
+#diceTray .free input{width:84px;padding:4px 7px;min-height:38px}
+#diceTray .free button{padding:4px 12px 3px;min-height:38px}
+#trayMacros{gap:5px;padding-top:4px}
+.macro-title{font-size:14px}
+.macro-chip{font-size:13px;padding:2px 8px 1px;min-height:30px}
+@media(max-width:640px){
+  #diceTray .inner{gap:5px;padding:4px 7px}
+  #trayBurst{width:54px;height:46px}
+  #trayTotal{font-size:25px;inset:3px}
+  #trayPow{font-size:18px;right:-7px}
+  #trayLabel{font-size:15px;padding:0 7px}
+  #trayDetail{font-size:12px;margin-top:1px}
+  #diceTray .modes button{font-size:13px;padding:4px 4px 3px;min-height:38px}
+  #diceTray .free input{min-height:38px;padding:4px 7px}
+  #diceTray .free button{min-height:38px;padding:4px 11px 3px}
+  #trayMacros .muted{font-size:12px}
+}
 </style>
 </head>
 <body>
