@@ -13,7 +13,7 @@ const fmt = n => (n >= 0 ? '+' : '') + n;
 window.portraitSrc = c => c && c.portraitId ? '/api/image/' + c.portraitId : (c && c.portrait) || '';
 window.portraitImg = (c, cls) => {
   const src = portraitSrc(c);
-  return src ? `<img class="${cls || 'portrait-img'}" src="${esc(src)}" alt="Retrato de ${esc(c.name)}">`
+  return src ? `<img class="${cls || 'portrait-img'}" src="${esc(src)}" alt="Retrato de ${esc(c.name)}" loading="lazy" decoding="async">`
     : `<span class="${cls || 'portrait-img'} portrait-initial" aria-hidden="true">${esc((c.name || '?').slice(0, 1).toUpperCase())}</span>`;
 };
 // Botão 📣 apresentar (pop-up pra mesa): HTML vem de present.js;
@@ -144,6 +144,43 @@ async function auth(kind) {
   } catch (e) { $('authErr').textContent = e.message; }
 }
 $('loginBtn').onclick = () => auth('login');
+// Enter entra direto (celular: botão "ir" do teclado; PC: Enter).
+['authUser', 'authPass'].forEach(id => $(id).addEventListener('keydown', e => {
+  if (e.key === 'Enter') auth('login');
+}));
+// Atalhos de teclado (PC): Ctrl/Cmd+K busca na Biblioteca,
+// Alt+1..5 troca de aba. Não rouba tecla de quem está digitando.
+document.addEventListener('keydown', e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    const b = document.querySelector('.tabs button[data-tab="library"]');
+    if (b && !$('app').classList.contains('hidden')) { b.click(); setTimeout(() => $('libSearch').focus(), 60); }
+    return;
+  }
+  if (e.altKey && !typing && /^[1-5]$/.test(e.key) && !$('app').classList.contains('hidden')) {
+    const btns = [...document.querySelectorAll('.tabs button')].filter(b => !b.classList.contains('hidden'));
+    const b = btns[Number(e.key) - 1];
+    if (b) { e.preventDefault(); b.click(); }
+  }
+});
+// Detalhes completos das classes (83 KB) sob demanda: não pesam na
+// abertura/login; entram na Biblioteca, no avanço de nível ou em
+// segundo plano quando o aparelho está ocioso depois de logar.
+let classDetailsPromise = null;
+window.loadClassDetails = () => {
+  if (typeof CLASS_DETAILS !== 'undefined') return Promise.resolve();
+  if (!classDetailsPromise) classDetailsPromise = new Promise(res => {
+    const sc = document.createElement('script');
+    sc.src = 'class-details.js'; sc.onload = res; sc.onerror = res;
+    document.head.appendChild(sc);
+  }).then(() => { // índice de busca passa a achar habilidade de classe
+    if (typeof LIB !== 'undefined') LIB.forEach(e => {
+      if (e.cat === 'Classe' || e.cat === 'Subclasse') { e._ix = null; libIndex(e); }
+    });
+  });
+  return classDetailsPromise;
+};
 $('registerBtn').onclick = () => auth('register');
 $('logoutBtn').onclick = async () => { await api('/api/logout', {}); location.reload(); };
 
@@ -159,7 +196,10 @@ async function showApp() {
   // recarregar a página nem redesenhar a lista — ver startAdminPresence.
   if (me.isAdmin) startAdminPresence();
   await refresh();
-  renderLibrary('');
+  // Biblioteca só renderiza quando aberta (antes renderizava escondida
+  // a cada login). Detalhes de classe entram com o aparelho ocioso.
+  const idle = window.requestIdleCallback || (fn => setTimeout(fn, 2500));
+  idle(() => loadClassDetails(), { timeout: 6000 });
 }
 async function refresh() {
   const c = await api('/api/characters'); characters = c.characters;
@@ -870,8 +910,9 @@ window.luConfirm = async () => {
       + (notes.length ? ' Entrou: ' + notes.join('; ') + '.' : ''));
   } catch (e) { alert(e.message); }
 };
-window.levelUp = () => {
+window.levelUp = async () => {
   if (current.level >= 20) return alert('Nível máximo (20).');
+  await loadClassDetails();
   LU = luPlan(current);
   luRender();
 };
@@ -1666,7 +1707,7 @@ LIB.forEach(libIndex);
 let libDataPromise = null;
 function loadLibData() {
   if (libDataPromise) return libDataPromise;
-  const files = ['libdata-spells.js', 'libdata-monsters.js', 'libdata-items.js', 'libdata-extra.js'];
+  const files = ['libdata-spells.js', 'libdata-monsters.js', 'libdata-items.js', 'libdata-extra.js', 'class-details.js'];
   libDataPromise = Promise.all(files.map(f => new Promise(res => {
     const s = document.createElement('script'); s.src = f; s.onload = res; s.onerror = res; document.head.appendChild(s);
   }))).then(() => {
@@ -1684,6 +1725,7 @@ function loadLibData() {
       byKey.set(key, e); LIB.push(e);
     });
     window.LIBDATA = [];
+    LIB.forEach(e => { if (e.cat === 'Classe' || e.cat === 'Subclasse') { e._ix = null; libIndex(e); } });
   });
   return libDataPromise;
 }
@@ -1751,7 +1793,8 @@ function monsterPowerBand(e) {
 
 // ---------- Página completa da classe (Biblioteca → Classes) ----------
 let libDetail = null; // {cls, sub} quando uma classe está aberta para leitura
-window.openClassDetail = (cls, sub) => { libDetail = { cls, sub: sub || '' }; renderLibrary(''); 
+window.openClassDetail = async (cls, sub) => { await loadClassDetails();
+  libDetail = { cls, sub: sub || '' }; renderLibrary('');
   const el = $('libResults'); if (el) el.scrollIntoView({ block: 'start' }); };
 window.closeClassDetail = () => { libDetail = null; renderLibrary($('libSearch').value.trim()); };
 function classDetailHtml(clsPt, focusSub) {
@@ -1761,7 +1804,7 @@ function classDetailHtml(clsPt, focusSub) {
   const fake = { abilities: { str:16, dex:16, con:16, int:16, wis:16, cha:16 } };
   const subs = LIB.filter(e => e.cat === 'Subclasse' && e.parent === clsPt);
   const subLevels = [...new Set(subs.flatMap(su => {
-    const sd = SUBCLASS_DETAILS[clsPt + '|' + su.pt];
+    const sd = (typeof SUBCLASS_DETAILS !== 'undefined' && SUBCLASS_DETAILS[clsPt + '|' + su.pt]) || null;
     return sd ? Object.keys(sd.features).map(Number) : [];
   }))].sort((a, b) => a - b);
   const fact = (k, v) => v ? `<div class="stat" style="cursor:default;text-align:left"><span>${esc(k)}</span><b style="font-size:17px;font-family:inherit">${esc(v)}</b></div>` : '';
@@ -1820,7 +1863,7 @@ function classDetailHtml(clsPt, focusSub) {
   // Subclasses com todas as habilidades
   html += '<h3>Subclasses</h3>';
   html += subs.map(su => {
-    const sd = SUBCLASS_DETAILS[clsPt + '|' + su.pt] || { overview: su.summary, spells: '', features: {} };
+    const sd = (typeof SUBCLASS_DETAILS !== 'undefined' && SUBCLASS_DETAILS[clsPt + '|' + su.pt]) || { overview: su.summary, spells: '', features: {} };
     const lvls = Object.keys(sd.features).sort((a, b) => a - b);
     return `<details class="libsub" ${focusSub === su.pt ? 'open' : ''}>
       <summary><b>${esc(su.pt)}</b> <span class="muted">(${esc(su.en)})</span></summary>
