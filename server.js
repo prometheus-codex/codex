@@ -27,22 +27,57 @@ const imageStore = createImageStore(() => pgPool, DATA_FILE);
 const gmUnlocks = new Map(); // token -> { userId, campaignId, expires }
 const gmUnlockAttempts = new Map(); // userId:campaignId -> [timestamps]
 const GM_UNLOCK_MS = 60 * 60 * 1000; // 1 hora de inatividade
-// Presença (só a aba ADM vê): último acesso de cada usuário, gravado na
-// conta (lastSeenAt). Online = mexeu no site nos últimos 2 minutos e
-// ainda tem sessão (logout derruba na hora).
-const PRESENCE_ONLINE_MS = 2 * 60 * 1000;
+// Presença (só a aba ADM vê): último sinal de cada usuário, gravado na
+// conta (lastSeenAt). O cliente logado manda heartbeat leve a cada ~8s
+// com a aba aberta/visível; online = sinal nos últimos 25s e sessão viva
+// (logout derruba na hora; fechar a aba avisa e apaga em ~9s). A aba ADM
+// recebe as mudanças na hora por SSE (só a luzinha, sem recarregar).
+const PRESENCE_ONLINE_MS = Number(process.env.PRESENCE_ONLINE_MS) || 25 * 1000;
 let presenceSavedAt = 0;
-function touchActivity(user) {
+const presenceStreams = new Set(); // respostas SSE da aba ADM
+let presenceSignature = '';
+function presenceSnapshot() {
+  const now = Date.now();
+  const users = state.users.map(u => ({
+    id: u.id,
+    online: !!(u.lastSeenAt && now - u.lastSeenAt <= PRESENCE_ONLINE_MS &&
+      state.sessions.some(x => x.userId === u.id)),
+    lastSeenAt: u.lastSeenAt || null
+  }));
+  return { users, serverTime: now, online: users.filter(u => u.online).length };
+}
+// Empurra o retrato da presença pras abas ADM abertas, só quando quem
+// está online muda (entrou/saiu) — tráfego quase zero no plano grátis.
+function broadcastPresence() {
+  const snap = presenceSnapshot();
+  const sig = snap.users.filter(u => u.online).map(u => u.id).join(',');
+  if (sig === presenceSignature) return;
+  presenceSignature = sig;
+  const payload = 'event: presence\ndata: ' + JSON.stringify(snap) + '\n\n';
+  for (const res of presenceStreams) { try { res.write(payload); } catch (e) { presenceStreams.delete(res); } }
+}
+// Varredura leve: percebe quem parou de mandar sinal (fechou sem avisar,
+// caiu a rede) e apaga a luzinha sem ninguém precisar recarregar.
+setInterval(broadcastPresence, 2000).unref();
+function touchPresence(user) {
   if (!user) return;
   const now = Date.now();
   user.lastSeenAt = now;
-  // Atividade em qualquer parte do site renova o escudo desbloqueado.
-  for (const u of gmUnlocks.values()) {
-    if (u.userId === user.id) u.expires = now + GM_UNLOCK_MS;
-  }
   // Grava o último acesso no máximo 1x/min (não salva o estado a cada
   // heartbeat); o valor em memória já vale pra aba ADM na hora.
   if (now - presenceSavedAt > 60 * 1000) { presenceSavedAt = now; saveSoon(); }
+  broadcastPresence();
+}
+function touchActivity(user) {
+  if (!user) return;
+  touchPresence(user);
+  // Atividade em qualquer parte do site renova o escudo desbloqueado.
+  // Heartbeat de aba aberta sem interação NÃO passa por aqui: presença
+  // acesa não segura o escudo (ele tranca após 1h sem mexer).
+  const now = Date.now();
+  for (const u of gmUnlocks.values()) {
+    if (u.userId === user.id) u.expires = now + GM_UNLOCK_MS;
+  }
 }
 // Polls automáticos (histórico, mapa, apresentação, revelado, encontro,
 // anotações, imagens) NÃO contam como "mexer no site": aba aberta e
@@ -54,6 +89,7 @@ function isAutoPoll(p, method) {
     p === '/api/campaign-map' || p === '/api/gm/revealed' ||
     p === '/api/gm/encounter' || p === '/api/campaign-notes' ||
     p === '/api/admin/users' || p === '/api/admin/campaigns' ||
+    p === '/api/admin/presence' || p === '/api/admin/presence/stream' ||
     p.startsWith('/api/map-image/') || p.startsWith('/api/image/');
 }
 function gmShieldLocked(camp, user, token) {
@@ -475,7 +511,8 @@ async function handle(req, res) {
   }
   const body = req.method === 'POST' ? await readBody(req) : {};
   const me = userFromReq(req);
-  if (me && p !== '/api/logout' && !isAutoPoll(p, req.method)) touchActivity(me);
+  if (me && p !== '/api/logout' && p !== '/api/presence/heartbeat' &&
+    !isAutoPoll(p, req.method)) touchActivity(me);
   const needAuth = () => { if (!me) { send(res, 401, { error: 'Faça login.' }); return true; } return false; };
 
   if (p === '/api/register' && req.method === 'POST') {
@@ -488,7 +525,7 @@ async function handle(req, res) {
     const bornAdmin = !hasAdmin() && name.toLowerCase() === adminUsername().toLowerCase();
     const u = makeUser(name, password, bornAdmin); state.users.push(u);
     if (bornAdmin) console.log('Conta admin criada pelo cadastro: ' + u.username);
-    const token = newSession(u.id); saveSoon();
+    const token = newSession(u.id); saveSoon(); broadcastPresence();
     return send(res, 200, { username: u.username, isAdmin: u.isAdmin }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/login' && req.method === 'POST') {
@@ -501,22 +538,53 @@ async function handle(req, res) {
       console.log('Conta existente promovida a admin no login (senha mantida): ' + u.username);
     }
     touchActivity(u);
-    const token = newSession(u.id); saveSoon();
+    const token = newSession(u.id); saveSoon(); broadcastPresence();
     return send(res, 200, { username: u.username, isAdmin: u.isAdmin }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
-  if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); saveSoon(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'codex_session=; Path=/; Max-Age=0' }); }
+  if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); saveSoon(); broadcastPresence(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'codex_session=; Path=/; Max-Age=0' }); }
   if (p === '/api/me') return send(res, 200, me ? { username: me.username, isAdmin: me.isAdmin } : { username: null });
-  // Heartbeat de presença: o cliente logado manda a cada ~25s SÓ se
-  // houve interação recente e a aba está visível. Renova presença e
-  // escudo; sem interação, nada é enviado e os dois vencem sozinhos.
+  // Heartbeat de presença: o cliente logado manda a cada ~8s com a aba
+  // aberta/visível — é o "estou aqui dentro" que acende a luzinha na aba
+  // ADM. Só renova o Escudo do mestre se houve interação recente
+  // (active:true); aba aberta e parada mantém a luz, não o escudo.
+  // Ao fechar/esconder a aba o cliente avisa (away:true): a luz apaga
+  // em ~9s — tempo de outra aba/aparelho dele mandar o próximo sinal
+  // se ainda estiver dentro; se fechou de vez, some rápido.
   if (p === '/api/presence/heartbeat' && req.method === 'POST') {
     if (!me) return send(res, 401, { error: 'Faça login.' });
-    if (body.active !== false) touchActivity(me);
+    if (body.away) {
+      const grace = Math.min(9000, PRESENCE_ONLINE_MS * 0.36);
+      me.lastSeenAt = Math.min(me.lastSeenAt || 0, Date.now() - PRESENCE_ONLINE_MS + grace);
+      broadcastPresence();
+    } else if (body.active) touchActivity(me);
+    else touchPresence(me);
     return send(res, 200, { ok: true, serverTime: Date.now() });
   }
 
   if (needAuth()) return;
 
+  // Presença em tempo quase real pra aba ADM: retrato leve (só id, luz
+  // e último sinal) e fluxo SSE que empurra a mudança na hora em que
+  // alguém entra/sai — sem recarregar a página nem redesenhar a lista.
+  // Só a conta admin; o resto leva 403.
+  if (p === '/api/admin/presence' && req.method === 'GET') {
+    if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
+    return send(res, 200, presenceSnapshot());
+  }
+  if (p === '/api/admin/presence/stream' && req.method === 'GET') {
+    if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache', 'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no' });
+    presenceStreams.add(res);
+    const snap = presenceSnapshot();
+    presenceSignature = snap.users.filter(u => u.online).map(u => u.id).join(',');
+    res.write('event: presence\ndata: ' + JSON.stringify(snap) + '\n\n');
+    const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch (e) { clearInterval(ping); } }, 25000);
+    ping.unref();
+    req.on('close', () => { clearInterval(ping); presenceStreams.delete(res); });
+    return;
+  }
   // ---------- Aba do ADM: todos os usuários e suas fichas ----------
   // Só a conta admin recebe isto; jogador/mestre comum leva 403 e nem
   // fica sabendo que a aba existe (o botão também só aparece pro admin).
