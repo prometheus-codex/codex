@@ -142,6 +142,9 @@ function chatSummary(state, chat, me, isOnline) {
       .filter(Boolean)
       .map(u => publicProfile(u, isOnline)),
     unread: unreadCount(chat, me),
+    // Só o MEU marco de leitura (pra desenhar o divisor "novas
+    // mensagens" no chat); o dos outros participantes não sai daqui.
+    readAt: Number(chat.readAt[me.id]) || 0,
     lastMessage: last ? messageView(state, last, isOnline) : null,
     createdAt: chat.createdAt, updatedAt: chat.updatedAt
   };
