@@ -265,13 +265,22 @@ recebe do servidor o que foi publicado — tópico oculto não vaza, nem o
 título. Segurança em `world-server.js` + rotas `/api/world` e
 `/api/world-image` (só dono/admin edita).
 
-**📣 Apresentar imagem pra mesa**: na sala da campanha o mestre envia uma
-imagem (upload comprimido no aparelho, hospedado no servidor) com
-título/legenda opcionais, ou apresenta uma já hospedada (imagem de
-tópico do World Building, imagem de monstro do bestiário) — aparece um
-**pop-up na tela de todos os jogadores da campanha**, com fechar e
-minimizar locais (não afeta os outros). Só o mestre envia e só ele tira
-do ar (`/api/present`; o cliente confere a cada 4s).
+**📣 Apresentar imagem pra mesa**: botão 📣 em toda imagem salva do
+mestre — NPC simplificado (que agora também guarda imagem própria,
+com envio/troca/remoção no cartão do Escudo) e ficha completa de NPC,
+lugar/personagem do World Building (cartão e editor), monstro do
+bestiário (miniatura e ficha), fundo/canal do mapa e prévia de mapa
+IA, token, handout e ficha do grupo — além do upload livre na sala da
+campanha. **Jogador também apresenta**: botão na lista de personagens,
+na ficha, na sala da campanha e no token pra mostrar a imagem do
+**próprio personagem ligado** à campanha (se estiver em várias,
+escolhe a mesa). Aparece um **pop-up na tela de todos da campanha**,
+com título/legenda (descrição pública/classe conforme a origem),
+fechar e minimizar locais (não afeta os outros). Segurança no
+servidor (`/api/present`; cliente confere a cada 4s): mestre só
+apresenta imagem que ele pode ver; jogador só o retrato do personagem
+dele ligado àquela campanha (upload arbitrário e imagem alheia/oculta
+são recusados); tirar do ar é de quem enviou ou do mestre.
 
 **Aba ADM**: além de usuários e fichas, separa **todas as campanhas
 criadas no site** (`/api/admin/campaigns`, só ADM). A aba Campanhas do

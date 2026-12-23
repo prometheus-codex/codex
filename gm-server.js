@@ -136,6 +136,7 @@ function revealedView(campaign) {
     .map(n => ({ id: n.id, title: n.title, text: n.text, revealedAt: n.revealedAt || null }));
   const npcs = campaign.gmNpcs.filter(n => n.revealed).map(n => ({
     id: n.id, name: n.name, description: n.publicNotes || '',
+    imageId: n.imageId || '',
     status: n.hpCurrent <= 0 ? 'caído' : n.hpCurrent < n.hpMax ? 'ferido' : 'ileso',
     revealedAt: n.revealedAt || null
   }));
@@ -200,6 +201,9 @@ function sanitizeNpc(input, existing) {
     damageExpr: str(input && input.damageExpr != null ? input.damageExpr : base.damageExpr, 40) || '1d6',
     notes: str(input && input.notes != null ? input.notes : base.notes, 20000),
     publicNotes: str(input && input.publicNotes != null ? input.publicNotes : base.publicNotes, 4000),
+    // Imagem salva do NPC: só muda pela rota do escudo (upload), nunca
+    // por texto vindo do cliente ao salvar o cartão.
+    imageId: /^img_[a-zA-Z0-9_-]{6,64}$/.test(String(base.imageId || '')) ? base.imageId : '',
     revealed: !!base.revealed,
     revealedAt: base.revealedAt || null,
     createdAt: base.createdAt || new Date().toISOString(),

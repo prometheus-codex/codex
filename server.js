@@ -231,6 +231,7 @@ function imageReferenced(imageId) {
     state.campaigns.some(camp => {
       gmServer.ensureGm(camp);
       return Object.values(camp.gmMonsterImages).includes(imageId) ||
+        (camp.gmNpcs || []).some(x => x.imageId === imageId) ||
         (camp.gmNpcSheets || []).some(x => x.portraitId === imageId) ||
         worldServer.ensureWorld(camp).worldTopics.some(t => t.imageId === imageId) ||
         leva2Server.ensure(camp).handouts.some(h => h.imageId === imageId) ||
@@ -267,9 +268,17 @@ function canSeeImage(meta, user) {
   // Handout privado: imagem só pro destinatário e pro mestre/admin.
   if (state.campaigns.some(camp => leva2Server.ensure(camp).handouts.some(h =>
       h.imageId === meta.id && (h.targetUserId === user.id || mapServer.isOwner(camp, user))))) return true;
-  // Retrato de ficha de NPC da pasta: só o mestre/admin da campanha.
-  if (state.campaigns.some(camp => mapServer.isOwner(camp, user) &&
-      (gmServer.ensureGm(camp), camp.gmNpcSheets.some(x => x.portraitId === meta.id)))) return true;
+  // Imagens salvas do mestre (monstro, NPC simplificado/completo):
+  // mestre/admin vê; NPC simplificado revelado mostra a imagem ao grupo.
+  if (state.campaigns.some(camp => {
+    gmServer.ensureGm(camp);
+    if (mapServer.isOwner(camp, user) &&
+        (Object.values(camp.gmMonsterImages).includes(meta.id) ||
+         camp.gmNpcs.some(x => x.imageId === meta.id) ||
+         camp.gmNpcSheets.some(x => x.portraitId === meta.id))) return true;
+    return mapServer.canAccess(camp, user) &&
+      camp.gmNpcs.some(x => x.imageId === meta.id && x.revealed);
+  })) return true;
   return state.characters.some(c => c.portraitId === meta.id &&
     (c.campaignIds || []).some(id => {
       const camp = state.campaigns.find(x => x.id === id);
@@ -870,14 +879,20 @@ async function handle(req, res) {
     return send(res, 200, { imageId: ref.id });
   }
   // ---------- Apresentar imagem pra mesa (pop-up) ----------
-  // Só o mestre envia (upload ou imagem já hospedada que ele pode ver);
-  // todo jogador da campanha recebe e pode fechar/minimizar na própria
-  // tela (isso é local, não afeta os outros). Tirar do ar é do mestre.
+  // Mestre: upload ou qualquer imagem salva que ele pode ver (NPC,
+  // lugar/world, monstro, mapa, handout, ficha do grupo). Jogador:
+  // só a imagem do PRÓPRIO personagem ligado a esta campanha — posse
+  // conferida aqui, nunca só escondendo botão. Todos da campanha
+  // recebem e fecham/minimizam na própria tela (local). Tirar do ar:
+  // quem enviou ou o mestre.
   if (p === '/api/present' && req.method === 'GET') {
     const presentations = state.campaigns
       .filter(camp => camp.presented && mapServer.canAccess(camp, me))
       .map(camp => ({ id: camp.presented.id, campaignId: camp.id, campaignName: camp.name,
-        isOwner: mapServer.isOwner(camp, me), imageId: camp.presented.imageId,
+        isOwner: mapServer.isOwner(camp, me),
+        canClear: mapServer.isOwner(camp, me) || camp.presented.senderId === me.id,
+        senderName: camp.presented.byName || '', kind: camp.presented.kind || '',
+        imageId: camp.presented.imageId,
         title: camp.presented.title || '', caption: camp.presented.caption || '',
         at: camp.presented.at }));
     return send(res, 200, { presentations });
@@ -885,16 +900,55 @@ async function handle(req, res) {
   if (p === '/api/present' && req.method === 'POST') {
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
-    if (!mapServer.isOwner(camp, me)) return send(res, 403, { error: 'Só o mestre apresenta imagem pra mesa.' });
+    const owner = mapServer.isOwner(camp, me);
     const previous = camp.presented || null;
     if (body.action === 'clear') {
+      if (previous && !owner && previous.senderId !== me.id) {
+        return send(res, 403, { error: 'Só quem enviou ou o mestre tira esta imagem do ar.' });
+      }
       camp.presented = null;
       saveSoon();
       if (previous && previous.uploaded) cleanupImage(previous.imageId);
       return send(res, 200, { ok: true, cleared: true });
     }
-    let imageId = '', uploaded = false;
-    if (body.image && body.image.dataUrl) {
+    let imageId = '', uploaded = false, kind = 'image';
+    let title = String(body.title || '').slice(0, 120);
+    let caption = String(body.caption || '').slice(0, 500);
+    const charCaption = c => [c.className, c.subclass, c.level ? 'nível ' + c.level : '',
+      c.species].filter(Boolean).join(' · ');
+    if (body.characterId != null && body.characterId !== '') {
+      // Personagem ligado: dono apresenta o seu; mestre, o do grupo.
+      const ch = state.characters.find(c => c.id === Number(body.characterId) &&
+        (c.campaignIds || []).includes(camp.id));
+      if (!ch || (!owner && ch.ownerId !== me.id)) {
+        return send(res, 403, { error: 'Você só pode mostrar a imagem do seu personagem ligado a esta campanha.' });
+      }
+      if (!ch.portraitId && ch.portrait) await migratePortrait(ch);
+      if (!ch.portraitId) return send(res, 400, { error: 'Este personagem ainda não tem foto pra mostrar.' });
+      imageId = ch.portraitId; kind = 'character';
+      if (!title) title = ch.name || 'Personagem';
+      if (!caption) caption = charCaption(ch);
+    } else if (body.npcSheetId != null && body.npcSheetId !== '') {
+      if (!owner) return send(res, 403, { error: 'Só o mestre apresenta NPC pra mesa.' });
+      gmServer.ensureGm(camp);
+      const sheet = camp.gmNpcSheets.find(x => x.id === Number(body.npcSheetId));
+      if (!sheet) return send(res, 404, { error: 'Ficha de NPC não encontrada.' });
+      if (!sheet.portraitId && sheet.portrait) await migratePortrait(sheet);
+      if (!sheet.portraitId) return send(res, 400, { error: 'Este NPC ainda não tem imagem pra mostrar.' });
+      imageId = sheet.portraitId; kind = 'npc-sheet';
+      if (!title) title = sheet.name || 'NPC';
+      if (!caption) caption = charCaption(sheet);
+    } else if (body.npcId != null && body.npcId !== '') {
+      if (!owner) return send(res, 403, { error: 'Só o mestre apresenta NPC pra mesa.' });
+      gmServer.ensureGm(camp);
+      const npc = camp.gmNpcs.find(x => x.id === String(body.npcId));
+      if (!npc) return send(res, 404, { error: 'NPC não encontrado.' });
+      if (!npc.imageId) return send(res, 400, { error: 'Este NPC ainda não tem imagem pra mostrar.' });
+      imageId = npc.imageId; kind = 'npc';
+      if (!title) title = npc.name || 'NPC';
+      if (!caption) caption = String(npc.publicNotes || '').slice(0, 500);
+    } else if (body.image && body.image.dataUrl) {
+      if (!owner) return send(res, 403, { error: 'Jogador só mostra a imagem do próprio personagem.' });
       const decoded = decodeDataUrl(body.image.dataUrl);
       if (!decoded || String(body.image.dataUrl).length > 2500000) {
         return send(res, 400, { error: 'Imagem inválida ou grande demais.' });
@@ -903,11 +957,21 @@ async function handle(req, res) {
       const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
         w: body.image.w || parsed.w || 1400, h: body.image.h || parsed.h || 900,
         name: body.image.name || 'Imagem apresentada', ownerId: me.id, source: 'present' });
-      imageId = ref.id; uploaded = true;
+      imageId = ref.id; uploaded = true; kind = 'upload';
     } else if (/^img_[a-zA-Z0-9_-]{6,64}$/.test(String(body.imageId || ''))) {
       const meta = await imageStore.get(body.imageId);
-      if (!meta || !canSeeImage(Object.assign({ id: body.imageId }, meta), me)) {
-        return send(res, 404, { error: 'Imagem não encontrada.' });
+      if (!meta) return send(res, 404, { error: 'Imagem não encontrada.' });
+      if (owner) {
+        if (!canSeeImage(Object.assign({ id: body.imageId }, meta), me)) {
+          return send(res, 404, { error: 'Imagem não encontrada.' });
+        }
+      } else {
+        // Jogador por imageId: só se for o retrato do personagem dele
+        // ligado a ESTA campanha (nada de imagem alheia/oculta).
+        const own = state.characters.some(c => c.ownerId === me.id &&
+          c.portraitId === body.imageId && (c.campaignIds || []).includes(camp.id));
+        if (!own) return send(res, 403, { error: 'Você só pode mostrar a imagem do seu personagem ligado a esta campanha.' });
+        kind = 'character';
       }
       imageId = body.imageId;
     } else {
@@ -915,14 +979,14 @@ async function handle(req, res) {
     }
     camp.presented = {
       id: 'pr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-      imageId, uploaded,
-      title: String(body.title || '').slice(0, 120),
-      caption: String(body.caption || '').slice(0, 500),
+      imageId, uploaded, kind, senderId: me.id,
+      title, caption,
       byName: me.username, at: new Date().toISOString()
     };
     saveSoon();
     if (previous && previous.uploaded && previous.imageId !== imageId) cleanupImage(previous.imageId);
-    return send(res, 200, { ok: true, presentation: camp.presented });
+    const pub = Object.assign({}, camp.presented); delete pub.senderId;
+    return send(res, 200, { ok: true, presentation: pub });
   }
   // ---------- Leva 2: mesa viva ----------
   // Música sincronizada, tabelas/tesouro, loja, handout privado e
@@ -987,7 +1051,10 @@ async function handle(req, res) {
       gmServer.ensureGm(camp);
       const imageIds = [...new Set([
         ...Object.values(camp.gmMonsterImages),
+        ...(camp.gmNpcs || []).map(x => x.imageId),
         ...(camp.gmNpcSheets || []).map(x => x.portraitId),
+        ...worldServer.ensureWorld(camp).worldTopics.map(t => t.imageId),
+        camp.presented && camp.presented.uploaded ? camp.presented.imageId : null,
         ...leva2Server.ensure(camp).handouts.filter(h => h.uploaded).map(h => h.imageId),
         ...mapServer.ensureChannels(camp).flatMap(ch => [
           ch.image && ch.image.id,
@@ -1237,9 +1304,49 @@ async function handle(req, res) {
       } else if (p === '/api/gm/notes') {
         r = body.action ? gmServer.noteAction(camp, body.action, body.id)
           : gmServer.saveNote(camp, body.note || body);
+      } else if (p === '/api/gm/npcs' && body.action === 'image') {
+        // Imagem do NPC simplificado (escudo desbloqueado): vale pro
+        // cartão, pro token e pro botão 📣 apresentar. Remover volta
+        // ao ícone; apresentar depois usa a imagem salva.
+        gmServer.ensureGm(camp);
+        const npc = camp.gmNpcs.find(x => x.id === String(body.id || ''));
+        if (!npc) return send(res, 404, { error: 'NPC não encontrado.' });
+        const previousId = npc.imageId || '';
+        let imageId = '';
+        if (body.image) {
+          const decoded = decodeDataUrl(body.image.dataUrl);
+          if (!decoded) return send(res, 400, { error: 'Imagem inválida (use WebP, JPEG ou PNG).' });
+          if (String(body.image.dataUrl).length > 600000) {
+            return send(res, 413, { error: 'Imagem grande demais mesmo comprimida. Tente uma menor.' });
+          }
+          const parsed = mapAi.parseImageSize(decoded.buffer) || {};
+          const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+            w: body.image.w || parsed.w || 512, h: body.image.h || parsed.h || 512,
+            name: body.image.name || ('NPC ' + npc.name),
+            ownerId: me.id, source: 'npc' });
+          imageId = ref.id;
+        }
+        npc.imageId = imageId;
+        npc.updatedAt = new Date().toISOString();
+        let updatedTokens = 0;
+        for (const ch of mapServer.ensureChannels(camp)) {
+          let touched = false;
+          for (const token of ch.tokens || []) {
+            if (token.npcId === npc.id && token.imageId !== imageId) {
+              token.imageId = imageId; updatedTokens++; touched = true;
+            }
+          }
+          if (touched) { ch.version++; ch.updatedAt = Date.now(); }
+        }
+        saveSoon();
+        if (previousId && previousId !== imageId) cleanupImage(previousId);
+        return send(res, 200, { ok: true, id: npc.id, imageId, updatedTokens });
       } else if (p === '/api/gm/npcs') {
+        const previousNpc = body.action === 'delete'
+          ? (gmServer.ensureGm(camp), camp.gmNpcs.find(x => x.id === String(body.id || ''))) : null;
         r = body.action ? gmServer.npcAction(camp, body.action, body.id, body.amount)
           : gmServer.saveNpc(camp, body.npc || body);
+        if (previousNpc && previousNpc.imageId && !r.error) cleanupImage(previousNpc.imageId);
       } else if (p === '/api/gm/monster-token') {
         // Bestiário: só o mestre (escudo desbloqueado) coloca monstro no mapa.
         const t = body.token || {};
@@ -1258,6 +1365,8 @@ async function handle(req, res) {
             monsterEn: String(t.monsterEn || '').slice(0, 80),
             imageId: (gmServer.ensureGm(camp), t.npcSheetId
               ? ((camp.gmNpcSheets.find(x => x.id === Number(t.npcSheetId)) || {}).portraitId || '')
+              : t.npcId
+              ? ((camp.gmNpcs.find(x => x.id === String(t.npcId)) || {}).imageId || '')
               : camp.gmMonsterImages[String(t.monsterEn || '').slice(0, 80)] || ''),
             npcId: String(t.npcId || '').slice(0, 40),
             npcSheetId: t.npcSheetId ? Number(t.npcSheetId) || null : null,
@@ -1989,6 +2098,7 @@ function exportCampaignData(camp, user) {
         initiativeBonus: n.initiativeBonus, attackName: n.attackName || '',
         attackBonus: n.attackBonus, damageExpr: n.damageExpr || '1d6',
         notes: n.notes || '', publicNotes: n.publicNotes || '',
+        imageId: n.imageId || '',
         revealed: !!n.revealed, revealedAt: n.revealedAt || null,
         createdAt: n.createdAt || null, updatedAt: n.updatedAt || null })),
       npcSheets: camp.gmNpcSheets.map(s => Object.assign(
@@ -2068,6 +2178,7 @@ async function importCampaignData(raw, user, gmPassword) {
   for (const n of npcsIn.slice(0, gmServer.LIMITS.npcs)) {
     const r = gmServer.saveNpc(camp, n || {});
     if (r.npc) {
+      if (n && n.imageId) r.npc.imageId = await keepImageRef(n.imageId, user);
       if (n && n.id) npcIdMap[String(n.id)] = r.npc.id;
       if (n && n.revealed) gmServer.npcAction(camp, 'reveal', r.npc.id);
     }
