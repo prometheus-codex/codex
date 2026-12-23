@@ -136,6 +136,60 @@ function applySpellStats(c) {
   c.spellSaveDc = 8 + atk;
   return c;
 }
+// ---------- Efeitos mecânicos dos talentos (espelho do registro do cliente) ----------
+const FEAT_ALIASES = { 'robustez':'Tough', 'duro na queda':'Tough', 'sortudo':'Lucky', 'habilidoso':'Skilled',
+  'alerta':'Alert', 'iniciado em magia':'Magic Initiate', 'atirador de elite':'Sharpshooter',
+  'mestre de armas pesadas':'Great Weapon Master', 'mestre em armas pesadas':'Great Weapon Master',
+  'conjurador de guerra':'War Caster', 'resiliente':'Resilient',
+  'alert':'Alert', 'magic initiate':'Magic Initiate', 'tough':'Tough', 'lucky':'Lucky', 'skilled':'Skilled',
+  'sharpshooter':'Sharpshooter', 'great weapon master':'Great Weapon Master', 'war caster':'War Caster', 'resilient':'Resilient' };
+const featNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s*\(.*\)\s*$/, '').trim();
+function hasFeat(c, en) {
+  return (c.feats || []).some(f => FEAT_ALIASES[featNorm(f)] === en);
+}
+// Aplica os efeitos derivados que moram nos números salvos da ficha.
+// Idempotente: pode rodar em toda leitura/escrita sem duplicar bônus.
+function applyFeatEffects(c) {
+  c.featState = (c.featState && typeof c.featState === 'object') ? c.featState : {};
+  const fs_ = c.featState;
+  // Alerta: iniciativa = Destreza + proficiência
+  c.initiative = mod((c.abilities || {}).dex || 10) + (hasFeat(c, 'Alert') ? (c.proficiencyBonus || profForLevel(c.level || 1)) : 0);
+  // Robustez/Duro na Queda: +2 PV por nível, rastreando o já aplicado
+  const toughTarget = hasFeat(c, 'Tough') ? 2 * (c.level || 1) : 0;
+  const toughApplied = fs_.toughApplied || 0;
+  if (toughTarget !== toughApplied) {
+    const diff = toughTarget - toughApplied;
+    c.hpMax = Math.max(1, (c.hpMax || 10) + diff);
+    if (diff > 0) c.hpCurrent = Math.min(c.hpMax, (c.hpCurrent || 0) + diff);
+    else c.hpCurrent = Math.min(c.hpCurrent || 0, c.hpMax);
+    fs_.toughApplied = toughTarget;
+  }
+  // Resiliente: proficiência na resistência escolhida
+  if (hasFeat(c, 'Resilient') && fs_.resilientAbility) {
+    c.saveProficiencies = c.saveProficiencies || {};
+    c.saveProficiencies[fs_.resilientAbility] = true;
+  }
+  // Habilidoso: perícias escolhidas viram proficiência (sem baixar expertise)
+  if (hasFeat(c, 'Skilled') && Array.isArray(fs_.skilledSkills)) {
+    c.skills = c.skills || {};
+    fs_.skilledSkills.slice(0, 3).forEach(n => { if (!c.skills[n]) c.skills[n] = 1; });
+  }
+  // Iniciado em Magia: marca Escudo Arcano/Shield como magia do talento
+  // quando nenhuma magia de 1º nível está marcada (caso do Aurelian).
+  if (hasFeat(c, 'Magic Initiate') && Array.isArray(c.spells)) {
+    const marked = c.spells.some(s => s.fromFeat && s.level === 1);
+    if (!marked) {
+      const shield = c.spells.find(s => s.level === 1 && ['escudo arcano', 'shield'].includes(featNorm(s.name)));
+      if (shield) { shield.fromFeat = 'Iniciado em Magia'; if (shield.freeUsed === undefined) shield.freeUsed = false; }
+    }
+  }
+  // Sortudo: contador nunca passa do máximo (proficiência)
+  if (typeof fs_.luckyUsed === 'number') {
+    const max = hasFeat(c, 'Lucky') ? (c.proficiencyBonus || 2) : 0;
+    fs_.luckyUsed = Math.max(0, Math.min(max, fs_.luckyUsed));
+  }
+  return c;
+}
 const HIT_DIE = { Bárbaro:12, Guerreiro:10, Paladino:10, Patrulheiro:10, Bardo:8, Clérigo:8, Druida:8, Monge:8, Ladino:8, Bruxo:8, Feiticeiro:6, Mago:6, Artífice:8 };
 function slotsFor(className, level) {
   const kind = CASTER[className]; if (!kind) return [];
@@ -252,7 +306,7 @@ async function handle(req, res) {
   if (p === '/api/characters' && req.method === 'GET') {
     // Normaliza fichas antigas (sem ataque de magia/CD ou sem marca de preparada)
     const mine = state.characters.filter(c => c.ownerId === me.id);
-    mine.forEach(c => { applySpellStats(c); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
+    mine.forEach(c => { applySpellStats(c); applyFeatEffects(c); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
     return send(res, 200, { characters: mine, limit: me.isAdmin ? null : 5 });
   }
   if (p === '/api/characters' && req.method === 'POST') {
@@ -281,13 +335,30 @@ async function handle(req, res) {
     const die = HIT_DIE[c.className] || 8;
     const gain = (body.mode === 'roll' ? 1 + Math.floor(Math.random() * die) : Math.floor(die / 2) + 1) + mod(c.abilities.con);
     c.level += 1; c.hpMax += Math.max(1, gain); c.hpCurrent += Math.max(1, gain);
+    const hpBeforeFeats = c.hpMax; applyFeatEffects(c); // Robustez: +2 PV neste nível
+    const featHpGain = c.hpMax - hpBeforeFeats;
     c.proficiencyBonus = profForLevel(c.level);
     applySpellStats(c); // ataque de magia/CD acompanham a proficiência (se automático)
     const oldUsed = {}; (c.spellSlots || []).forEach(s => oldUsed[s.level] = s.used);
     c.spellSlots = slotsFor(c.className, c.level).map(s => ({ ...s, used: Math.min(oldUsed[s.level] || 0, s.max) }));
-    c.levelHistory = (c.levelHistory || []).concat([{ level: c.level, hpGain: Math.max(1, gain), at: new Date().toISOString() }]);
+    c.levelHistory = (c.levelHistory || []).concat([{ level: c.level, hpGain: Math.max(1, gain) + featHpGain, at: new Date().toISOString() }]);
     saveSoon();
-    return send(res, 200, { character: c, hpGain: Math.max(1, gain) });
+    return send(res, 200, { character: c, hpGain: Math.max(1, gain) + featHpGain });
+  }
+  if (p === '/api/characters/rest' && req.method === 'POST') {
+    const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
+    if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
+    applyFeatEffects(c);
+    if (body.kind === 'long') {
+      c.hpCurrent = c.hpMax;
+      (c.spellSlots || []).forEach(s => s.used = 0);
+      (c.spells || []).forEach(s => { if (s.fromFeat) s.freeUsed = false; }); // uso gratuito do talento volta
+      c.featState = c.featState || {}; c.featState.luckyUsed = 0; // pontos de sorte voltam
+    } else if (CASTER[c.className] === 'pact') {
+      (c.spellSlots || []).forEach(s => s.used = 0); // espaços de pacto voltam no descanso curto
+    }
+    saveSoon();
+    return send(res, 200, { character: c });
   }
   if (p === '/api/campaigns' && req.method === 'GET') {
     return send(res, 200, { campaigns: state.campaigns.filter(c => c.ownerId === me.id) });
@@ -367,13 +438,15 @@ function sanitizeChar(d) {
     proficiencyBonus: num(d.proficiencyBonus, profForLevel(num(d.level, 1, 1, 20)), 0, 10),
     abilities: { str: num(ab.str, 10, 1, 30), dex: num(ab.dex, 10, 1, 30), con: num(ab.con, 10, 1, 30), int: num(ab.int, 10, 1, 30), wis: num(ab.wis, 10, 1, 30), cha: num(ab.cha, 10, 1, 30) },
     saveProficiencies: d.saveProficiencies || {}, skills: d.skills || {},
-    attacks: Array.isArray(d.attacks) ? d.attacks.slice(0, 30) : [],
+    attacks: Array.isArray(d.attacks) ? d.attacks.slice(0, 30).map(a => ({ ...a, kind: a.kind === 'ranged' || a.kind === 'melee' ? a.kind : undefined })) : [],
     // Magias conhecidas com marca de preparada; registros antigos sem a marca
     // contam como preparadas (comportamento anterior), truques sempre preparados.
     spells: Array.isArray(d.spells) ? d.spells.slice(0, 120).map((s, i) => ({
       id: String(s.id || 's' + i).slice(0, 40), name: String(s.name || 'Magia').slice(0, 80),
       level: num(s.level, 0, 0, 9),
       prepared: num(s.level, 0, 0, 9) === 0 ? true : s.prepared !== false,
+      fromFeat: s.fromFeat ? String(s.fromFeat).slice(0, 60) : undefined,
+      freeUsed: s.fromFeat ? !!s.freeUsed : undefined,
       notes: String(s.notes || '').slice(0, 200)
     })) : [],
     spellSlots: Array.isArray(d.spellSlots) ? d.spellSlots.slice(0, 9) : slotsFor(d.className, num(d.level, 1, 1, 20)),
@@ -385,9 +458,12 @@ function sanitizeChar(d) {
       : String(d.feats || '').split(',').map(f => f.trim()).filter(Boolean).slice(0, 40),
     inventory: Array.isArray(d.inventory) ? d.inventory.slice(0, 200) : [],
     features: String(d.features || '').slice(0, 12000), notes: String(d.notes || '').slice(0, 8000),
-    levelHistory: Array.isArray(d.levelHistory) ? d.levelHistory.slice(0, 40) : []
+    levelHistory: Array.isArray(d.levelHistory) ? d.levelHistory.slice(0, 40) : [],
+    // Estado dos talentos ativos: contadores e escolhas (sorte, perícias do
+    // Habilidoso, atributo do Resiliente, alternâncias −5/+10, troca do Alerta…)
+    featState: (d.featState && typeof d.featState === 'object' && !Array.isArray(d.featState)) ? d.featState : {}
   };
-  return applySpellStats(c);
+  return applyFeatEffects(applySpellStats(c));
 }
 
 initDb().then(() => {
