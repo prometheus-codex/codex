@@ -441,3 +441,17 @@ e só os handouts dele), e a importação saneia tudo de novo.
   bandeja, faixa de rolagens, dock do mapa e gaveta.
 - Teclado (PC): **Enter** entra no login, **Ctrl/Cmd+K** busca na
   Biblioteca, **Alt+1..5** troca de aba.
+
+
+## Calibração dos temas
+
+- Título de seção ("Meus personagens", "Campanhas", ADM) ganha linha
+  própria no celular, com as ações embaixo lado a lado — palavra não
+  quebra mais no meio ("PERSONAGE/NS").
+- Cada tema tem tamanho de título/botão conforme a largura da sua
+  fonte (Bangers estreita; Arial, Cinzel e Orbitron largas), e
+  `overflow-wrap:anywhere` virou `break-word` nas caixas: nada é
+  espremido letra por letra em nenhum dos 4 temas.
+- Contraste corrigido nos estados ligados do neon (aba ativa,
+  acordeão, total da rolagem) e nos títulos do Escudo/login do
+  mestre em papel, pergaminho e neon.
