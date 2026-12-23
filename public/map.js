@@ -247,9 +247,9 @@
     selectedId: null, queue: [], flushing: false, flushTimer: null,
     pollTimer: null, dirty: true, raf: 0, pointers: new Map(),
     gesture: null, measure: null, fogPreview: null, draftStroke: null,
-    pendingRemote: null, lastMoveSent: 0, panel: ''
+    pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null
   };
-  let overlay, canvas, ctx, statusEl, panelEl, titleEl;
+  let overlay, canvas, ctx, statusEl, panelEl, titleEl, sheetEl;
 
   function buildOverlay() {
     overlay = document.createElement('div');
@@ -278,7 +278,8 @@
         </span>
       </div>
       <canvas id="mapCanvas"></canvas>
-      <div class="map-panel hidden" id="mapPanel"></div>
+      <div class="map-panel hidden" id="mapPanel" role="dialog" aria-label="Configurações do mapa"></div>
+      <div class="map-panel token-sheet hidden" id="tokenSheet" role="dialog" aria-label="Ficha do token"></div>
       <div class="map-dock" id="mapDock" role="toolbar" aria-label="Ferramentas do mapa">
         <button data-tool="hand"><span>✋</span>Mão</button>
         <button data-tool="token" class="on"><span>♟</span>Token</button>
@@ -293,6 +294,7 @@
     ctx = canvas.getContext('2d');
     statusEl = overlay.querySelector('#mapStatus');
     panelEl = overlay.querySelector('#mapPanel');
+    sheetEl = overlay.querySelector('#tokenSheet');
     titleEl = overlay.querySelector('#mapTitle');
     overlay.querySelector('#mapBack').onclick = closeMap;
     overlay.querySelector('#mapFit').onclick = () => { fitView(); requestDraw(); };
@@ -315,7 +317,12 @@
     canvas.addEventListener('wheel', e => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.12 : 1 / 1.12); }, { passive: false });
     window.addEventListener('resize', () => { if (M.open) { resizeCanvas(); requestDraw(); } });
     if (window.ResizeObserver) new ResizeObserver(() => { if (M.open) { resizeCanvas(); requestDraw(); } }).observe(canvas);
-    document.addEventListener('keydown', e => { if (M.open && e.key === 'Escape') closeMap(); });
+    document.addEventListener('keydown', e => {
+      if (!M.open || e.key !== 'Escape') return;
+      if (sheetEl && !sheetEl.classList.contains('hidden')) closeTokenSheet();
+      else if (panelEl && !panelEl.classList.contains('hidden')) window.mapClosePanel();
+      else closeMap();
+    });
   }
 
   function setStatus(t) { if (statusEl) statusEl.textContent = t; }
@@ -502,6 +509,7 @@
     M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.image = null; M.imageEl = null;
     titleEl.textContent = 'Mapa · ' + M.campaignName;
     overlay.classList.remove('hidden');
+    document.body.classList.add('map-open');
     document.body.style.overflow = 'hidden';
     M.open = true;
     resizeCanvas();
@@ -518,7 +526,9 @@
     flushOps();
     M.open = false;
     clearInterval(M.pollTimer);
+    closeTokenSheet();
     overlay.classList.add('hidden');
+    document.body.classList.remove('map-open');
     document.body.style.overflow = '';
   }
   window.openCampaignMap = openMap;
@@ -646,6 +656,7 @@
 
   // ---------- ferramentas e painéis ----------
   function setTool(tool) {
+    M.panelDismissed = '';
     if (tool === 'fog' && !M.isOwner) { setStatus('névoa é só do mestre'); }
     M.tool = tool;
     overlay.querySelectorAll('#mapDock button').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
@@ -654,8 +665,48 @@
   }
   function togglePanel(name) {
     M.panel = M.panel === name ? '' : name;
+    M.panelDismissed = '';
     renderPanel();
   }
+  // Pop-up arrastável (configurações e ficha do token): arrasta pela
+  // barrinha do título, fecha no ✕, nunca atrás do histórico/bandeja
+  // porque a área do mapa já encolhe pra fora deles (CSS).
+  function makePopupDraggable(el, head, posKey) {
+    if (!head) return;
+    head.addEventListener('pointerdown', e => {
+      if (e.target.closest('button,input,select,a,label')) return;
+      const r = el.getBoundingClientRect(), o = overlay.getBoundingClientRect();
+      const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      head.setPointerCapture(e.pointerId);
+      const move = ev => {
+        const x = clamp(ev.clientX - o.left - dx, 0, Math.max(0, o.width - 90));
+        const y = clamp(ev.clientY - o.top - dy, 0, Math.max(0, o.height - 50));
+        el.style.left = x + 'px'; el.style.top = y + 'px';
+        el.style.right = 'auto'; el.style.bottom = 'auto';
+        M[posKey] = { x, y };
+      };
+      const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); };
+      head.addEventListener('pointermove', move);
+      head.addEventListener('pointerup', up);
+    });
+  }
+  function applyPopupPos(el, posKey) {
+    const p = M[posKey];
+    if (!p) { el.style.left = ''; el.style.top = ''; el.style.right = ''; el.style.bottom = ''; return; }
+    const o = overlay.getBoundingClientRect();
+    el.style.left = clamp(p.x, 0, Math.max(0, o.width - 90)) + 'px';
+    el.style.top = clamp(p.y, 0, Math.max(0, o.height - 50)) + 'px';
+    el.style.right = 'auto'; el.style.bottom = 'auto';
+  }
+  function panelKey(sel) {
+    return M.panel || (sel && (M.tool === 'token' || M.tool === 'hand') ? 'token:' + sel.id : M.tool);
+  }
+  window.mapClosePanel = () => {
+    if (M.panel) { M.panel = ''; renderPanel(); return; } // botão reabre
+    const sel = M.tokens.find(t => t.id === M.selectedId);
+    M.panelDismissed = panelKey(sel);
+    if (panelEl) panelEl.classList.add('hidden');
+  };
   function colorSwatches(current, fn) {
     return COLORS.map(c => `<button class="map-swatch${c === current ? ' on' : ''}" style="background:${c}" onclick="${fn}('${c}')" aria-label="cor ${c}"></button>`).join('');
   }
@@ -724,7 +775,9 @@
           <input id="mtEditHpMax" type="number" value="${sel.hpMax == null ? '' : sel.hpMax}" style="width:64px"></label>
         </div>
         <div class="row" style="margin-top:8px">${colorSwatches(sel.color, 'mapTokenColor')}
+          <button class="small" onclick="mapOpenTokenSheet('${sel.id}')">📋 Abrir ficha</button>
           <button class="small" onclick="mapSaveToken()">Salvar</button>
+          ${M.isOwner && (sel.monsterEn || sel.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${sel.id}')">${sel.revealed ? '🙈 Esconder ficha' : '👁 Revelar ficha'}</button>` : ''}
           ${M.isOwner ? `<button class="small ghost" onclick="mapToggleTokenFlag('locked')">${sel.locked ? 'Destravar' : 'Travar'}</button>
           <button class="small ghost" onclick="mapToggleTokenFlag('hidden')">${sel.hidden ? 'Mostrar' : 'Esconder'}</button>` : ''}
           <button class="small ghost" onclick="mapDeleteToken()">Apagar</button></div>`;
@@ -746,8 +799,19 @@
     } else if (M.tool === 'text') {
       html = '<p class="muted" style="margin:0">Toque no mapa para escrever uma nota. Toque numa nota para apagar.</p>';
     }
+    if (html && M.panelDismissed === panelKey(sel)) html = '';
+    if (html) {
+      const titles = { ai: '✨ Mapa IA', add: '♟ Novo token', settings: '⚙️ Grade e mapa',
+        fog: '🌫 Névoa', draw: '✏️ Desenhar', measure: '📏 Medir', ping: '📍 Ponteiro', text: '💬 Texto' };
+      const title = M.panel ? (titles[M.panel] || 'Mapa')
+        : (sel && (M.tool === 'token' || M.tool === 'hand') ? '♟ ' + sel.name : (titles[M.tool] || 'Mapa'));
+      html = `<div class="map-panel-head"><span aria-hidden="true">⠿</span>
+        <span class="map-panel-title">${esc(title)}</span>
+        <button type="button" class="map-panel-close" onclick="mapClosePanel()" aria-label="Fechar">✕</button></div>` + html;
+    }
     panelEl.innerHTML = html;
     panelEl.classList.toggle('hidden', !html);
+    if (html) { applyPopupPos(panelEl, 'panelPos'); makePopupDraggable(panelEl, panelEl.querySelector('.map-panel-head'), 'panelPos'); }
     const cellInput = panelEl.querySelector('#mgCell');
     if (cellInput) {
       cellInput.oninput = () => { panelEl.querySelector('#mgCellVal').textContent = cellInput.value; M.grid.cell = +cellInput.value; requestDraw(); };
@@ -899,6 +963,141 @@
     } catch (e) { setStatus(e.message); }
   }
 
+  // ---------- ficha do token: toque abre o pop-up ----------
+  let bestiaryPromise = null;
+  function loadMonsterData() {
+    if (bestiaryPromise) return bestiaryPromise;
+    if ((window.LIBDATA || []).some(e => e[0] === 'Monstro') && window.MONSTER_STATS) {
+      bestiaryPromise = Promise.resolve((window.LIBDATA || []).filter(e => e[0] === 'Monstro')
+        .map(e => ({ pt: e[1], en: e[2], summary: e[3], tag: e[4], path: e[5] })));
+      return bestiaryPromise;
+    }
+    bestiaryPromise = Promise.all(['libdata-monsters.js', 'libdata-monster-stats.js'].map(file =>
+      new Promise(res => {
+        const sc = document.createElement('script');
+        sc.src = file; sc.onload = res; sc.onerror = res;
+        document.head.appendChild(sc);
+      }))).then(() => (window.LIBDATA || []).filter(e => e[0] === 'Monstro')
+        .map(e => ({ pt: e[1], en: e[2], summary: e[3], tag: e[4], path: e[5] })));
+    return bestiaryPromise;
+  }
+  function closeTokenSheet() { if (sheetEl) { sheetEl.classList.add('hidden'); sheetEl.innerHTML = ''; } }
+  window.mapCloseTokenSheet = closeTokenSheet;
+  function showTokenSheet(title, bodyHtml) {
+    if (!sheetEl) return;
+    sheetEl.innerHTML = `<div class="map-panel-head"><span aria-hidden="true">⠿</span>
+      <span class="map-panel-title">${esc(title)}</span>
+      <button type="button" class="map-panel-close" onclick="mapCloseTokenSheet()" aria-label="Fechar ficha">✕</button></div>` + bodyHtml;
+    sheetEl.classList.remove('hidden');
+    applyPopupPos(sheetEl, 'sheetPos');
+    makePopupDraggable(sheetEl, sheetEl.querySelector('.map-panel-head'), 'sheetPos');
+  }
+  function tokenSheetFooter(t) {
+    const mine = typeof me !== 'undefined' && me && t.ownerId === me.id;
+    if (!M.isOwner && !mine) return '';
+    return `<div class="row" style="margin-top:10px">
+      <button class="small ghost" onclick="mapEditToken('${t.id}')">✏️ Editar token</button>
+      ${M.isOwner && (t.monsterEn || t.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${t.id}')">${t.revealed ? '🙈 Esconder ficha dos jogadores' : '👁 Revelar ficha pros jogadores'}</button>` : ''}
+    </div>`;
+  }
+  window.mapEditToken = id => {
+    closeTokenSheet();
+    M.selectedId = id; M.panel = ''; M.panelDismissed = '';
+    if (M.tool !== 'token' && M.tool !== 'hand') setTool('token');
+    renderPanel(); requestDraw();
+  };
+  window.mapToggleTokenRevealed = id => {
+    const t = M.tokens.find(x => x.id === id);
+    if (!t) return;
+    t.revealed = !t.revealed;
+    queueOp({ type: 'token.update', id: t.id, patch: { revealed: t.revealed } });
+    setStatus(t.revealed ? 'ficha revelada pros jogadores 👁' : 'ficha escondida dos jogadores 🙈');
+    renderPanel();
+    if (sheetEl && !sheetEl.classList.contains('hidden')) openTokenSheet(t);
+  };
+  async function openTokenSheet(t) {
+    if (!t) return;
+    M.selectedId = t.id;
+    // Personagem próprio: ficha-janela completa, editável, por cima do mapa.
+    const own = t.charId && (typeof characters !== 'undefined' ? characters : []).find(c => c.id === t.charId);
+    if (own && window.SheetWindows) { closeTokenSheet(); SheetWindows.open(own.id); requestDraw(); return; }
+    showTokenSheet(t.name, '<p class="muted">Carregando ficha…</p>');
+    let d;
+    try {
+      d = await api('/api/campaign-map/token-sheet?campaignId=' + M.campaignId +
+        '&channelId=' + encodeURIComponent(M.channelId || '') +
+        '&tokenId=' + encodeURIComponent(t.id));
+    } catch (e) {
+      showTokenSheet(t.name, '<p class="muted">' + esc(e.message) + '</p>' + tokenSheetFooter(t));
+      return;
+    }
+    if (d.kind === 'character' && d.character && window.SheetWindows) {
+      // Mestre vendo ficha de jogador: janela em só leitura.
+      closeTokenSheet();
+      SheetWindows.openData(d.character);
+      requestDraw();
+      return;
+    }
+    if (d.kind === 'character') {
+      showTokenSheet(d.name, `<div class="ts-stats">
+        ${d.className ? `<span>${esc(d.className)} nível ${d.level}</span>` : ''}
+        ${d.ownerName ? `<span>jogador: ${esc(d.ownerName)}</span>` : ''}
+        ${d.hpMax != null ? `<span>PV ${d.hp == null ? '?' : d.hp}/${d.hpMax}</span>` : ''}</div>
+        <p class="muted">A ficha completa é do jogador e do mestre.</p>` + tokenSheetFooter(t));
+      return;
+    }
+    if (d.kind === 'npc' && d.npc) {
+      const n = d.npc;
+      showTokenSheet(n.name, `<div class="ts-stats">
+        <span>CA ${n.armorClass}</span><span>PV ${n.hpCurrent}/${n.hpMax}</span>
+        <span>Iniciativa ${n.initiativeBonus >= 0 ? '+' : ''}${n.initiativeBonus}</span>
+        ${n.attackName ? `<span>${esc(n.attackName)} ${n.attackBonus >= 0 ? '+' : ''}${n.attackBonus} · ${esc(n.damageExpr || '')}</span>` : ''}
+        <span>${n.revealed ? '👁 revelado' : '🤫 secreto'}</span></div>
+        ${n.notes ? `<p><b>Segredos:</b> ${esc(n.notes)}</p>` : ''}
+        ${n.publicNotes ? `<p><b>Descrição pública:</b> ${esc(n.publicNotes)}</p>` : ''}
+        <p class="muted">PV do token no mapa: ${t.hp == null ? '—' : t.hp}/${t.hpMax == null ? '—' : t.hpMax}. Rolar ataque/dano secreto continua no Escudo do mestre.</p>` + tokenSheetFooter(t));
+      return;
+    }
+    if (d.kind === 'npc-revealed') {
+      showTokenSheet(d.name, `<div class="ts-stats"><span>${esc(d.status)}</span>
+        ${d.hpMax != null ? `<span>PV ${d.hp == null ? '?' : d.hp}/${d.hpMax}</span>` : ''}</div>
+        ${d.description ? `<p>${esc(d.description)}</p>` : '<p class="muted">Revelado pelo mestre.</p>'}` + tokenSheetFooter(t));
+      return;
+    }
+    if (d.kind === 'monster') {
+      const list = await loadMonsterData();
+      const m = list.find(x => x.en === d.monsterEn);
+      const st = (window.MONSTER_STATS || {})[d.monsterEn];
+      if (!m || !st) {
+        showTokenSheet(d.name, `<p class="muted">Monstro ${esc(d.monsterEn)} — ficha não encontrada na biblioteca.</p>` + tokenSheetFooter(t));
+        return;
+      }
+      const sizes = { T: 'Minúsculo', S: 'Pequeno', M: 'Médio', L: 'Grande', H: 'Enorme', G: 'Imenso' };
+      const ab = ['FOR', 'DES', 'CON', 'INT', 'SAB', 'CAR'].map((a, i) => {
+        const v = st[4 + i], mod = Math.floor((v - 10) / 2);
+        return a + ' ' + v + ' (' + (mod >= 0 ? '+' : '') + mod + ')';
+      }).join(' · ');
+      const actions = (st[11] || []).map(a =>
+        esc(a[0]) + (a[1] != null ? ' +' + a[1] : '') + (a[2] != null ? ' CD ' + a[2] : '') +
+        (a[3] ? ' · ' + esc(a[3]) : '')).join(' · ');
+      showTokenSheet(m.pt, `<p style="margin:4px 0"><span class="muted">${esc(m.tag)}</span></p>
+        <div class="ts-stats"><span>CA ${st[0]}</span>
+        <span>PV do token ${t.hp == null ? st[1] : t.hp}/${t.hpMax == null ? st[1] : t.hpMax}</span>
+        <span>${sizes[st[2]] || st[2]}</span>
+        <span>Iniciativa ${st[3] >= 0 ? '+' : ''}${st[3]}</span>
+        <span>Deslocamento ${Math.round(st[10] * 0.3)} m</span></div>
+        <p style="margin:4px 0">${ab}</p>
+        ${actions ? `<p style="margin:4px 0"><b>Ações:</b> ${actions}</p>` : ''}
+        <p style="margin:4px 0">${esc(m.summary)}</p>
+        <div class="row"><a class="small" target="_blank" rel="noopener" href="https://5e.tools/${esc(m.path)}">Ficha completa ↗</a></div>` + tokenSheetFooter(t));
+      return;
+    }
+    showTokenSheet(d.name || t.name, `<div class="ts-stats">
+      ${d.hpMax != null ? `<span>PV ${d.hp == null ? '?' : d.hp}/${d.hpMax}</span>` : ''}</div>
+      <p class="muted">${M.isOwner ? 'Token livre, sem ficha ligada. Monstros do bestiário e NPCs do escudo já nascem com ficha.' : 'Sem ficha revelada pra este token.'}</p>` + tokenSheetFooter(t));
+  }
+  window.mapOpenTokenSheet = id => openTokenSheet(M.tokens.find(t => t.id === id));
+
   // ---------- toque/mouse: pan, pinça, arrastar ----------
   function onPointerDown(e) {
     canvas.setPointerCapture(e.pointerId);
@@ -912,6 +1111,7 @@
         mid: { px: (pts[0].px + pts[1].px) / 2, py: (pts[0].py + pts[1].py) / 2 },
         scale: M.view.scale, viewX: M.view.x, viewY: M.view.y
       };
+      if (M.gesture && M.gesture.longTimer) clearTimeout(M.gesture.longTimer);
       M.draftStroke = null; M.fogPreview = null;
       return;
     }
@@ -962,17 +1162,26 @@
       M.fogPreview = { x: w.x, y: w.y, w: 0, h: 0 };
       return;
     }
-    if (tool === 'token') {
+    if (tool === 'token' || tool === 'hand') {
       const t = tokenAt(w);
       if (t) {
         M.selectedId = t.id; M.panel = '';
-        renderPanel();
-        if (t.locked && !M.isOwner) { setStatus('token travado pelo mestre'); M.gesture = { kind: 'none' }; requestDraw(); return; }
-        M.gesture = { kind: 'token', id: t.id, dx: t.x - w.x, dy: t.y - w.y, moved: false };
+        const g = { kind: tool === 'token' ? 'token' : 'tokenTap', id: t.id,
+          dx: t.x - w.x, dy: t.y - w.y, moved: false, px, py, at: Date.now(),
+          viewX: M.view.x, viewY: M.view.y, longPressed: false };
+        // Segurar o token abre a edição; toque rápido abre a ficha.
+        g.longTimer = setTimeout(() => {
+          if (M.gesture !== g || g.moved) return;
+          g.longPressed = true;
+          M.panelDismissed = '';
+          renderPanel();
+          setStatus('editando token — toque rápido abre a ficha');
+        }, 550);
+        M.gesture = g;
         requestDraw();
         return;
       }
-      M.selectedId = null; renderPanel();
+      if (tool === 'token') { M.selectedId = null; renderPanel(); }
     }
     // mão (ou token em área vazia): pan com um dedo
     M.gesture = { kind: 'pan', px, py, viewX: M.view.x, viewY: M.view.y };
@@ -999,9 +1208,20 @@
       M.view.x = g.viewX - (px - g.px) / M.view.scale;
       M.view.y = g.viewY - (py - g.py) / M.view.scale;
       requestDraw();
+    } else if (g.kind === 'tokenTap') {
+      if (Math.hypot(px - g.px, py - g.py) > 8) {
+        clearTimeout(g.longTimer);
+        M.gesture = { kind: 'pan', px: g.px, py: g.py, viewX: g.viewX, viewY: g.viewY };
+        M.view.x = g.viewX - (px - g.px) / M.view.scale;
+        M.view.y = g.viewY - (py - g.py) / M.view.scale;
+        requestDraw();
+      }
     } else if (g.kind === 'token') {
       const t = M.tokens.find(x => x.id === g.id);
       if (!t) return;
+      if (t.locked && !M.isOwner) { if (!g.warned) { g.warned = true; setStatus('token travado pelo mestre — toque abre a ficha'); } return; }
+      if (!g.moved && Math.hypot(px - g.px, py - g.py) <= 8) return; // ainda é toque
+      if (!g.moved) clearTimeout(g.longTimer);
       t.x = w.x + g.dx; t.y = w.y + g.dy; g.moved = true;
       const now = Date.now();
       if (now - M.lastMoveSent > 700) { // os outros veem o arrasto andando
@@ -1032,7 +1252,11 @@
     if (M.pointers.size > 0) return; // ainda tem dedo na pinça
     M.gesture = null;
     if (g) {
-      if (g.kind === 'token' && g.moved) {
+      if (g.longTimer) clearTimeout(g.longTimer);
+      if ((g.kind === 'token' || g.kind === 'tokenTap') && !g.moved && !g.longPressed) {
+        const t = M.tokens.find(x => x.id === g.id);
+        if (t) openTokenSheet(t);
+      } else if (g.kind === 'token' && g.moved) {
         const t = M.tokens.find(x => x.id === g.id);
         if (t) {
           const p = snapPos(t, t.size);
