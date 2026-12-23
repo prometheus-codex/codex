@@ -127,8 +127,9 @@ textarea{font-weight:400;line-height:1.5}
 .tabs button{color:#fff;font-size:20px;padding:8px 18px 5px}
 .tabs button:nth-child(1){background:var(--blue)}
 .tabs button:nth-child(2){background:var(--green)}
-.tabs button:nth-child(3){background:var(--purple)}
-.tabs button:nth-child(4){background:var(--orange)}
+.tabs button:nth-child(3){background:var(--pink)}
+.tabs button:nth-child(4){background:var(--purple)}
+.tabs button:nth-child(5){background:var(--orange)}
 .tabs button.on{background:var(--yellow);color:var(--ink);transform:rotate(-1.5deg) scale(1.06)}
 
 /* Números grandes / rolador livre: explosão HQ */
@@ -677,7 +678,7 @@ details.libclass>summary{overflow-wrap:anywhere}
 .master-login label{color:#fff}
 #gmPanel h4{color:var(--yellow-soft)}
 #gmPanel .card h3,#gmPanel .card h4{color:var(--ink)}
-.tabs button:nth-child(4){color:var(--ink)}
+.tabs button:nth-child(5){color:var(--ink)}
 .camp-folder .folder-open{background:#1e7a34}
 
 /* Bandeja de dados: sempre acima da faixa de rolagens, nunca atrás
@@ -1451,7 +1452,8 @@ html[data-theme="neon"] #gmPanel,html[data-theme="neon"] .master-login{
   box-shadow:0 0 24px rgba(255,47,136,.35);
 }
 html[data-theme="neon"] .tabs button:nth-child(2),
-html[data-theme="neon"] .tabs button:nth-child(4),
+html[data-theme="neon"] .tabs button:nth-child(3),
+html[data-theme="neon"] .tabs button:nth-child(5),
 html[data-theme="neon"] .libtabs button:nth-child(2),
 html[data-theme="neon"] .libtabs button:nth-child(4),
 html[data-theme="neon"] .acc[data-section="pericias"] .acc-head,
@@ -1804,10 +1806,105 @@ html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
 @media(prefers-reduced-motion:reduce){
   #mapTop,#mapTopTab{transition:none}
 }
+
+/* Entrada na mesa: pedido aguardando aprovação do mestre, selo de
+   pedidos e aviso (toast) dentro do site. Banir fica bem pequenininho
+   e escondido, dentro de opções avançadas recolhidas. */
+.join-badge{display:inline-block;min-width:20px;text-align:center;background:var(--red,#d33);
+  color:#fff;border:2px solid var(--ink);border-radius:999px;padding:0 6px;
+  font-size:13px;font-weight:800;line-height:1.5;vertical-align:middle}
+.join-badge.hidden{display:none}
+.camp-folder.pending,.camp-folder.denied{cursor:default}
+.camp-folder.pending{border-style:dashed}
+.camp-folder.denied{opacity:.85}
+.camp-folder .folder-wait{display:inline-block;margin-top:10px;font-weight:800;
+  background:var(--yellow-soft,#fff3bf);color:var(--ink);border:3px solid var(--ink);
+  border-radius:6px;padding:3px 12px}
+.camp-folder .folder-pending-count{display:inline-block;margin-top:10px;font-weight:800;
+  background:var(--red,#d33);color:#fff;border:3px solid var(--ink);
+  border-radius:6px;padding:3px 12px}
+#campToasts{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:1300;
+  display:flex;flex-direction:column;gap:8px;width:min(94vw,560px)}
+.camp-toast{background:var(--yellow-soft,#fff3bf);color:var(--ink);
+  border:4px solid var(--ink);border-radius:8px;box-shadow:var(--shadow);
+  padding:12px 14px;font-weight:bold;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.camp-toast span{flex:1;min-width:180px}
+.camp-toast button{flex:none}
+.member-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.member-row .who{flex:1;min-width:140px}
+.ban-details{margin-top:14px}
+.ban-details summary{font-size:11px;opacity:.45;cursor:pointer;list-style:none}
+.ban-details summary::-webkit-details-marker{display:none}
+.ban-tiny{font-size:10px!important;padding:1px 7px!important;opacity:.55;
+  border-width:2px!important;box-shadow:none!important}
+.ban-tiny:hover{opacity:1}
+.drawer-tab-badge{position:absolute;top:6px;right:2px}
+html[data-theme="neon"] .camp-toast,html[data-theme="neon"] .camp-folder .folder-wait{
+  background:#07122e;color:var(--yellow);border-color:var(--yellow)}
+
+/* ===== Perfil e conversas privadas (aba Conversas) =====
+   Só variáveis do tema: papel/pergaminho/comic/neon acompanham. */
+.soc-profile-head{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.soc-profile-who{flex:1;min-width:180px}
+.soc-profile-who h3{margin:2px 0 2px}
+.soc-avatar{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none;
+  border:3px solid var(--ink);background:var(--yellow-soft);color:var(--ink)}
+.soc-avatar-big{width:84px;height:84px}
+.soc-avatar-initial{display:inline-grid;place-items:center;font-weight:800;font-size:20px}
+.soc-avatar-big.soc-avatar-initial{font-size:36px}
+.soc-online{display:inline-block;width:11px;height:11px;border-radius:50%;
+  background:var(--green);border:2px solid var(--ink);margin-left:6px;vertical-align:middle}
+.soc-user-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:8px 0;border-bottom:2px dashed var(--ink)}
+.soc-user-row:last-child{border-bottom:0}
+.soc-user-who{flex:1;min-width:140px}
+.soc-user-bio{overflow-wrap:break-word}
+.soc-pick-row{display:flex;align-items:center;gap:10px;padding:7px 0;cursor:pointer;
+  text-transform:none;letter-spacing:0;font-size:16px}
+.soc-pick-row input{width:auto;flex:none}
+.soc-layout{display:grid;grid-template-columns:320px 1fr;gap:14px;align-items:start}
+.soc-list-card,.soc-conv-card{margin:0}
+.soc-chat-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+  background:var(--panel);color:var(--ink);text-transform:none;letter-spacing:0;
+  font-family:inherit;font-size:16px;padding:10px;margin:8px 0}
+.soc-chat-row.on{background:var(--yellow-soft)}
+.soc-chat-main{flex:1;min-width:0;display:block}
+.soc-chat-title{display:block;font-weight:800;overflow-wrap:break-word}
+.soc-chat-preview{display:block;opacity:.78;font-size:14px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.soc-chat-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.soc-conv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.soc-conv-who{flex:1;min-width:140px}
+.soc-conv-sub{overflow-wrap:break-word}
+.soc-messages{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow-y:auto;
+  padding:12px 4px;margin-top:10px;border-top:3px solid var(--ink)}
+.soc-msg{max-width:78%;align-self:flex-start;background:var(--panel);color:var(--ink);
+  border:3px solid var(--ink);border-radius:12px;padding:8px 12px;box-shadow:var(--shadow-sm)}
+.soc-msg.mine{align-self:flex-end;background:var(--yellow-soft)}
+.soc-msg-author{font-weight:800;font-size:13px}
+.soc-msg-text{overflow-wrap:break-word;white-space:pre-wrap}
+.soc-msg-when{opacity:.65;font-size:12px;text-align:right}
+.soc-composer{margin-top:10px}
+.soc-manage{margin:12px 0 0}
+html[data-theme="neon"] .soc-msg,html[data-theme="neon"] .soc-chat-row{
+  background:rgba(11,18,48,.94);border-color:var(--yellow)}
+html[data-theme="neon"] .soc-msg.mine{background:var(--yellow-soft)}
+html[data-theme="neon"] .soc-chat-row.on{background:var(--yellow-soft)}
+@media(max-width:760px){
+  .soc-layout{grid-template-columns:1fr}
+  .soc-layout .soc-conv-card{display:none}
+  .soc-layout.chat-open .soc-list-card{display:none}
+  .soc-layout.chat-open .soc-conv-card{display:block}
+  .soc-messages{max-height:46vh}
+  .soc-msg{max-width:88%}
+  .soc-avatar-big{width:68px;height:68px}
+}
+@media(min-width:761px){.soc-back{display:none}}
 </style>
 </head>
 <body>
 <div id="encounterBanner" class="hidden" role="alert"></div>
+<div id="campToasts" aria-live="polite"></div>
 <div class="wrap">
 <header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="settingsBtn" class="ghost" onclick="openSettings()" title="Configurações e tema do site">⚙️ Configurações</button><button id="installBtn" class="ghost hidden" onclick="installCodex()">📲 Instalar app</button><button id="logoutBtn" class="ghost hidden">Sair</button></header>
 
@@ -1825,7 +1922,8 @@ html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
 <main id="app" class="hidden">
   <div class="tabs">
     <button data-tab="chars" class="on">Personagens</button>
-    <button data-tab="campaigns">Campanhas</button>
+    <button data-tab="campaigns">Campanhas <span id="campTabBadge" class="join-badge hidden" aria-label="pedidos de entrada aguardando"></span></button>
+    <button data-tab="social">💬 Conversas <span id="socialTabBadge" class="join-badge hidden" aria-label="mensagens não lidas"></span></button>
     <button data-tab="library">Biblioteca</button>
     <button data-tab="roller">Rolador livre</button>
     <button data-tab="admin" id="adminTabBtn" class="hidden">👑 ADM</button>
@@ -1895,6 +1993,8 @@ html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
     </div>
     <div id="campRoom" class="hidden" aria-label="Campanha aberta"></div>
   </section>
+
+  <section id="tab-social" class="hidden"><div id="socialRoot"></div></section>
 
   <section id="tab-library" class="hidden">
     <div class="card"><h2>Biblioteca D&amp;D 2024</h2>
@@ -1987,6 +2087,7 @@ html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
       <button type="button" onclick="campaignDrawerJump('session')">📅 Sessão</button>
       <button type="button" onclick="campaignDrawerJump('music')">🎵 Música</button>
       <button type="button" onclick="campaignDrawerJump('present')">📣 Apresentar</button>
+      <button type="button" id="drawerMembersBtn" class="hidden" onclick="campaignDrawerJump('members')">👥 Jogadores <span id="drawerMembersBadge" class="join-badge hidden"></span></button>
       <button type="button" onclick="campaignDrawerJump('chat')">💬 Chat</button>
       <button type="button" onclick="openSettings()">⚙️ Tema</button>
     </nav>
@@ -1995,7 +2096,7 @@ html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
   <button type="button" id="campaignDrawerTab" class="campaign-drawer-tab"
     aria-controls="campaignDrawerPanel" aria-expanded="false"
     title="Puxar os arquivos da campanha">
-    <span aria-hidden="true">📁</span><span>Campanha</span>
+    <span aria-hidden="true">📁</span><span>Campanha</span><span id="drawerTabBadge" class="join-badge drawer-tab-badge hidden"></span>
     <span class="drawer-chev" id="campaignDrawerChev" aria-hidden="true">›</span>
   </button>
 </aside>
@@ -2041,5 +2142,6 @@ html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
 <script src="world.js"></script>
 <script src="present.js"></script>
 <script src="leva2.js"></script>
+<script src="social.js"></script>
 </body>
 </html>
