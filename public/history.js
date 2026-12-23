@@ -34,15 +34,16 @@
   function myName() { try { return (me && me.username) || ''; } catch (e) { return ''; } }
   function who(r) {
     if (r.asNpc) return (r.npcName || r.characterName || 'NPC') + ' (NPC)';
+    var author = r.nick || r.username; // nick estilizado no lugar do login
     return r.characterName
-      ? r.characterName + (r.username && r.username !== r.characterName ? ' (' + r.username + ')' : '')
-      : (r.username || 'alguém');
+      ? r.characterName + (author && author !== r.characterName ? ' (' + author + ')' : '')
+      : (author || 'alguém');
   }
   function whisperLabel(r) {
     if (!r.whisper) return '';
     return r.whisperToName && r.whisperToName === myName()
       ? '🤫 sussurro pra você'
-      : '🤫 sussurro pra ' + (r.whisperToName || 'alguém');
+      : '🤫 sussurro pra ' + (r.whisperToNick || r.whisperToName || 'alguém');
   }
   function itemHtml(r, fresh) {
     var when = new Date(r.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -190,18 +191,22 @@
     inputEl.placeholder = !cid ? 'Entre numa campanha pra conversar'
       : asNpc && chatTarget ? 'Sussurrar como ' + (npcNameEl.value.trim() || 'NPC') + ' pra ' + chatTarget + '...'
       : asNpc ? 'Falar como ' + (npcNameEl.value.trim() || 'NPC') + ' pra mesa...'
-      : chatTarget ? '🤫 Sussurrar pra ' + chatTarget + ' (só vocês dois veem)...'
+      : chatTarget ? '🤫 Sussurrar pra ' + targetLabel() + ' (só vocês dois veem)...'
       : 'Escrever pra mesa...';
     // O composer do feed da sala herda esta seleção (sendChat): avisa a
     // tela pra rotular placeholder/aviso de lá com o mesmo destino.
     if (window.syncFeedChatHint) syncFeedChatHint();
+  }
+  function targetLabel() {
+    var p = participants.find(function (x) { return x.username === chatTarget; });
+    return (p && (p.nick || p.username)) || chatTarget;
   }
   function renderChatOpts() {
     if (!targetEl) return;
     var opts = '<option value="">💬 Toda a mesa</option>';
     if (meIsParticipant) {
       opts += participants.filter(function (p) { return !p.mine; }).map(function (p) {
-        var label = '🤫 ' + p.username + (p.isOwner ? ' (mestre)' : '') +
+        var label = '🤫 ' + (p.nick || p.username) + (p.isOwner ? ' (mestre)' : '') +
           (p.characters && p.characters.length ? ' — ' + p.characters.join(', ') : '');
         return '<option value="' + esc(p.username) + '"' +
           (chatTarget === p.username ? ' selected' : '') + '>' + esc(label) + '</option>';

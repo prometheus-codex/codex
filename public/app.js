@@ -249,7 +249,7 @@ function noteMembership(list, notify) {
         const before = new Set(prev ? prev.pending : []);
         for (const r of c.pendingRequests) {
           if (!before.has(r.userId + ':' + r.username)) {
-            campToast('🔔 ' + r.username + ' pediu pra entrar na mesa ' +
+            campToast('🔔 ' + (r.nick || r.username) + ' pediu pra entrar na mesa ' +
               c.name + '. Você permite?', 'Ver pedido', () => {
                 const tabBtn = document.querySelector('.tabs button[data-tab="campaigns"]');
                 if (tabBtn) tabBtn.click();
@@ -313,7 +313,7 @@ function memberName(campId, userId) {
   const c = campaigns.find(x => x.id === campId) || {};
   const hit = [...(c.pendingRequests || []), ...(c.members || []),
     ...(c.bannedMembers || [])].find(x => x.userId === userId);
-  return hit ? hit.username : 'Jogador';
+  return hit ? (hit.nick || hit.username) : 'Jogador';
 }
 window.campaignMemberAction = async (campId, userId, action) => {
   const username = memberName(campId, userId);
@@ -349,7 +349,8 @@ window.banCampaignMember = async (campId, userId) => {
 
 async function showApp() {
   $('authCard').classList.add('hidden'); $('app').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden');
-  $('who').textContent = me.username + (me.isAdmin ? ' (admin)' : '');
+  $('who').textContent = ((me.profile && (me.profile.nick || me.profile.displayName)) || me.username) +
+    (me.isAdmin ? ' (admin)' : '');
   // Tema salvo pra esta conta neste aparelho (theme.js).
   if (window.CodexTheme) CodexTheme.applyForAccount(me.username);
   // Aba ADM só existe na tela da conta admin.
@@ -1620,17 +1621,17 @@ function renderCampRoom() {
       <h2>👥 Jogadores da mesa</h2>
       ${(c.pendingRequests || []).length ? `<h3>🔔 Pedidos de entrada</h3>
       ${c.pendingRequests.map(r => `<div class="member-row">
-        <span class="who"><b>${esc(r.username)}</b> pediu pra entrar${r.requestedAt ? ' <span class="muted">em ' + new Date(r.requestedAt).toLocaleString('pt-BR') + '</span>' : ''}</span>
+        <span class="who"><b>${esc(r.nick || r.username)}</b>${r.nick && r.nick !== r.username ? ' <span class="muted">@' + esc(r.username) + '</span>' : ''} pediu pra entrar${r.requestedAt ? ' <span class="muted">em ' + new Date(r.requestedAt).toLocaleString('pt-BR') + '</span>' : ''}</span>
         <button class="small" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'approve')">✅ Permitir</button>
         <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'deny')">Recusar</button>
       </div>`).join('')}` : '<p class="muted">Nenhum pedido aguardando. Quem usar o código da mesa aparece aqui.</p>'}
       <h3>Na mesa</h3>
       ${(c.members || []).length ? c.members.map(m =>
-        `<div class="member-row"><span class="who">🎲 <b>${esc(m.username)}</b></span></div>`).join('')
+        `<div class="member-row"><span class="who">🎲 <b>${esc(m.nick || m.username)}</b>${m.nick && m.nick !== m.username ? ' <span class="muted">@' + esc(m.username) + '</span>' : ''}</span></div>`).join('')
         : '<p class="muted">Nenhum jogador dentro ainda.</p>'}
       ${(c.bannedMembers || []).length ? `<h3>Banidos</h3>
       ${c.bannedMembers.map(b => `<div class="member-row">
-        <span class="who">🚫 <b>${esc(b.username)}</b></span>
+        <span class="who">🚫 <b>${esc(b.nick || b.username)}</b>${b.nick && b.nick !== b.username ? ' <span class="muted">@' + esc(b.username) + '</span>' : ''}</span>
         <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${b.userId}, 'unban')">Desbanir</button>
       </div>`).join('')}
       <p class="muted">Desbanir só libera pedir de novo pelo código.</p>` : ''}
@@ -1638,7 +1639,7 @@ function renderCampRoom() {
         <summary>···</summary>
         <p class="muted" style="font-size:12px">Opções avançadas: banir tira o jogador da mesa na hora e impede ele de pedir entrada de novo pelo código.</p>
         ${c.members.map(m => `<div class="member-row">
-          <span class="who" style="font-size:13px">${esc(m.username)}</span>
+          <span class="who" style="font-size:13px">${esc(m.nick || m.username)}</span>
           <button type="button" class="ghost ban-tiny" onclick="banCampaignMember(${c.id}, ${m.userId})">banir</button>
         </div>`).join('')}
       </details>` : ''}
@@ -1774,7 +1775,8 @@ window.linkChar = async (charId, campId, link) => { await api('/api/link', { cha
 
 function spellChatHtml(x) {
   const sp = x.spell || {};
-  const who = x.characterName ? x.characterName + (x.username && x.username !== x.characterName ? ' (' + x.username + ')' : '') : x.username;
+  const author = x.nick || x.username;
+  const who = x.characterName ? x.characterName + (author && author !== x.characterName ? ' (' + author + ')' : '') : author;
   const level = sp.level === 0 ? 'truque' : 'magia de ' + sp.level + 'º nível';
   const cost = sp.level === 0 ? 'sem gastar espaço'
     : sp.freeUsed ? 'uso gratuito do talento'
@@ -1798,7 +1800,7 @@ async function loadFeed() {
   fd.innerHTML = r.rolls.length ? r.rolls.map(x => x.kind === 'chat' && x.spell
     ? spellChatHtml(x)
     : x.kind === 'chat'
-    ? `<div>💬 <b>${esc(x.characterName ? x.characterName + (x.username && x.username !== x.characterName ? ' (' + x.username + ')' : '') : x.username)}</b> <span class="muted">${new Date(x.at).toLocaleString('pt-BR')}</span><br>${esc(x.text)}</div>`
+    ? `<div>💬 <b>${esc(x.characterName ? x.characterName + ((x.nick || x.username) && (x.nick || x.username) !== x.characterName ? ' (' + (x.nick || x.username) + ')' : '') : (x.nick || x.username))}</b> <span class="muted">${new Date(x.at).toLocaleString('pt-BR')}</span><br>${esc(x.text)}</div>`
     : `<div><span class="total">${x.total}</span> <b>${esc(x.characterName)}</b> · ${esc(x.label)}<br><span class="muted">${esc(x.detail)} · ${new Date(x.at).toLocaleString('pt-BR')}</span></div>`).join('')
     : '<p class="muted">Nenhuma rolagem ou mensagem ainda.</p>';
 }
@@ -1933,7 +1935,7 @@ function startAdminPresence() {
 window.renderAdminCampaigns = () => {
   const box = $('adminCampaigns'); if (!box) return;
   const q = (($('adminCampSearch') || {}).value || '').trim().toLowerCase();
-  const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const norm = x => String(x || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
   const nq = norm(q);
   const list = adminCampaigns.filter(c => !nq || norm(c.name).includes(nq) ||
     norm(c.ownerName).includes(nq) || (c.memberNames || []).some(n => norm(n).includes(nq)));
@@ -2020,6 +2022,8 @@ window.renderAdminUsers = () => {
       `<button class="small ghost" onclick="adminOpenCampaign(${c.id})">${esc(c.name)} →</button>`).join(' ') + '</p>'
     : '';
   const list = adminUsers.filter(u => !nq || norm(u.username).includes(nq) ||
+    norm(u.profile && u.profile.nick).includes(nq) ||
+    norm(u.profile && u.profile.displayName).includes(nq) ||
     u.characters.some(ch => norm(ch.name).includes(nq) || norm(ch.className).includes(nq)))
     .slice().sort((a, b) => (b.online - a.online) || (b.isAdmin - a.isAdmin) ||
       a.username.localeCompare(b.username, 'pt-BR'));
@@ -2035,7 +2039,7 @@ window.renderAdminUsers = () => {
         onclick="adminToggleFolder(${u.id})" title="Abrir/fechar a pasta desta conta">
         <span class="admin-folder-icon" aria-hidden="true">${open ? '📂' : '📁'}</span>
         ${u.profile && window.avatarFrameHtml ? window.avatarFrameHtml(u.profile, 'soc-avatar-mini') : ''}
-        <span class="admin-folder-name">${esc(u.username)}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</span>
+        <span class="admin-folder-name">${esc((u.profile && (u.profile.nick || u.profile.displayName)) || u.username)}${u.profile && u.profile.nick && u.profile.nick !== u.username ? ' <span class="muted" style="font-size:13px">@' + esc(u.username) + '</span>' : ''}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</span>
         <span data-presence="${u.id}">${presenceHtml(u)}</span>
         <span class="admin-folder-counts">${u.characters.length} ficha(s) · ${campCount} campanha(s)</span>
         <span class="admin-folder-arrow" aria-hidden="true">▸</span>

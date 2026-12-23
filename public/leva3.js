@@ -1,7 +1,10 @@
-// CODEX — Leva 3 (cliente): 🧪 Oficina com Homebrew, Multiclasse e
-// ficha de Ordem Paranormal. Arquivo autossuficiente: injeta a aba,
-// a seção e o próprio CSS (prefixo .l3-), sem tocar em app.js/index.
-// Servidor (contrato): /api/homebrew, /api/ordem, /api/ordem/roll e
+// CODEX — Leva 3 (cliente): 🧪 Oficina com Homebrew, 🌐 Comunidade
+// de homebrew (publicar é escolha do criador; busca, pegar cópia com
+// crédito ou usar direto na guiada), Multiclasse e ficha de Ordem
+// Paranormal. Arquivo autossuficiente: injeta a aba, a seção e o
+// próprio CSS (prefixo .l3-), sem tocar em app.js/index.
+// Servidor (contrato): /api/homebrew (+ /community, /publish, /copy),
+// /api/ordem, /api/ordem/roll e
 // a rota normal /api/characters/update para multiclasse/resistências.
 (function () {
   'use strict';
@@ -41,17 +44,19 @@
 
   // ---------- estado ----------
   var S = {
-    view: 'homebrew',           // homebrew | multi | ordem
+    view: 'homebrew',           // homebrew | community | multi | ordem
     msg: '', msgKind: 'ok',
     hbItems: [], hbLoaded: false, hbErr: '', hbKind: '', hbSearch: '', hbMineOnly: false,
     hbLimit: 10, hbCounts: null, // limite por categoria (servidor confirma)
     hbDraft: null,              // formulário homebrew aberto
+    comItems: [], comLoaded: false, comErr: '', comKind: '', comSearch: '',
     targetCharId: null,         // ficha alvo do "＋ ficha"
     mcCharId: null, mcDraft: null, mcDirty: false,
     ordemSheets: [], ordemLoaded: false, ordemErr: '',
     ordemId: null, ordemDraft: null, ordemSaveState: '', lastRoll: null,
   };
   var ordemSaveTimer = null;
+  var comSearchTimer = null;
 
   function setMsg(text, kind) { S.msg = text || ''; S.msgKind = kind || 'ok'; }
   function fail(e) { setMsg(e && e.message ? e.message : String(e), 'err'); render(); }
@@ -74,6 +79,8 @@
     '.l3-badge.mine{background:var(--green);color:#fff}',
     'html[data-theme="neon"] .l3-badge.mine{color:#03140a}',
     '.l3-badge.full{background:var(--red);color:#fff}',
+    '.l3-badge.community{background:var(--blue);color:#fff}',
+    'html[data-theme="neon"] .l3-badge.community{color:#031018}',
     'html[data-theme="neon"] .l3-badge.full{color:#14001f}',
     '.l3-counters{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:8px 0 0}',
     '.l3-counters .l3-badge{margin-bottom:0;font-size:12px;padding:2px 10px}',
@@ -250,6 +257,19 @@
         .catch(function (e2) { S.hbErr = e2.message; S.hbLoaded = true; });
     });
   }
+  function loadCommunity() {
+    var qs = '?q=' + encodeURIComponent(S.comSearch || '') +
+      (S.comKind ? '&kind=' + encodeURIComponent(S.comKind) : '');
+    return apiCall('/api/homebrew/community' + qs).then(function (r) {
+      S.comItems = Array.isArray(r.items) ? r.items : [];
+      if (num(r.limit, 0) > 0) S.hbLimit = num(r.limit, S.hbLimit);
+      if (r.counts && typeof r.counts === 'object') S.hbCounts = r.counts;
+      S.comLoaded = true; S.comErr = '';
+    }).catch(function (e) {
+      S.comErr = e && e.message ? e.message : String(e);
+      S.comLoaded = true;
+    });
+  }
   function loadOrdem() {
     return apiCall('/api/ordem').then(function (r) {
       S.ordemSheets = Array.isArray(r.sheets) ? r.sheets : [];
@@ -266,7 +286,7 @@
   function render() {
     var host = el('l3Root');
     if (!host) return;
-    var subtabs = [['homebrew', '🧪 Homebrew'], ['multi', '⚔️ Multiclasse'], ['ordem', '👁️ Ordem Paranormal']]
+    var subtabs = [['homebrew', '🧪 Homebrew'], ['community', '🌐 Comunidade'], ['multi', '⚔️ Multiclasse'], ['ordem', '👁️ Ordem Paranormal']]
       .map(function (t) {
         return '<button type="button" class="' + (S.view === t[0] ? 'on' : '') +
           '" data-l3="view" data-view="' + t[0] + '">' + t[1] + '</button>';
@@ -274,10 +294,11 @@
     var body = !gMe()
       ? '<p class="muted">Entre na sua conta pra usar a Oficina.</p>'
       : S.view === 'homebrew' ? homebrewHtml()
+      : S.view === 'community' ? communityHtml()
       : S.view === 'multi' ? multiHtml()
       : ordemHtml();
     host.innerHTML = '<div class="card"><h2>🧪 Oficina</h2>' +
-      '<p class="muted">Crie homebrew, monte multiclasse e jogue Ordem Paranormal — tudo salvo na sua conta.</p>' +
+      '<p class="muted">Crie homebrew, publique na comunidade se quiser, monte multiclasse e jogue Ordem Paranormal — tudo salvo na sua conta.</p>' +
       '<div class="l3-subtabs" role="tablist" aria-label="Oficina">' + subtabs + '</div>' +
       (S.msg ? '<div class="l3-msg ' + (S.msgKind === 'err' ? 'err' : '') + '" role="status">' + E(S.msg) + '</div>' : '') +
       body + '</div>';
@@ -363,6 +384,8 @@
         '<span class="l3-badge">' + E(HB_KINDS[it.kind] || it.kind) + '</span>' +
         (it.mine ? '<span class="l3-badge mine">meu</span>'
           : '<span class="l3-badge">de ' + E(it.ownerName || 'outro jogador') + '</span>') +
+        (it.published ? '<span class="l3-badge community">🌐 na comunidade</span>' : '') +
+        (it.creditName ? '<span class="l3-badge">crédito: ' + E(it.creditName) + '</span>' : '') +
         (shared.length ? '<span class="l3-badge">📁 ' + E(shared.join(', ')) + '</span>' : '') +
         (hbSummary(it) ? '<div><b>' + E(hbSummary(it)) + '</b></div>' : '') +
         (it.description ? '<p class="l3-desc">' + E(it.description) + '</p>' : '') +
@@ -374,9 +397,78 @@
           : '<button type="button" class="small" data-l3="hb-add" data-id="' + E(it.id) + '">＋ ficha</button>') +
         (it.mine
           ? '<button type="button" class="small ghost" data-l3="hb-edit" data-id="' + E(it.id) + '">Editar</button>' +
+            (it.published
+              ? '<button type="button" class="small ghost" data-l3="hb-publish" data-id="' + E(it.id) + '" data-published="0" title="Tirar da comunidade (continua seu, na sua Oficina)">🌐 Despublicar</button>'
+              : '<button type="button" class="small ghost" data-l3="hb-publish" data-id="' + E(it.id) + '" data-published="1" title="Jogar na comunidade pra todo mundo encontrar, pegar e usar com seu crédito">🌐 Publicar</button>') +
             '<button type="button" class="small ghost" data-l3="hb-del" data-id="' + E(it.id) + '">Apagar</button>'
           : '') +
         '</div></div>';
+    }).join('') + '</div>';
+  }
+  // ================= COMUNIDADE DE HOMEBREW =================
+  // Só aparece o que o criador escolheu publicar. Busca no servidor
+  // (nome, descrição, detalhes e criador), filtro por categoria.
+  // Quem encontra pode pegar uma cópia pra própria Oficina
+  // (respeitando o limite de 10/categoria, com crédito ao criador
+  // original) ou usar direto na criação guiada.
+  function communityHtml() {
+    var kindTabs = [['', 'Tudo'], ['spell', '✨ Magias'], ['item', '🎒 Itens'], ['feat', '⭐ Talentos'], ['class', '🧬 Classes'], ['species', '🧝 Raças/Espécies']]
+      .map(function (t) {
+        return '<button type="button" class="small' + (S.comKind === t[0] ? '' : ' ghost') +
+          '" data-l3="com-kind" data-kind="' + t[0] + '">' + t[1] + '</button>';
+      }).join(' ');
+    return '<h3 style="margin:0 0 4px">🌐 Comunidade de homebrew</h3>' +
+      '<p class="muted" style="margin:0 0 10px">Criações que os jogadores escolheram publicar. ' +
+      'Pesquise, pegue uma cópia pra sua Oficina (com crédito ao criador original) ' +
+      'ou use direto na criação guiada. Pra publicar as suas, use 🌐 Publicar num homebrew seu ' +
+      '— nada entra aqui automaticamente.</p>' +
+      '<div class="l3-row">' + kindTabs + '</div>' + hbCountersHtml() +
+      '<div class="l3-row" style="margin:10px 0">' +
+      '<input class="l3-grow" id="l3ComSearch" type="search" placeholder="Pesquisar na comunidade (nome, efeito, criador...)..." value="' +
+      E(S.comSearch) + '" autocomplete="off">' +
+      '<button type="button" class="small ghost" data-l3="com-reload">↻ Atualizar</button></div>' +
+      '<div id="l3ComList">' + communityListHtml() + '</div>';
+  }
+  function communityListHtml() {
+    if (!S.comLoaded) return '<p class="muted">Carregando a comunidade...</p>';
+    if (S.comErr) return '<p class="err">Não consegui carregar a comunidade: ' + E(S.comErr) + '</p>' +
+      '<button type="button" class="small ghost" data-l3="com-reload">Tentar de novo</button>';
+    if (!S.comItems.length) {
+      return '<p class="muted">' + (S.comSearch || S.comKind
+        ? 'Nada encontrado com essa pesquisa. Tente outra palavra ou categoria.'
+        : 'Ninguém publicou nada ainda. Seja o primeiro: crie um homebrew e toque em 🌐 Publicar.') + '</p>';
+    }
+    return '<div class="l3-grid" style="margin-top:12px">' + S.comItems.map(function (it) {
+      var already = S.hbItems.some(function (x) {
+        return x.mine && String(x.copiedFromId) === String(it.id);
+      });
+      var full = !it.mine && !already && hbFull(it.kind);
+      return '<div class="l3-card"><h3>' + E(it.name) + '</h3>' +
+        '<span class="l3-badge">' + E(HB_KINDS[it.kind] || it.kind) + '</span>' +
+        '<span class="l3-badge community">🌐 comunidade</span>' +
+        (it.mine ? '<span class="l3-badge mine">meu · publicado por você</span>'
+          : '<span class="l3-badge">por ' + E(it.ownerName || 'outro jogador') + '</span>') +
+        (already ? '<span class="l3-badge mine">✓ já na sua Oficina</span>' : '') +
+        (hbSummary(it) ? '<div><b>' + E(hbSummary(it)) + '</b></div>' : '') +
+        (it.description ? '<p class="l3-desc">' + E(it.description) + '</p>' : '') +
+        (it.kind === 'species' && it.data && it.data.traits
+          ? '<p class="l3-desc"><b>Traços:</b> ' + E(it.data.traits) + '</p>' : '') +
+        '<div class="l3-row">' +
+        (it.mine
+          ? '<button type="button" class="small ghost" data-l3="hb-publish" data-id="' + E(it.id) + '" data-published="0">🌐 Despublicar</button>' +
+            '<button type="button" class="small ghost" data-l3="hb-edit" data-id="' + E(it.id) + '">Editar</button>'
+          : '<button type="button" class="small" data-l3="com-copy" data-id="' + E(it.id) + '"' +
+            (full ? ' disabled title="' + E(hbLimitMsg(it.kind)) + '"' : '') + '>' +
+            (already ? '📥 Já peguei' : '📥 Pegar pra minha Oficina') + '</button>' +
+            '<button type="button" class="small ghost" data-l3="com-guided" data-id="' + E(it.id) +
+            '" title="Abrir a criação guiada já usando esta criação (com crédito ao criador)">🧭 Usar na guiada</button>' +
+            (it.kind !== 'class'
+              ? '<button type="button" class="small ghost" data-l3="com-add" data-id="' + E(it.id) +
+                '" title="Colocar direto na ficha alvo da Oficina">＋ ficha</button>' : '')) +
+        '</div>' +
+        (full ? '<p class="err" style="margin:8px 0 0">' + E(hbLimitMsg(it.kind)) +
+          ' Ainda dá pra usar direto na guiada.</p>' : '') +
+        '</div>';
     }).join('') + '</div>';
   }
   function hbField(label, inner) { return '<div><label>' + label + '</label>' + inner + '</div>'; }
@@ -445,6 +537,13 @@
           return '<label class="l3-check"><input type="checkbox" data-hb-camp="' + E(c.id) + '"' + (on ? ' checked' : '') + '> 📁 ' + E(c.name) + '</label>';
         }).join('')
         : '<p class="muted">Você ainda não está em nenhuma campanha.</p>') +
+      '<label class="l3-check"><input type="checkbox" id="l3HbPublished"' +
+      (d.published ? ' checked' : '') + '> 🌐 Publicar na comunidade</label>' +
+      '<p class="muted" style="margin:0">Só entra na comunidade se você marcar: todo mundo ' +
+      'logado pode encontrar pela busca, pegar uma cópia ou usar na criação guiada, ' +
+      'sempre com crédito a você. Desmarcar despublica (o homebrew continua seu).</p>' +
+      (d.creditName ? '<p class="muted">Cópia da comunidade · crédito ao criador original: <b>' +
+        E(d.creditName) + '</b></p>' : '') +
       '<div class="l3-row" style="margin-top:10px"><button type="button" data-l3="hb-save"' +
       (blocked ? ' disabled title="' + E(hbLimitMsg(d.kind)) + '"' : '') + '>Salvar homebrew</button>' +
       '<button type="button" class="ghost" data-l3="hb-cancel">Cancelar</button></div></div>';
@@ -460,6 +559,7 @@
       d.data[k] = (k === 'level' || k === 'hitDie') ? clamp(num(inp.value, 0), 0, k === 'level' ? 9 : 12)
         : k === 'weightKg' ? Math.max(0, num(inp.value, 0)) : inp.value.trim();
     });
+    d.published = !!(el('l3HbPublished') && el('l3HbPublished').checked);
     d.campaignIds = [];
     document.querySelectorAll('[data-hb-camp]').forEach(function (cb) {
       if (cb.checked) {
@@ -474,7 +574,7 @@
     var d = S.hbDraft;
     if (!d.name) { setMsg('Dê um nome pro homebrew antes de salvar.', 'err'); render(); return; }
     if (hbBlocked(d)) { setMsg(hbLimitMsg(d.kind), 'err'); render(); return; }
-    var body = { kind: d.kind, name: d.name, description: d.description, data: d.data, campaignIds: d.campaignIds };
+    var body = { kind: d.kind, name: d.name, description: d.description, data: d.data, campaignIds: d.campaignIds, published: !!d.published };
     if (d.id) body.id = d.id;
     try {
       await apiCall('/api/homebrew', body);
@@ -490,13 +590,19 @@
     await loadHomebrew();
     setMsg('🧪 “' + d.name + '” salvo na Oficina (' + HB_KIND_PLURAL[d.kind] + ' ' +
       hbCount(d.kind) + '/' + S.hbLimit + ')' +
-      (d.campaignIds.length ? ' e compartilhado com ' + d.campaignIds.map(campName).join(', ') + '.' : '.'));
+      (d.published ? ' e publicado na 🌐 comunidade.' : '.') +
+      (d.campaignIds.length ? ' Compartilhado com ' + d.campaignIds.map(campName).join(', ') + '.' : ''));
     render();
   }
   async function hbAddToSheet(it) {
     var ch = targetChar();
     if (!ch) { setMsg('Abra ou crie um personagem em Personagens antes de adicionar.', 'err'); render(); return; }
     var d = it.data || {}, stamp = Date.now();
+    var credit = it.creditName || (!it.mine ? it.ownerName : '');
+    var creditNote = credit ? 'Crédito ao criador original: ' + credit + '.' : '';
+    var withCredit = function (text) {
+      return [text, creditNote].filter(Boolean).join(text ? '\n' : '');
+    };
     ch.spells = ch.spells || []; ch.inventory = ch.inventory || []; ch.feats = ch.feats || [];
     var already = function (list) {
       return list.some(function (x) { return String(typeof x === 'string' ? x : x.name || '').toLowerCase() === it.name.toLowerCase(); });
@@ -504,17 +610,18 @@
     if (it.kind === 'spell') {
       if (already(ch.spells)) { setMsg('“' + it.name + '” já está nas magias de ' + ch.name + '.', 'err'); render(); return; }
       ch.spells.push({ id: 'hb' + stamp, name: it.name, level: clamp(num(d.level, 0), 0, 9), prepared: true,
-        homebrew: true, school: d.school || '', damage: d.damage || '', description: it.description || '' });
+        homebrew: true, school: d.school || '', damage: d.damage || '', description: withCredit(it.description || '') });
     } else if (it.kind === 'item') {
       if (already(ch.inventory)) { setMsg('“' + it.name + '” já está no inventário de ' + ch.name + '.', 'err'); render(); return; }
       ch.inventory.push({ id: 'hb' + stamp, name: it.name, qty: 1, weightKg: Math.max(0, num(d.weightKg, 0)),
-        price: d.price || '', homebrew: true, description: it.description || '' });
+        price: d.price || '', homebrew: true, description: withCredit(it.description || '') });
     } else if (it.kind === 'feat') {
       if (already(ch.feats)) { setMsg('“' + it.name + '” já é um talento de ' + ch.name + '.', 'err'); render(); return; }
       ch.feats.push(it.name);
       var note = '🧪 Talento homebrew — ' + it.name +
         (d.prerequisite ? ' (pré-requisito: ' + d.prerequisite + ')' : '') +
-        (it.description ? ': ' + it.description : '');
+        (it.description ? ': ' + it.description : '') +
+        (creditNote ? ' ' + creditNote : '');
       ch.features = (ch.features ? ch.features.replace(/\s+$/, '') + '\n' : '') + note;
     } else if (it.kind === 'species') {
       ch.species = it.name;
@@ -522,7 +629,7 @@
       if (d.speed) ch.speed = d.speed;
       ch.speciesHomebrew = { name: it.name, size: d.size || '', speed: d.speed || ch.speed || '',
         darkvision: d.darkvision || '', lineage: d.lineage || '',
-        traits: d.traits || '', description: it.description || '' };
+        traits: d.traits || '', description: withCredit(it.description || '') };
       var block = '[Espécie homebrew]\n🧝 ' + it.name +
         (d.lineage ? ' (' + d.lineage + ')' : '') +
         (d.size ? ' · tamanho ' + d.size : '') +
@@ -530,6 +637,7 @@
         (d.darkvision ? ' · visão no escuro ' + d.darkvision : '') +
         (d.traits ? '\nTraços: ' + d.traits : '') +
         (it.description ? '\n' + it.description : '') +
+        (creditNote ? '\n' + creditNote : '') +
         '\n[/Espécie homebrew]';
       ch.features = String(ch.features || '')
         .replace(/\[Espécie homebrew\][\s\S]*?\[\/Espécie homebrew\]\n?/, '')
@@ -933,7 +1041,62 @@
         S.view = btn.getAttribute('data-view'); setMsg(''); render();
         if (S.view === 'ordem' && !S.ordemLoaded) loadOrdem().then(render);
         if (S.view !== 'ordem' && !S.hbLoaded) loadHomebrew().then(render);
+        if (S.view === 'community') loadCommunity().then(render);
         break;
+      case 'com-kind':
+        S.comKind = btn.getAttribute('data-kind') || '';
+        S.comLoaded = false; render();
+        loadCommunity().then(render);
+        break;
+      case 'com-reload':
+        S.comLoaded = false; render();
+        loadCommunity().then(render);
+        break;
+      case 'hb-publish': {
+        var pub = S.hbItems.find(function (x) { return String(x.id) === String(id); }) ||
+          S.comItems.find(function (x) { return String(x.id) === String(id); });
+        var want = btn.getAttribute('data-published') === '1';
+        if (pub) run(apiCall('/api/homebrew/publish', { id: pub.id, published: want })
+          .then(function () { return Promise.all([loadHomebrew(), loadCommunity()]); })
+          .then(function () {
+            setMsg(want
+              ? '🌐 “' + pub.name + '” publicado na comunidade — todo mundo pode encontrar, pegar e usar com seu crédito.'
+              : '“' + pub.name + '” despublicado: saiu da comunidade e continua seu, na sua Oficina.');
+            render();
+          }));
+        break;
+      }
+      case 'com-copy': {
+        var src = S.comItems.find(function (x) { return String(x.id) === String(id); });
+        if (src) run(apiCall('/api/homebrew/copy', { id: src.id }).then(function (r) {
+          return loadHomebrew().then(function () {
+            setMsg(r.already
+              ? '📥 “' + src.name + '” já está na sua Oficina (crédito: ' +
+                (src.ownerName || 'criador original') + ').'
+              : '📥 “' + src.name + '” copiado pra sua Oficina (' +
+                HB_KIND_PLURAL[src.kind] + ' ' + hbCount(src.kind) + '/' + S.hbLimit +
+                '), com crédito a ' + (src.ownerName || 'criador original') +
+                '. Já dá pra usar na criação guiada e no ＋ ficha.');
+            render();
+          });
+        }));
+        break;
+      }
+      case 'com-guided': {
+        var guided = S.comItems.find(function (x) { return String(x.id) === String(id); });
+        if (guided && window.Wizard && Wizard.open) {
+          Wizard.open({ homebrewItem: clone(guided) });
+        } else if (guided) {
+          setMsg('Criação guiada não carregou — pegue a cópia pra Oficina e use por lá.', 'err');
+          render();
+        }
+        break;
+      }
+      case 'com-add': {
+        var addCom = S.comItems.find(function (x) { return String(x.id) === String(id); });
+        if (addCom) run(hbAddToSheet(addCom));
+        break;
+      }
       case 'hb-kind': S.hbKind = btn.getAttribute('data-kind') || ''; render(); break;
       case 'hb-reload': S.hbLoaded = false; render(); loadHomebrew().then(render); break;
       case 'hb-new': {
@@ -949,14 +1112,15 @@
           render();
           break;
         }
-        S.hbDraft = { kind: S.hbKind || firstFree, name: '', description: '', data: {}, campaignIds: [] };
+        S.hbDraft = { kind: S.hbKind || firstFree, name: '', description: '', data: {}, campaignIds: [], published: false };
         setMsg(''); render();
         if (el('l3HbName')) el('l3HbName').focus();
         break;
       }
       case 'hb-edit': {
-        var it = S.hbItems.find(function (x) { return String(x.id) === String(id); });
-        if (it) { S.hbDraft = clone(it); render(); }
+        var it = S.hbItems.find(function (x) { return String(x.id) === String(id); }) ||
+          S.comItems.find(function (x) { return String(x.id) === String(id) && x.mine; });
+        if (it) { S.hbDraft = clone(it); S.view = 'homebrew'; render(); }
         break;
       }
       case 'hb-cancel': S.hbDraft = null; render(); break;
@@ -1147,6 +1311,17 @@
       if (list) list.innerHTML = hbListHtml();
       return;
     }
+    if (t.id === 'l3ComSearch') {
+      S.comSearch = t.value;
+      clearTimeout(comSearchTimer);
+      comSearchTimer = setTimeout(function () {
+        loadCommunity().then(function () {
+          var box = el('l3ComList');
+          if (box) box.innerHTML = communityListHtml();
+        });
+      }, 300);
+      return;
+    }
     if (t.hasAttribute && t.hasAttribute('data-mc-level')) {
       var i = num(t.getAttribute('data-mc-level'), -1);
       if (S.mcDraft && S.mcDraft.classes[i]) {
@@ -1314,6 +1489,7 @@
       setMsg('');
       render();
       loadHomebrew().then(render);
+      if (S.view === 'community') loadCommunity().then(render);
       if (!S.ordemLoaded || S.view === 'ordem') loadOrdem().then(render);
     });
     // As outras abas (app.js) não conhecem a nossa seção: esconde aqui.

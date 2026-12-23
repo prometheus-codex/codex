@@ -1205,6 +1205,20 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
 .theme-preview i:nth-child(3){height:88%}
 .settings-frames{margin-top:16px;padding-top:4px;border-top:2px solid var(--ink)}
 .settings-frames .soc-frames{margin-top:10px}
+.settings-nick{margin-top:16px;padding-top:4px;border-top:2px solid var(--ink)}
+.soc-nick{margin-top:10px}
+.soc-nick h4{margin:0 0 6px}
+.soc-nick-preview{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  border:3px dashed var(--ink);border-radius:10px;padding:8px 12px;margin:0 0 10px;
+  background:var(--panel);color:var(--ink)}
+.soc-nick-preview b{font-size:22px;overflow-wrap:anywhere;min-width:0}
+.soc-nick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));
+  gap:8px;margin:8px 0 4px}
+.soc-nick-pick{display:flex;flex-direction:column;align-items:center;gap:3px;
+  padding:9px 7px;font-size:13px;text-transform:none;letter-spacing:0;min-width:0}
+.soc-nick-pick.on{outline:3px solid var(--ink);outline-offset:1px}
+.soc-nick-sample{font-size:17px;font-weight:700;max-width:100%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .preview-paper{background:repeating-linear-gradient(#fff 0 13px,#dbe7f3 13px 14px)}
 .preview-paper i{background:#fff}.preview-paper i:nth-child(2){background:#245a8f}.preview-paper i:nth-child(3){background:#b3261e}
 .preview-parchment{background:radial-gradient(circle at 25% 20%,#f3e2bb,#d9bd8a 62%,#b98d55)}
@@ -2371,7 +2385,7 @@ details.hint p{margin:6px 0 2px;max-width:62ch}
 <div id="settingsOverlay" class="settings-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <section class="settings-card">
     <div class="settings-head"><div><h2 id="settingsTitle">⚙️ Configurações</h2>
-      <p class="muted">Tema do site/app inteiro e moldura do seu avatar.</p></div>
+      <p class="muted">Tema do site/app inteiro, nick estilizado e moldura do seu avatar.</p></div>
       <button type="button" class="small ghost" onclick="closeSettings()" aria-label="Fechar configurações">✕</button></div>
     <div class="theme-grid" role="radiogroup" aria-label="Tema do CODEX">
       <button type="button" class="theme-option" data-theme-option="paper" role="radio" aria-checked="false">
@@ -2392,6 +2406,7 @@ details.hint p{margin:6px 0 2px;max-width:62ch}
         <em class="theme-check">✓ Tema atual</em></button>
     </div>
     <p class="muted" id="themeSavedNote">A escolha fica salva neste aparelho e, quando você está logado, também ligada à sua conta neste aparelho.</p>
+    <div id="settingsNick" class="settings-nick"></div>
     <div id="settingsFrames" class="settings-frames"></div>
   </section>
 </div>

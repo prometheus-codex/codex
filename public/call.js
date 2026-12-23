@@ -205,7 +205,7 @@
     return 'Campanha';
   }
   function myName() {
-    if (typeof me !== 'undefined' && me) return me.displayName || me.username || 'Você';
+    if (typeof me !== 'undefined' && me) return (me.profile && (me.profile.nick || me.profile.displayName)) || me.username || 'Você';
     return 'Você';
   }
   function sameCampaign(a, b) {

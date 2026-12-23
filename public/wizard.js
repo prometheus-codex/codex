@@ -1,7 +1,9 @@
 // CODEX — criação guiada dinâmica: tudo escolhido passo a passo, prévia ao vivo.
 // Homebrews do próprio usuário (e os compartilhados com ele via
 // campanha, que /api/homebrew já filtra) aparecem como opções 🧪 nos
-// passos de espécie, classe, magias, equipamento e talentos.
+// passos de espécie, classe, magias, equipamento e talentos. Um item
+// da 🌐 comunidade pode vir direto da Oficina (opts.homebrewItem):
+// entra pré-selecionado no passo certo, com crédito ao criador.
 (function () {
   const R = RULES;
   const STANDARD = [15, 14, 13, 12, 10, 8];
@@ -15,7 +17,7 @@
 
   function fresh() {
     return { name:'', species:'Humano', lineage:'', background:'Guarda', className:'Guerreiro', subclass:'',
-      speciesHbId:null, classHbId:null, hbSpellIds:[], hbItemIds:[],
+      speciesHbId:null, classHbId:null, hbSpellIds:[], hbItemIds:[], hbFeatId:null,
       level:1, alignment:'Neutro e Bom', portrait:'',
       method:'padrao', base:{str:15,dex:14,con:13,int:12,wis:10,cha:8}, rolled:[],
       bgMode:'2-1', bgPlus2:'str', bgPlus1:'con',
@@ -29,7 +31,16 @@
   const hbById = id => hbItems.find(i => String(i.id) === String(id)) || null;
   const hbSpecies = () => d && d.speciesHbId != null ? hbById(d.speciesHbId) : null;
   const hbClass = () => d && d.classHbId != null ? hbById(d.classHbId) : null;
-  const hbOwner = it => it.mine ? 'meu homebrew' : 'homebrew de ' + (it.ownerName || 'outro jogador');
+  const hbCredit = it => it.creditName || (!it.mine ? it.ownerName : '');
+  const hbOwner = it => it.mine
+    ? 'meu homebrew' + (it.creditName ? ' · crédito: ' + it.creditName : '')
+    : (it.published ? '🌐 comunidade · ' : '') +
+      'homebrew de ' + (it.ownerName || 'outro jogador');
+  const creditNote = it => {
+    const credit = hbCredit(it);
+    return credit ? 'Crédito ao criador original: ' + credit + '.' : '';
+  };
+  const withCredit = (it, text) => [text, creditNote(it)].filter(Boolean).join(text ? '\n' : '');
   function speciesDef() {
     const hb = hbSpecies();
     if (!hb) return R.SPECIES[d.species];
@@ -94,6 +105,9 @@
     const feats = [];
     if (bg) feats.push(bg.feat);
     if (sp && sp.extraFeat) feats.push(d.featChoice || 'Alerta');
+    // Talento vindo direto da comunidade entra mesmo sem Humano.
+    const hbFeat = d.hbFeatId != null ? hbById(d.hbFeatId) : null;
+    if (hbFeat && !feats.includes(hbFeat.name)) feats.push(hbFeat.name);
     const c = { name: d.name || 'Sem nome', className: d.className, subclass: d.level >= 3 ? d.subclass : '',
       species: d.species, lineage: d.lineage, background: d.background, level: d.level,
       alignment: d.alignment, abilities, skills,
@@ -109,7 +123,7 @@
       const data = it.data || {};
       c.spells.push({ id:'hb' + it.id, name: it.name,
         level: Math.max(0, Math.min(9, +data.level || 0)), prepared: true, homebrew: true,
-        school: data.school || '', damage: data.damage || '', description: it.description || '' });
+        school: data.school || '', damage: data.damage || '', description: withCredit(it, it.description || '') });
     });
     if (hbCls) {
       // Classe homebrew mora em classes[0] com conjuração/dado/atributo
@@ -125,7 +139,7 @@
       c.speciesHomebrew = { name: hbSp.name, size: data.size || '',
         speed: data.speed || c.speed || '', darkvision: data.darkvision || '',
         lineage: data.lineage || '', traits: data.traits || '',
-        description: hbSp.description || '' };
+        description: withCredit(hbSp, hbSp.description || '') };
     }
     // Características automáticas de todos os níveis + escolhas (subclasse,
     // estilo, invocações, manobras, maestria, talentos/Aumentos de Atributo)
@@ -155,7 +169,7 @@
       const data = it.data || {};
       inv.push({ id:'hb' + it.id, name: it.name, qty: 1,
         weightKg: Math.max(0, +data.weightKg || 0), price: data.price || '',
-        homebrew: true, description: it.description || '' });
+        homebrew: true, description: withCredit(it, it.description || '') });
     });
     c.inventory = inv;
     let speciesLines;
@@ -168,6 +182,7 @@
         (data.darkvision ? ' · visão no escuro ' + data.darkvision : '') +
         (data.traits ? '\nTraços: ' + data.traits : '') +
         (hbSp.description ? '\n' + hbSp.description : '') +
+        (creditNote(hbSp) ? '\n' + creditNote(hbSp) : '') +
         '\n[/Espécie homebrew]'];
     } else {
       const det = PROGRESSION.SPECIES_DETAIL[d.species];
@@ -177,13 +192,15 @@
     }
     const hbLines = [];
     if (hbCls) hbLines.push('🧬 Classe homebrew — ' + hbCls.name +
-      (hbCls.description ? ': ' + hbCls.description : ''));
+      (hbCls.description ? ': ' + hbCls.description : '') +
+      (creditNote(hbCls) ? ' ' + creditNote(hbCls) : ''));
     hbOf('feat').forEach(it => {
       if ((c.feats || []).includes(it.name)) {
         const data = it.data || {};
         hbLines.push('🧪 Talento homebrew — ' + it.name +
           (data.prerequisite ? ' (pré-requisito: ' + data.prerequisite + ')' : '') +
-          (it.description ? ': ' + it.description : ''));
+          (it.description ? ': ' + it.description : '') +
+          (creditNote(it) ? ' ' + creditNote(it) : ''));
       }
     });
     c.features = [...speciesLines, ...hbLines, c.features].filter(Boolean).join('\n');
@@ -467,6 +484,29 @@
     open(opts) {
       if (window.loadClassDetails) loadClassDetails();
       d = fresh(); step = 0; npcCampaignId = opts && opts.npcCampaignId || null;
+      // Item vindo da 🌐 comunidade (Oficina → Usar na guiada): entra
+      // na lista de homebrews e já pré-selecionado no passo dele.
+      const pendingHb = opts && opts.homebrewItem ? opts.homebrewItem : null;
+      const applyPendingHb = () => {
+        if (!pendingHb || !d) return;
+        if (!hbItems.some(i => String(i.id) === String(pendingHb.id))) {
+          hbItems = [...hbItems, pendingHb];
+        }
+        const it = hbById(pendingHb.id) || pendingHb;
+        if (it.kind === 'species') {
+          d.species = it.name; d.speciesHbId = it.id;
+          d.lineage = (it.data || {}).lineage || '';
+        } else if (it.kind === 'class') {
+          d.className = it.name; d.classHbId = it.id;
+          d.armor = 'Couro'; d.shield = false;
+        } else if (it.kind === 'spell') {
+          if (!d.hbSpellIds.some(id => String(id) === String(it.id))) d.hbSpellIds.push(it.id);
+        } else if (it.kind === 'item') {
+          if (!d.hbItemIds.some(id => String(id) === String(it.id))) d.hbItemIds.push(it.id);
+        } else if (it.kind === 'feat') {
+          d.featChoice = it.name; d.hbFeatId = it.id;
+        }
+      };
       // Homebrews meus + compartilhados comigo via campanha (o
       // servidor filtra); chegam async e a tela redesenha sem perder
       // o que já foi escolhido.
@@ -475,13 +515,15 @@
         api('/api/homebrew').then(r => {
           hbItems = Array.isArray(r.items) ? r.items : [];
           hbLoaded = true;
+          applyPendingHb();
           if (document.getElementById('wizardOverlay')) render();
         }).catch(e => {
           hbErr = e && e.message ? e.message : String(e);
           hbLoaded = true;
+          applyPendingHb();
           if (document.getElementById('wizardOverlay')) render();
         });
-      } else hbLoaded = true;
+      } else { hbLoaded = true; applyPendingHb(); }
       render();
     },
     close() { const ov = document.getElementById('wizardOverlay'); if (ov) ov.remove(); },
@@ -512,7 +554,7 @@
     },
     pickFeatHb(id) {
       const it = hbById(id); if (!it) return;
-      d.featChoice = it.name; render();
+      d.featChoice = it.name; d.hbFeatId = it.id; render();
     },
     asiPickFeatHb(level, id) {
       const it = hbById(id); if (!it) return;

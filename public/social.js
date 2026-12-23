@@ -40,10 +40,118 @@
   }
   function el(id) { return document.getElementById(id); }
   function loggedIn() { return typeof me !== 'undefined' && !!me; }
+  // Nome que aparece pros outros: nick estilizado (Configurações)
+  // se tiver, senão nome de exibição, senão @login.
+  function shownName(p) {
+    return (p && (p.nick || p.displayName || p.username)) || '?';
+  }
+  // ---------- Nick estilizado: letras especiais Unicode ----------
+  // Editor mora nas Configurações (junto de temas e molduras),
+  // sincronizado com o perfil: tocar num estilo aplica e salva na
+  // hora, e o nick aparece no perfil, conversas, grupos, chat da
+  // campanha e aba ADM. O @login e o nome de exibição não mudam.
+  function rangeMap(upper, lower, digit, exceptions) {
+    var map = {}, i, ch;
+    for (i = 0; i < 26; i++) {
+      if (upper != null) map[String.fromCharCode(65 + i)] = String.fromCodePoint(upper + i);
+      if (lower != null) map[String.fromCharCode(97 + i)] = String.fromCodePoint(lower + i);
+    }
+    if (digit != null) for (i = 0; i < 10; i++) map[String(i)] = String.fromCodePoint(digit + i);
+    if (exceptions) for (ch in exceptions) map[ch] = exceptions[ch];
+    return map;
+  }
+  function bothCases(pairs) {
+    var map = {};
+    Object.keys(pairs).forEach(function (k) {
+      map[k] = pairs[k]; map[k.toUpperCase()] = pairs[k];
+    });
+    return map;
+  }
+  var SMALL_CAPS = bothCases({ a:'ᴀ',b:'ʙ',c:'ᴄ',d:'ᴅ',e:'ᴇ',f:'ꜰ',g:'ɢ',h:'ʜ',i:'ɪ',j:'ᴊ',k:'ᴋ',l:'ʟ',m:'ᴍ',n:'ɴ',o:'ᴏ',p:'ᴘ',q:'ꞯ',r:'ʀ',s:'ꜱ',t:'ᴛ',u:'ᴜ',v:'ᴠ',w:'ᴡ',x:'ꭓ',y:'ʏ',z:'ᴢ' });
+  var SUPERSCRIPT = bothCases({ a:'ᵃ',b:'ᵇ',c:'ᶜ',d:'ᵈ',e:'ᵉ',f:'ᶠ',g:'ᵍ',h:'ʰ',i:'ⁱ',j:'ʲ',k:'ᵏ',l:'ˡ',m:'ᵐ',n:'ⁿ',o:'ᵒ',p:'ᵖ',q:'q',r:'ʳ',s:'ˢ',t:'ᵗ',u:'ᵘ',v:'ᵛ',w:'ʷ',x:'ˣ',y:'ʸ',z:'ᶻ' });
+  '⁰¹²³⁴⁵⁶⁷⁸⁹'.split('').forEach(function (d, i) { SUPERSCRIPT[String(i)] = d; });
+  var BUBBLE = rangeMap(0x24B6, 0x24D0, null);
+  BUBBLE['0'] = '⓪';
+  for (var bi = 1; bi < 10; bi++) BUBBLE[String(bi)] = String.fromCodePoint(0x2460 + bi - 1);
+  var NICK_STYLES = [
+    { id: 'normal', label: 'Normal', map: {} },
+    { id: 'negrito', label: 'Negrito', map: rangeMap(0x1D400, 0x1D41A, 0x1D7CE) },
+    { id: 'italico', label: 'Itálico', map: rangeMap(0x1D434, 0x1D44E, null, { h: 'ℎ' }) },
+    { id: 'negrito-italico', label: 'Negrito itálico', map: rangeMap(0x1D468, 0x1D482, 0x1D7CE) },
+    { id: 'gotico', label: 'Gótico', map: rangeMap(0x1D504, 0x1D51E, null,
+      { C:'ℭ', H:'ℌ', I:'ℑ', R:'ℜ', Z:'ℨ' }) },
+    { id: 'gotico-negrito', label: 'Gótico negrito', map: rangeMap(0x1D56C, 0x1D586, null) },
+    { id: 'script', label: 'Script', map: rangeMap(0x1D49C, 0x1D4B6, null,
+      { B:'ℬ', E:'ℰ', F:'ℱ', H:'ℋ', I:'ℐ', L:'ℒ', M:'ℳ', R:'ℛ', e:'ℯ', g:'ℊ', o:'ℴ' }) },
+    { id: 'script-negrito', label: 'Script negrito', map: rangeMap(0x1D4D0, 0x1D4EA, null) },
+    { id: 'duplo', label: 'Traço duplo', map: rangeMap(0x1D538, 0x1D552, 0x1D7D8,
+      { C:'ℂ', H:'ℍ', N:'ℕ', P:'ℙ', Q:'ℚ', R:'ℝ', Z:'ℤ' }) },
+    { id: 'sans', label: 'Sans', map: rangeMap(0x1D5A0, 0x1D5BA, 0x1D7E2) },
+    { id: 'sans-negrito', label: 'Sans negrito', map: rangeMap(0x1D5D4, 0x1D5EE, 0x1D7EC) },
+    { id: 'sans-italico', label: 'Sans itálico', map: rangeMap(0x1D608, 0x1D622, null) },
+    { id: 'mono', label: 'Monoespaçada', map: rangeMap(0x1D670, 0x1D68A, 0x1D7F6) },
+    { id: 'bolha', label: 'Bolha', map: BUBBLE },
+    { id: 'bolha-cheia', label: 'Bolha cheia', map: rangeMap(0x1F150, 0x1F150, null) },
+    { id: 'quadrado', label: 'Quadrado', map: rangeMap(0x1F130, 0x1F130, null) },
+    { id: 'quadrado-cheio', label: 'Quadrado cheio', map: rangeMap(0x1F170, 0x1F170, null) },
+    { id: 'largo', label: 'Largo', map: rangeMap(0xFF21, 0xFF41, 0xFF10) },
+    { id: 'pequeno', label: 'Pequeno', map: SMALL_CAPS },
+    { id: 'sobrescrito', label: 'Sobrescrito', map: SUPERSCRIPT },
+    { id: 'riscado', label: 'Riscado', combining: '\u0336' },
+    { id: 'sublinhado', label: 'Sublinhado', combining: '\u0332' },
+    { id: 'espacado', label: 'Espaçado', spaced: true }
+  ];
+  // Tira o estilo de um nick já estilizado pra reaplicar outro por
+  // cima sem empilhar: NFKD destila matemático/bolha/largo/sobrescrito
+  // de volta pra letra comum; bolha/quadrado cheios e pequeno
+  // (small caps) voltam na mão. Acentos sobrevivem (decompostos).
+  function destyleNick(text) {
+    var s = String(text || '');
+    s = s.replace(/[\u{1F150}-\u{1F169}]/gu, function (c) {
+      return String.fromCharCode(65 + c.codePointAt(0) - 0x1F150); });
+    s = s.replace(/[\u{1F170}-\u{1F189}]/gu, function (c) {
+      return String.fromCharCode(65 + c.codePointAt(0) - 0x1F170); });
+    s = s.replace(/[\u{1F130}-\u{1F149}]/gu, function (c) {
+      return String.fromCharCode(65 + c.codePointAt(0) - 0x1F130); });
+    s = s.normalize('NFKD').replace(/[\u0332\u0336\u0338]/g, '');
+    var rev = {};
+    Object.keys(SMALL_CAPS).forEach(function (k) {
+      if (k === k.toLowerCase()) rev[SMALL_CAPS[k]] = k;
+    });
+    s = Array.from(s).map(function (c) { return rev[c] || c; }).join('');
+    return s;
+  }
+  // Agrupa letra + acentos combinantes pra estilizar a letra e
+  // manter o acento (á vira 𝐚 + acento, ç vira 𝐜 + cedilha).
+  function nickClusters(s) {
+    var out = [];
+    Array.from(s).forEach(function (c) {
+      if (/[\u0300-\u036F]/.test(c) && out.length) out[out.length - 1] += c;
+      else out.push(c);
+    });
+    return out;
+  }
+  function styleNick(text, style) {
+    var base = destyleNick(text).replace(/\s+/g, ' ').trim();
+    if (!style || style.id === 'normal') return base.normalize('NFC');
+    var clusters = nickClusters(base);
+    if (style.spaced) return clusters.join(' ');
+    return clusters.map(function (cluster) {
+      var chars = Array.from(cluster);
+      var first = chars[0], rest = chars.slice(1).join('');
+      if (first === ' ') return ' ';
+      var mapped = (style.map && style.map[first]) || first;
+      return mapped + rest + (style.combining || '');
+    }).join('');
+  }
+  function nickVisibleLen(s) {
+    return Array.from(String(s || ''))
+      .filter(function (c) { return !/[\u0300-\u036F]/.test(c); }).length;
+  }
   // Avatar sempre dentro da moldura escolhida (sem moldura = anel
   // simples do tema), pra aura aparecer em todo lugar igual.
   function avatarHtml(p, cls) {
-    var name = (p && (p.displayName || p.username)) || '?';
+    var name = shownName(p);
     var frame = (p && p.frame) || '';
     var inner = (p && p.avatarUrl)
       ? '<img class="soc-avatar" src="' + esc(p.avatarUrl) +
@@ -211,8 +319,8 @@
     toast.dataset.socToast = chat.id;
     toast.setAttribute('role', 'alert');
     var title = chat.kind === 'group'
-      ? last.author.displayName + ' · ' + chat.title
-      : last.author.displayName;
+      ? shownName(last.author) + ' · ' + chat.title
+      : shownName(last.author);
     toast.innerHTML = avatarHtml(last.author) +
       '<span class="soc-toast-main"><b>' + esc(title) + '</b>' +
       '<span class="soc-toast-preview">' + esc(last.text) + '</span></span>' +
@@ -287,8 +395,8 @@
       var last = c.lastMessage;
       showBrowserNotification(c,
         c.kind === 'group'
-          ? last.author.displayName + ' · ' + c.title
-          : last.author.displayName,
+          ? shownName(last.author) + ' · ' + c.title
+          : shownName(last.author),
         last.text);
     });
   }
@@ -354,14 +462,133 @@
     box.innerHTML = framePickerHtml();
     bindFramePicker(box);
   }
-  document.addEventListener('codex-settings-open', renderSettingsFrames);
+  // ---------- Editor de nick estilizado (Configurações) ----------
+  // Fica junto de temas e molduras, sincronizado com o perfil:
+  // salvar aqui atualiza o cartão do perfil, o cabeçalho e as
+  // conversas na hora. Tocar num estilo aplica num toque; também
+  // dá pra editar o nick final na mão e salvar, ou remover.
+  var nickEditorDirty = false;
+  function syncMeProfile(profile) {
+    myProfile = profile;
+    if (loggedIn()) me.profile = profile;
+    var who = el('who');
+    if (who && loggedIn()) {
+      who.textContent = shownName(profile) + (me.isAdmin ? ' (admin)' : '');
+    }
+  }
+  function renderSettingsNick(force) {
+    var box = el('settingsNick');
+    if (!box) return;
+    if (!force && nickEditorDirty && box.innerHTML) return; // não apaga o que está digitando
+    if (!loggedIn()) {
+      box.innerHTML = '<div class="soc-nick"><h4>✍️ Nick estilizado</h4>' +
+        '<p class="muted" style="margin:0">Entre na sua conta pra montar seu ' +
+        'nick com letras especiais diferenciadas.</p></div>';
+      return;
+    }
+    if (!myProfile) {
+      box.innerHTML = '<div class="soc-nick"><h4>✍️ Nick estilizado</h4>' +
+        '<p class="muted" style="margin:0">Carregando seu perfil...</p></div>';
+      if (!settingsFramesLoading) {
+        settingsFramesLoading = true;
+        loadChats(false).then(function () {
+          settingsFramesLoading = false;
+          renderSettingsNick(true);
+        }).catch(function () { settingsFramesLoading = false; });
+      }
+      return;
+    }
+    nickEditorDirty = false;
+    var base = destyleNick(myProfile.nick || myProfile.displayName || myProfile.username)
+      .normalize('NFC');
+    box.innerHTML = '<div class="soc-nick"><h4>✍️ Nick estilizado</h4>' +
+      '<p class="muted" style="margin:0 0 8px">Letras especiais diferenciadas no seu nome: ' +
+      'aparece no perfil, nas conversas, nos grupos, no chat da campanha e na aba ADM. ' +
+      'Seu @' + esc(myProfile.username) + ' e o nome de exibição continuam os mesmos.</p>' +
+      '<div class="soc-nick-preview">' + avatarHtml(myProfile) +
+      '<b id="socNickPreview">' + esc(myProfile.nick || myProfile.displayName) + '</b>' +
+      '<span class="muted" id="socNickCount"></span></div>' +
+      '<label>Texto do nick</label>' +
+      '<input id="socNickBase" maxlength="40" autocomplete="off" value="' + esc(base) + '">' +
+      '<p class="muted" style="margin:6px 0 0">Toque num estilo pra aplicar na hora:</p>' +
+      '<div class="soc-nick-grid" id="socNickGrid"></div>' +
+      '<label>Nick final (dá pra ajustar na mão)</label>' +
+      '<input id="socNickFinal" maxlength="120" autocomplete="off" value="' +
+      esc(myProfile.nick || '') + '" placeholder="Sem nick: aparece o nome de exibição">' +
+      '<p class="err" id="socNickErr"></p>' +
+      '<div class="row"><button type="button" class="small" id="socNickSave">Salvar nick</button>' +
+      (myProfile.nick
+        ? '<button type="button" class="small ghost" id="socNickRemove">Remover nick</button>' : '') +
+      '</div></div>';
+    var baseInput = el('socNickBase'), finalInput = el('socNickFinal');
+    function paintNickGrid() {
+      var text = baseInput.value;
+      el('socNickGrid').innerHTML = NICK_STYLES.map(function (st) {
+        var styled = styleNick(text || 'Nick', st);
+        var on = !!myProfile.nick && styleNick(text, st) === myProfile.nick;
+        return '<button type="button" class="soc-nick-pick' + (on ? ' on' : '') +
+          '" data-soc-nick-style="' + st.id + '" aria-pressed="' + (on ? 'true' : 'false') +
+          '" title="Aplicar ' + esc(st.label) + '"><span class="soc-nick-sample">' +
+          esc(styled) + '</span><span class="muted">' + esc(st.label) + (on ? ' ✓' : '') +
+          '</span></button>';
+      }).join('');
+      el('socNickGrid').querySelectorAll('[data-soc-nick-style]').forEach(function (b) {
+        b.onclick = function () {
+          var st = NICK_STYLES.find(function (x) { return x.id === b.dataset.socNickStyle; });
+          saveNick(styleNick(baseInput.value, st));
+        };
+      });
+    }
+    function paintNickPreview() {
+      var final = finalInput.value.trim();
+      el('socNickPreview').textContent = final || myProfile.displayName;
+      var len = nickVisibleLen(final);
+      el('socNickCount').textContent = final ? len + '/40' : '';
+      el('socNickCount').classList.toggle('err', len > 40);
+    }
+    baseInput.addEventListener('input', function () {
+      nickEditorDirty = true; paintNickGrid();
+    });
+    finalInput.addEventListener('input', function () {
+      nickEditorDirty = true; paintNickPreview();
+    });
+    el('socNickSave').onclick = function () { saveNick(finalInput.value); };
+    var rm = el('socNickRemove');
+    if (rm) rm.onclick = function () { saveNick(''); };
+    paintNickGrid();
+    paintNickPreview();
+  }
+  async function saveNick(nick) {
+    var errBox = el('socNickErr');
+    if (nickVisibleLen(String(nick || '').trim()) > 40) {
+      if (errBox) errBox.textContent = 'Nick muito longo: no máximo 40 caracteres.';
+      return;
+    }
+    try {
+      var r = await api('/api/social/profile', { nick: nick });
+      syncMeProfile(r.profile);
+      nickEditorDirty = false;
+      renderSettingsNick(true);
+      renderMyProfile();
+      loadChats(false);
+    } catch (e) {
+      if (errBox) errBox.textContent = e.message; else alert(e.message);
+    }
+  }
+  document.addEventListener('codex-settings-open', function () {
+    renderSettingsFrames();
+    renderSettingsNick(true);
+  });
   function renderMyProfile() {
     var box = el('socMyProfile');
     if (!box || !myProfile) return;
     box.innerHTML =
       '<div class="soc-profile-head">' + avatarHtml(myProfile, 'soc-avatar-big') +
-      '<div class="soc-profile-who"><h3>' + esc(myProfile.displayName) + onlineDot(myProfile) + '</h3>' +
-      '<p class="muted" style="margin:0">@' + esc(myProfile.username) + '</p>' +
+      '<div class="soc-profile-who"><h3>' + esc(shownName(myProfile)) + onlineDot(myProfile) + '</h3>' +
+      '<p class="muted" style="margin:0">' +
+      (myProfile.nick && myProfile.displayName !== myProfile.nick
+        ? esc(myProfile.displayName) + ' · ' : '') +
+      '@' + esc(myProfile.username) + '</p>' +
       (myProfile.bio ? '<p style="margin:4px 0 0">' + esc(myProfile.bio) + '</p>'
         : '<p class="muted" style="margin:4px 0 0">Sem bio ainda. Conta quem você é na mesa.</p>') +
       discordBadge(myProfile) +
@@ -369,6 +596,7 @@
       '<div class="row" style="margin-top:10px">' +
       '<details class="gear-menu"><summary aria-label="Opções do perfil" title="Editar perfil e foto">⚙️</summary><div class="gear-pop">' +
       '<button type="button" class="small ghost" id="socEditProfileBtn">✏️ Editar perfil</button>' +
+      '<button type="button" class="small ghost" id="socNickBtn">✍️ Nick estilizado</button>' +
       '<label class="btnlike small" style="cursor:pointer">📷 ' +
       (myProfile.avatarUrl ? 'Trocar foto' : 'Foto do perfil') +
       '<input type="file" accept="image/*" class="hidden" id="socAvatarInput"></label>' +
@@ -381,18 +609,22 @@
       '<div id="socDiscordBox" class="soc-discord-box">' +
       '<p class="muted" style="margin:0">Conferindo o vínculo...</p></div></details>';
     el('socEditProfileBtn').onclick = showProfileForm;
+    el('socNickBtn').onclick = function () {
+      if (window.openSettings) openSettings();
+    };
     el('socAvatarInput').onchange = function () { uploadAvatar(this); };
     var rm = el('socAvatarRemove');
     if (rm) rm.onclick = removeAvatar;
     bindFramePicker(box);
     renderDiscordBox();
     renderSettingsFrames(); // Configurações acompanham o perfil
+    renderSettingsNick();
   }
   async function pickFrame(frame) {
     if ((myProfile.frame || '') === frame) return;
     try {
       var r = await api('/api/social/profile', { frame: frame });
-      myProfile = r.profile;
+      syncMeProfile(r.profile);
       renderMyProfile();
       renderSettingsFrames();
       loadChats(false);
@@ -420,7 +652,7 @@
           if (!confirm('Desvincular o Discord? A foto e o nome atuais ficam no perfil.')) return;
           try {
             var r = await api('/api/social/discord/unlink', {});
-            myProfile = r.profile;
+            syncMeProfile(r.profile);
             renderMyProfile();
             loadChats(false);
           } catch (e) { alert(e.message); }
@@ -448,6 +680,9 @@
     box.innerHTML =
       '<label>Nome de exibição</label>' +
       '<input id="socDisplayName" maxlength="60" value="' + esc(myProfile.displayName) + '">' +
+      '<p class="muted" style="margin:4px 0 0">✍️ Nick com letras especiais fica nas ' +
+      '<b>Configurações ⚙️</b>' + (myProfile.nick ? ' (atual: <b>' + esc(myProfile.nick) + '</b>)' : '') +
+      ' e aparece no lugar do nome.</p>' +
       '<label>Bio curta</label>' +
       '<textarea id="socBio" rows="2" maxlength="300" placeholder="Ex.: Paladino nas sextas, mestre aos sábados.">' +
       esc(myProfile.bio) + '</textarea>' +
@@ -460,7 +695,7 @@
         var r = await api('/api/social/profile', {
           displayName: el('socDisplayName').value, bio: el('socBio').value
         });
-        myProfile = r.profile;
+        syncMeProfile(r.profile);
         renderMyProfile();
         loadChats(false);
       } catch (e) { el('socProfileErr').textContent = e.message; }
@@ -475,7 +710,7 @@
       var image = await compressPortrait(file, { title: 'Foto do perfil' });
       if (!image) return; // cancelou no ajustador de proporção
       var r = await api('/api/social/profile/avatar', { image: image });
-      myProfile = r.profile;
+      syncMeProfile(r.profile);
       renderMyProfile();
       loadChats(false);
     } catch (e) { alert(e.message); }
@@ -484,7 +719,7 @@
     if (!confirm('Remover a foto do seu perfil?')) return;
     try {
       var r = await api('/api/social/profile/avatar', { image: null });
-      myProfile = r.profile;
+      syncMeProfile(r.profile);
       renderMyProfile();
       loadChats(false);
     } catch (e) { alert(e.message); }
@@ -502,7 +737,7 @@
       }
       box.innerHTML = r.users.map(function (u) {
         return '<div class="soc-user-row">' + avatarHtml(u) +
-          '<div class="soc-user-who"><b>' + esc(u.displayName) + '</b>' + onlineDot(u) +
+          '<div class="soc-user-who"><b>' + esc(shownName(u)) + '</b>' + onlineDot(u) +
           '<span class="muted"> @' + esc(u.username) + '</span>' +
           (u.bio ? '<div class="muted soc-user-bio">' + esc(u.bio) + '</div>' : '') + '</div>' +
           '<button type="button" class="small ghost" data-soc-profile="' + u.id + '">Perfil</button>' +
@@ -524,8 +759,10 @@
       var p = r.profile;
       box.innerHTML = '<div class="card soc-profile-card"><div class="soc-profile-head">' +
         avatarHtml(p, 'soc-avatar-big') +
-        '<div class="soc-profile-who"><h3>' + esc(p.displayName) + onlineDot(p) + '</h3>' +
-        '<p class="muted" style="margin:0">@' + esc(p.username) +
+        '<div class="soc-profile-who"><h3>' + esc(shownName(p)) + onlineDot(p) + '</h3>' +
+        '<p class="muted" style="margin:0">' +
+        (p.nick && p.displayName !== p.nick ? esc(p.displayName) + ' · ' : '') +
+        '@' + esc(p.username) +
         (p.online ? ' · online agora' : '') + '</p>' +
         (p.bio ? '<p style="margin:4px 0 0">' + esc(p.bio) + '</p>' : '') +
         discordBadge(p) +
@@ -574,7 +811,7 @@
       if (!pick) return;
       pick.innerHTML = r.users.length ? r.users.map(function (u) {
         return '<label class="soc-pick-row"><input type="checkbox" data-soc-pick="' + u.id + '">' +
-          avatarHtml(u) + '<span><b>' + esc(u.displayName) + '</b>' + onlineDot(u) +
+          avatarHtml(u) + '<span><b>' + esc(shownName(u)) + '</b>' + onlineDot(u) +
           ' <span class="muted">@' + esc(u.username) + '</span></span></label>';
       }).join('') : '<p class="muted">Ainda não há outras contas no site.</p>';
       pick.querySelectorAll('[data-soc-pick]').forEach(function (c) {
@@ -602,7 +839,7 @@
     box.innerHTML = chats.map(function (c) {
       var last = c.lastMessage;
       var preview = last
-        ? (last.ownerId === me.id ? 'Você: ' : (c.kind === 'group' ? last.author.displayName + ': ' : '')) + last.text
+        ? (last.ownerId === me.id ? 'Você: ' : (c.kind === 'group' ? shownName(last.author) + ': ' : '')) + last.text
         : 'Sem mensagens ainda.';
       return '<button type="button" class="soc-chat-row' + (c.id === openChatId ? ' on' : '') +
         (c.unread ? ' has-unread' : '') +
@@ -622,7 +859,7 @@
     if (!loggedIn()) return;
     var r = await api('/api/social/chats');
     chats = r.chats; unreadTotal = r.unreadTotal;
-    if (r.me) myProfile = r.me;
+    if (r.me) syncMeProfile(r.me);
     detectNewMessages(chats);
     updateBadge();
     renderChatList();
@@ -679,7 +916,7 @@
         (mine ? '' : '<span class="soc-msg-avatar">' +
           (last ? avatarHtml(m.author, 'soc-avatar-chat') : '') + '</span>') +
         '<div class="soc-msg' + (mine ? ' mine' : '') + '">' +
-        (showName ? '<div class="soc-msg-author">' + esc(m.author.displayName) + '</div>' : '') +
+        (showName ? '<div class="soc-msg-author">' + esc(shownName(m.author)) + '</div>' : '') +
         '<span class="soc-msg-text">' + esc(m.text) + '</span>' +
         '<span class="soc-msg-when">' +
         new Date(m.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) +
@@ -703,14 +940,14 @@
     if (!head || !openChat) return;
     var sig = JSON.stringify([openChat.id, openChat.title,
       openChat.members.map(function (m) {
-        return [m.id, m.displayName, m.online, m.frame, m.avatarUrl];
+        return [m.id, m.displayName, m.nick, m.online, m.frame, m.avatarUrl];
       })]);
     if (sig === lastHeadSig && head.innerHTML) return;
     lastHeadSig = sig;
     var c = openChat;
     var sub = c.kind === 'group'
       ? c.members.length + (c.members.length === 1 ? ' pessoa' : ' pessoas') + ' · ' +
-        c.members.map(function (m) { return m.displayName; }).join(', ')
+        c.members.map(function (m) { return shownName(m); }).join(', ')
       : (function () {
           var other = c.members.find(function (m) { return m.id !== me.id; });
           return other ? '@' + other.username +
@@ -735,7 +972,7 @@
     box.innerHTML = '<div class="card soc-manage"><h3>👥 ' + esc(c.title) + '</h3>' +
       c.members.map(function (m) {
         return '<div class="soc-user-row">' + avatarHtml(m) +
-          '<div class="soc-user-who"><b>' + esc(m.displayName) + '</b>' + onlineDot(m) +
+          '<div class="soc-user-who"><b>' + esc(shownName(m)) + '</b>' + onlineDot(m) +
           ' <span class="muted">@' + esc(m.username) + '</span>' +
           (m.id === c.ownerId ? ' <span class="muted">(criou o grupo)</span>' : '') + '</div>' +
           (c.isOwner && m.id !== me.id
@@ -778,7 +1015,7 @@
       });
       sel.innerHTML = outside.length
         ? outside.map(function (u) {
-            return '<option value="' + u.id + '">' + esc(u.displayName) + ' (@' + esc(u.username) + ')</option>';
+            return '<option value="' + u.id + '">' + esc(shownName(u)) + ' (@' + esc(u.username) + ')</option>';
           }).join('')
         : '<option value="">Todo mundo já está no grupo</option>';
     }).catch(function () {});
@@ -1010,8 +1247,10 @@
   }
 
   renderSettingsFrames(); // estado inicial (antes do login: só o aviso)
+  renderSettingsNick();
   // Pra aba ADM mostrar o avatar com a mesma moldura.
   window.avatarFrameHtml = avatarHtml;
+  window.shownNameOf = shownName;
   window.SocialPanel = {
     start: function () {
       build();
