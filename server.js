@@ -10,6 +10,7 @@ const gmServer = require('./gm-server');
 const worldServer = require('./world-server');
 const leva2Server = require('./leva2-server');
 const socialServer = require('./social-server');
+const discordServer = require('./discord-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 
@@ -306,7 +307,7 @@ function checkPassword(pw, stored) {
 }
 function makeUser(username, password, isAdmin) {
   return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now(), macros: [],
-    profile: { displayName: '', bio: '', avatarId: '' } };
+    profile: { displayName: '', bio: '', avatarId: '', frame: '', discord: null } };
 }
 function isOnlineUser(u) {
   return !!(u && u.lastSeenAt && Date.now() - u.lastSeenAt <= PRESENCE_ONLINE_MS &&
@@ -708,6 +709,60 @@ async function handle(req, res) {
     return send(res, 200, { ok: true, serverTime: Date.now() });
   }
 
+  // ---------- Vincular Discord (OAuth2) ----------
+  // Navegação de verdade (sai pro Discord e volta), por isso fica
+  // antes do needAuth em JSON: sem login/configuração, volta pra
+  // página inicial com o aviso na URL e o cliente mostra o toast.
+  // Segredos só em DISCORD_CLIENT_ID/DISCORD_CLIENT_SECRET (ambiente).
+  if (p === '/api/discord/start' && req.method === 'GET') {
+    const back = q => { res.writeHead(302, { Location: '/?' + q }); return res.end(); };
+    if (!me) return back('discord=erro&msg=' +
+      encodeURIComponent('Faça login no CODEX antes de vincular o Discord.'));
+    if (!discordServer.configured()) return back('discord=falta-config');
+    res.writeHead(302, { Location: discordServer.authorizeUrl(req, me.id) });
+    return res.end();
+  }
+  if (p === '/api/discord/callback' && req.method === 'GET') {
+    const back = q => { res.writeHead(302, { Location: '/?' + q }); return res.end(); };
+    const fail = msg => back('discord=erro&msg=' + encodeURIComponent(msg));
+    if (!me) return fail('Faça login no CODEX antes de vincular o Discord.');
+    if (url.searchParams.get('error')) {
+      return fail('Você cancelou a autorização no Discord. Nada foi vinculado.');
+    }
+    if (!discordServer.configured()) return back('discord=falta-config');
+    if (!discordServer.consumeState(url.searchParams.get('state'), me.id)) {
+      return fail('O pedido de vínculo expirou ou não confere. Tente vincular de novo pelo perfil.');
+    }
+    try {
+      const du = await discordServer.exchangeCode(req, url.searchParams.get('code'));
+      const taken = state.users.some(u => u.id !== me.id &&
+        socialServer.ensureProfile(u).discord &&
+        socialServer.ensureProfile(u).discord.id === String(du.id));
+      if (taken) return fail('Esse Discord já está vinculado a outra conta do CODEX.');
+      const prof = socialServer.ensureProfile(me);
+      const previousId = prof.avatarId;
+      prof.discord = { id: String(du.id), username: String(du.username || ''),
+        globalName: String(du.global_name || ''), linkedAt: Date.now() };
+      // Importa nome e foto do Discord pro perfil (dá pra editar depois).
+      const discordName = String(du.global_name || du.username || '').trim();
+      if (discordName) prof.displayName = discordName.slice(0, 60);
+      const img = await discordServer.downloadAvatar(du);
+      let photoOk = false;
+      if (img) {
+        const ref = await imageStore.put({ buffer: img.buffer, mime: img.mime,
+          w: 256, h: 256, name: 'Foto do Discord de ' + me.username,
+          ownerId: me.id, source: 'discord' });
+        prof.avatarId = ref.id;
+        photoOk = true;
+      }
+      saveSoon();
+      if (previousId && previousId !== prof.avatarId) cleanupImage(previousId);
+      return back('discord=ok' + (photoOk ? '' : '&foto=0'));
+    } catch (e) {
+      return fail(e.message || 'Não consegui vincular o Discord. Tente de novo.');
+    }
+  }
+
   if (needAuth()) return;
 
   // ---------- Perfil e conversas privadas ----------
@@ -743,6 +798,24 @@ async function handle(req, res) {
       } else prof.avatarId = '';
       saveSoon();
       if (previousId && previousId !== prof.avatarId) cleanupImage(previousId);
+      return send(res, 200, { profile: socialServer.publicProfile(me, isOnlineUser) });
+    }
+    // Estado do vínculo com o Discord pro perfil: configurado ou o
+    // que falta (nome das variáveis, nunca o valor), e quem está
+    // vinculado. Desvincular mantém foto/nome já importados.
+    if (p === '/api/social/discord' && req.method === 'GET') {
+      const prof = socialServer.ensureProfile(me);
+      return send(res, 200, {
+        configured: discordServer.configured(),
+        missing: discordServer.missing(),
+        redirectUri: discordServer.redirectUri(req),
+        linked: prof.discord ? { username: prof.discord.username,
+          globalName: prof.discord.globalName, linkedAt: prof.discord.linkedAt } : null
+      });
+    }
+    if (p === '/api/social/discord/unlink' && req.method === 'POST') {
+      socialServer.ensureProfile(me).discord = null;
+      saveSoon();
       return send(res, 200, { profile: socialServer.publicProfile(me, isOnlineUser) });
     }
     if (p === '/api/social/users' && req.method === 'GET') {
@@ -803,6 +876,7 @@ async function handle(req, res) {
     const now = Date.now();
     const users = state.users.map(u => ({
       id: u.id, username: u.username, isAdmin: !!u.isAdmin,
+      profile: socialServer.publicProfile(u, isOnlineUser),
       rollControlActive: !!u.rollControl,
       online: !!(u.lastSeenAt && now - u.lastSeenAt <= PRESENCE_ONLINE_MS &&
         state.sessions.some(x => x.userId === u.id)),
