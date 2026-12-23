@@ -532,8 +532,56 @@ function charForm(d, title, target, opts) {
   <h3>Atributos</h3><div class="grid g3">${ABILITIES.map(([k,n])=>`<div><label>${n}</label><input id="f_${k}" type="number" min="1" max="30" value="${ab[k]}"></div>`).join('')}</div>
   <label>Notas</label><textarea id="f_notes" rows="3">${esc(d.notes||'')}</textarea>
   <p class="err" id="f_err"></p>
-  <div class="row"><button id="f_save">Salvar personagem</button><button class="ghost" onclick="document.getElementById('${target}').innerHTML=''">Cancelar</button></div></div>`;
+  <div class="row"><button id="f_choices" type="button" class="ghost">🧭 Escolhas da raça/classe</button><button id="f_save">Salvar personagem</button><button class="ghost" onclick="document.getElementById('${target}').innerHTML=''">Cancelar</button></div></div>`;
   $(target).scrollIntoView({ behavior: 'smooth' });
+  let formChoices = Object.assign({}, d.choices || {});
+  let formSkills = Object.assign({}, d.skills || {});
+  let formLineage = d.lineage || '';
+  const openFormChoices = () => {
+    if (!window.CODEX_CHOICES) return false;
+    const fake = { species: $('f_species').value, className: $('f_class').value,
+      subclass: $('f_sub').value.trim(), level: +$('f_level').value || 1,
+      lineage: formLineage, choices: formChoices, skills: formSkills };
+    return CODEX_CHOICES.open({
+      title: 'Escolhas de ' + fake.species + ' · ' + fake.className,
+      subtitle: 'Aplicar guarda as escolhas neste formulário; salvar grava na ficha.',
+      choices: dndSheetChoiceDefs(fake),
+      initial: dndSheetChoiceInitial(fake),
+      onApply(values) {
+        Object.entries(values).forEach(([key, value]) => {
+          if (key === 'speciesLineage') formLineage = (value || [])[0] || '';
+          else if (key === 'subclass') $('f_sub').value = (value || [])[0] || '';
+          else if (key === 'expertise') {
+            Object.keys(formSkills).forEach(name => {
+              if (formSkills[name] >= 2 && !(value || []).includes(name)) formSkills[name] = 1;
+            });
+            (value || []).forEach(name => { formSkills[name] = 2; });
+          } else formChoices[key] = value || [];
+        });
+        ['speciesSkill','primalKnowledge'].forEach(key => {
+          (values[key] || []).forEach(name => {
+            formSkills[name] = Math.max(1, formSkills[name] || 0);
+          });
+        });
+        const feats = $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean);
+        [(values.speciesFeat || [])[0], (values.style || [])[0]].forEach(name => {
+          if (name && !feats.includes(name)) feats.push(name);
+        });
+        $('f_feats').value = feats.join(', ');
+      }
+    });
+  };
+  $('f_choices').onclick = openFormChoices;
+  ['f_class','f_species','f_level'].forEach(id => {
+    $(id).onchange = () => {
+      if (id === 'f_species') {
+        formLineage = '';
+        Object.keys(formChoices).filter(k => k.startsWith('species'))
+          .forEach(k => delete formChoices[k]);
+      }
+      openFormChoices();
+    };
+  });
   $('f_save').onclick = async () => {
     const data = { name: $('f_name').value.trim(), className: $('f_class').value, subclass: $('f_sub').value.trim(),
       species: $('f_species').value, background: $('f_bg').value, level: +$('f_level').value,
@@ -544,9 +592,9 @@ function charForm(d, title, target, opts) {
       spellSaveDc: $('f_spellDc').value === '' ? null : +$('f_spellDc').value,
       spellStatsManual: $('f_spellAtk').value !== '' || $('f_spellDc').value !== '',
       feats: $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean),
-      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
+      skills: formSkills, choices: formChoices, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
       acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, acBonus: d.acBonus, hpMode: d.hpMode,
-      lineage: d.lineage, speciesHomebrew: d.speciesHomebrew, speed: d.speed, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
+      lineage: formLineage, speciesHomebrew: d.speciesHomebrew, speed: d.speed, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
       concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
     try {
       if (opts.npcCampaignId && window.GmPanel) {
@@ -874,6 +922,7 @@ function renderSheet() {
     <div class="row sheet-actions">
       <button class="small ghost" onclick="rest('short')">Descanso curto</button>
       <button class="small ghost" onclick="rest('long')">Descanso longo</button>
+      ${c.readonly ? '' : `<button class="small ghost" onclick="openSheetChoices()">🧭 Escolhas da raça/classe${dndPendingChoiceCount(c) ? ' (' + dndPendingChoiceCount(c) + ' pendente' + (dndPendingChoiceCount(c) > 1 ? 's' : '') + ')' : ''}</button>`}
       <button class="small" onclick="levelUp()">Subir de nível</button>
     </div></div>
     <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
@@ -1131,6 +1180,107 @@ window.editSheet = () => {
     { npcCampaignId: c.npcCampaignId, npcSheetId: c.id }); return; }
   charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)', 'modal');
 };
+// ---------- Escolhas obrigatórias na ficha aberta (D&D) ----------
+// Espécie/classe com opções abrem o pop-up de abas (choices.js) e o
+// resultado é aplicado e salvo na ficha. Talento/Aumento e magias
+// novas continuam na subida de nível/biblioteca, pra não somar duas
+// vezes numa ficha antiga.
+function dndSheetChoiceDefs(c) {
+  if (!window.CODEX_CHOICES || !c) return [];
+  const expertiseOptions = Object.entries(c.skills || {})
+    .filter(([, v]) => v >= 1).map(([n]) => n);
+  return [
+    ...CODEX_CHOICES.dndSpeciesChoices(c.species, { level: c.level }),
+    ...CODEX_CHOICES.dndClassChoices(c.className, {
+      level: c.level, subclass: c.subclass, chosen: c.choices || {},
+      expertiseOptions: expertiseOptions.length ? expertiseOptions : undefined
+    }).filter(d => d.kind !== 'asi')
+  ];
+}
+function dndSheetChoiceInitial(c) {
+  return Object.assign({}, c.choices || {}, {
+    speciesLineage: c.lineage ? [c.lineage] : [],
+    subclass: c.subclass ? [c.subclass] : [],
+    expertise: Object.entries(c.skills || {})
+      .filter(([, v]) => v >= 2).map(([n]) => n)
+  });
+}
+function dndPendingChoiceCount(c) {
+  if (!window.CODEX_CHOICES || !c || c.readonly) return 0;
+  return CODEX_CHOICES.pending(dndSheetChoiceDefs(c),
+    dndSheetChoiceInitial(c)).length;
+}
+window.openSheetChoices = () => {
+  const c = current;
+  if (!c || c.readonly || !window.CODEX_CHOICES) return false;
+  const defs = dndSheetChoiceDefs(c);
+  return CODEX_CHOICES.open({
+    title: 'Escolhas de ' + c.name,
+    subtitle: c.species + ' · ' + c.className + ' nível ' + c.level +
+      '. Aplicar salva na ficha.',
+    choices: defs,
+    initial: dndSheetChoiceInitial(c),
+    async onApply(values) {
+      const old = Object.assign({}, c.choices || {});
+      c.choices = c.choices || {};
+      c.skills = c.skills || {}; c.feats = c.feats || [];
+      c.spells = c.spells || [];
+      const notes = [];
+      Object.entries(values).forEach(([key, value]) => {
+        const picked = Array.isArray(value) ? value : [];
+        if (key === 'speciesLineage') {
+          c.lineage = picked[0] || '';
+        } else if (key === 'subclass') {
+          c.subclass = picked[0] || '';
+        } else if (key === 'expertise') {
+          Object.entries(c.skills).forEach(([name, v]) => {
+            if (v >= 2 && !picked.includes(name)) c.skills[name] = 1;
+          });
+          picked.forEach(name => { c.skills[name] = 2; });
+        } else {
+          c.choices[key] = picked.slice();
+        }
+        const before = key === 'speciesLineage' ? (old[key] || [c.lineage])
+          : key === 'subclass' ? [c.subclass] : (old[key] || []);
+        if (JSON.stringify(before) !== JSON.stringify(picked) && picked.length) {
+          const def = defs.find(d => d.key === key);
+          notes.push((def ? def.title : key) + ': ' + picked.join(', '));
+        }
+      });
+      const swapSkill = (oldKey, newKey) => {
+        const before = (old[oldKey] || [])[0];
+        const after = (values[newKey] || [])[0];
+        if (before && before !== after && c.skills[before] === 1) c.skills[before] = 0;
+        if (after) c.skills[after] = Math.max(1, c.skills[after] || 0);
+      };
+      swapSkill('speciesSkill', 'speciesSkill');
+      swapSkill('primalKnowledge', 'primalKnowledge');
+      const oldFeat = (old.speciesFeat || [])[0];
+      const newFeat = (values.speciesFeat || [])[0];
+      if (oldFeat && oldFeat !== newFeat) c.feats = c.feats.filter(f => f !== oldFeat);
+      if (newFeat && !c.feats.includes(newFeat)) c.feats.push(newFeat);
+      const oldStyle = (old.style || [])[0];
+      const newStyle = (values.style || [])[0];
+      if (oldStyle && oldStyle !== newStyle) c.feats = c.feats.filter(f => f !== oldStyle);
+      if (newStyle && !c.feats.includes(newStyle)) c.feats.push(newStyle);
+      ['mysticArcanum6','mysticArcanum7','mysticArcanum8','mysticArcanum9',
+        'spellMastery1','spellMastery2','signatureSpells'].forEach(key => {
+        (values[key] || []).forEach(name => {
+          if (c.spells.some(s => s.name === name)) return;
+          const s = RULES.SPELLS.find(x => x.name === name);
+          c.spells.push({ id:'s' + Math.random().toString(36).slice(2, 8),
+            name, level: s ? s.level : 1, prepared: true });
+        });
+      });
+      if (notes.length) {
+        const line = 'Escolhas da raça/classe: ' + notes.join(' · ');
+        c.features = c.features ? c.features + '\n' + line : line;
+      }
+      await saveCurrent(); await refresh(); renderSheet();
+      alert('Escolhas aplicadas na ficha de ' + c.name + '.');
+    }
+  });
+};
 // ---------- Subida de nível guiada: características automáticas + escolhas ----------
 let LU = null;
 function luPlan(c) {
@@ -1234,11 +1384,13 @@ window.luToggle = (key, name, count) => {
   const pick = LU.picks[key] || [];
   LU.picks[key] = pick.includes(name) ? pick.filter(x => x !== name)
     : count === 1 ? [name] : pick.length < count ? [...pick, name] : pick;
-  // Mestre de Batalha escolhido agora abre a escolha de manobras no mesmo nível
-  if (key === 'subclass' && name === 'Mestre de Batalha' && !LU.steps.some(x => x.key === 'maneuvers')) {
-    const extra = PROGRESSION.choicesForLevel(current.className, LU.level,
-      { subclass:name, chosen: current.choices || {} }).find(x => x.key === 'maneuvers');
-    if (extra) LU.steps.splice(LU.steps.length - 1, 0, extra);
+  // Subclasse escolhida agora pode abrir escolhas próprias no mesmo
+  // nível (ex.: manobras do Mestre de Batalha): entram como abas novas.
+  if (key === 'subclass') {
+    PROGRESSION.choicesForLevel(current.className, LU.level,
+      { subclass:name, chosen: current.choices || {} })
+      .filter(x => x.key !== 'subclass' && !LU.steps.some(s => s.key === x.key))
+      .forEach(extra => LU.steps.splice(LU.steps.length - 1, 0, extra));
   }
   luRender();
 };
@@ -2415,12 +2567,28 @@ window.addFromLib = async (name, cat, parent, level) => {
   if (!current) return;
   if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: level != null ? level : (typeof parent === 'number' ? parent : 1), prepared: false });
   else if (cat === 'Talento') { current.feats = current.feats || []; if (!current.feats.some(f => normName(f) === normName(name))) current.feats.push(name); }
-  else if (cat === 'Espécie') current.species = name;
-  else if (cat === 'Classe') current.className = name;
+  else if (cat === 'Espécie') {
+    current.species = name; current.lineage = '';
+    current.choices = current.choices || {};
+    Object.keys(current.choices).filter(k => k.startsWith('species'))
+      .forEach(k => delete current.choices[k]);
+  }
+  else if (cat === 'Classe') {
+    current.className = name; current.subclass = '';
+    current.choices = current.choices || {};
+    ['style','order','invocations','metamagic','maneuvers','mastery',
+      'primalKnowledge','blessedStrikes','elementalFury','wildShapeForms',
+      'infusionPlans','deftExplorerLanguages','thievesCantLanguage']
+      .forEach(k => delete current.choices[k]);
+  }
   else if (cat === 'Subclasse') { if (parent) current.className = parent; current.subclass = name; }
   else if (cat === 'Antecedente') current.background = name;
   else current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
-  await saveCurrent(); alert(name + ' aplicado à ficha de ' + current.name + '.');
+  await saveCurrent(); await refresh(); renderSheet();
+  // Raça/classe/subclasse com opções: pop-up de escolhas na hora.
+  if (['Espécie','Classe','Subclasse'].includes(cat) && window.openSheetChoices &&
+      openSheetChoices()) return;
+  alert(name + ' aplicado à ficha de ' + current.name + '.');
 };
 let libSearchTimer = null;
 $('libSearch').oninput = e => { clearTimeout(libSearchTimer); const v = e.target.value.trim(); libLimit = 120; libDetail = null;
