@@ -545,6 +545,8 @@ async function handle(req, res) {
       return { id: c.id, name: c.name, description: c.description, ownerId: c.ownerId,
         ownerName: owner ? owner.username : '', isOwner: mapServer.isOwner(c, me),
         code: mapServer.isOwner(c, me) ? c.code : undefined,
+        // Só o mestre/admin sabe se o escudo tem senha (tela de login dele).
+        gmPasswordSet: mapServer.isOwner(c, me) ? !!c.gmPasswordHash : undefined,
         memberCount: (c.memberIds || []).length };
     });
     if (changed) saveSoon();
