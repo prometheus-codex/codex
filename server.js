@@ -381,6 +381,65 @@ function isCampaignParticipant(camp, user) {
   return !!user && (camp.ownerId === user.id ||
     (camp.memberIds || []).includes(user.id));
 }
+
+// ---------- Entrada na mesa: pedido, aprovação e banimento ----------
+// Entrar pelo código NÃO entra direto: vira pedido pendente e o mestre
+// (quem criou a mesa) é notificado no site pra permitir ou recusar.
+// Membro atual continua dentro. Banido perde o acesso na hora, sai da
+// lista de membros, as fichas dele desvinculam e o código não deixa
+// ele pedir de novo — só desbanindo (e aí ele pede e o mestre aprova
+// de novo). Recusado fica registrado pra ele ver que não entrou; pode
+// pedir outra vez pelo código.
+function ensureMembership(camp) {
+  camp.memberIds = Array.isArray(camp.memberIds) ? camp.memberIds : [];
+  const norm = list => {
+    const out = [], seen = new Set();
+    for (const x of (Array.isArray(list) ? list : [])) {
+      const userId = x && typeof x === 'object' ? x.userId : x;
+      if (!userId || seen.has(userId)) continue;
+      seen.add(userId);
+      const u = state.users.find(y => y.id === userId);
+      out.push({ userId, username: (x && x.username) || (u ? u.username : ''),
+        at: (x && (x.at || x.requestedAt)) || null });
+    }
+    return out;
+  };
+  camp.joinRequests = norm(camp.joinRequests);
+  camp.deniedRequests = norm(camp.deniedRequests);
+  camp.bannedMembers = norm(camp.bannedMembers);
+  return camp;
+}
+function membershipView(camp) {
+  ensureMembership(camp);
+  const nameOf = id => { const u = state.users.find(x => x.id === id); return u ? u.username : '?'; };
+  return {
+    members: camp.memberIds.map(id => ({ userId: id, username: nameOf(id) })),
+    pendingRequests: camp.joinRequests.map(r => ({ userId: r.userId,
+      username: nameOf(r.userId), requestedAt: r.at })),
+    bannedMembers: camp.bannedMembers.map(b => ({ userId: b.userId,
+      username: b.username || nameOf(b.userId), bannedAt: b.at }))
+  };
+}
+function campaignListView(c, me) {
+  ensureMembership(c);
+  const owner = state.users.find(u => u.id === c.ownerId);
+  const isOwner = mapServer.isOwner(c, me);
+  const status = c.ownerId === me.id || c.memberIds.includes(me.id) ? 'member'
+    : c.joinRequests.some(r => r.userId === me.id) ? 'pending'
+    : c.deniedRequests.some(r => r.userId === me.id) ? 'denied' : 'none';
+  const view = { id: c.id, name: c.name, description: c.description || '',
+    ownerName: owner ? owner.username : '', isOwner,
+    mine: c.ownerId === me.id, status,
+    code: isOwner ? c.code : undefined,
+    // Só o mestre/admin sabe se o escudo tem senha (tela de login dele).
+    gmPasswordSet: isOwner ? !!c.gmPasswordHash : undefined,
+    memberCount: c.memberIds.length };
+  // Pedidos/membros/banidos só pro mestre da mesa (e pro ADM, discreto,
+  // como todo o resto do escudo): jogador não recebe essas listas.
+  if (isOwner) Object.assign(view, membershipView(c),
+    { pendingCount: c.joinRequests.length });
+  return view;
+}
 function publicRoll(r) {
   // Mensagem de chat mora no mesmo fluxo das rolagens (intercalada por
   // horário/id), marcada com kind:'chat' e sem total.
@@ -715,10 +774,7 @@ async function handle(req, res) {
     const owner = state.users.find(u => u.id === c.ownerId);
     // Mesmo formato da lista de campanhas: a sala abre igual, sem o ADM
     // entrar como membro (nada muda pros outros jogadores).
-    return send(res, 200, { campaign: { id: c.id, name: c.name, description: c.description,
-      ownerName: owner ? owner.username : '', isOwner: true, mine: c.ownerId === me.id,
-      code: c.code, gmPasswordSet: !!c.gmPasswordHash,
-      memberCount: (c.memberIds || []).length } });
+    return send(res, 200, { campaign: campaignListView(c, me) });
   }
   if (p === '/api/admin/character' && req.method === 'GET') {
     if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
@@ -812,19 +868,17 @@ async function handle(req, res) {
     // Campanhas próprias + as que o jogador entrou com código (mapa/feed
     // compartilhados). Pro ADM também é só isso aqui: as campanhas dos
     // outros ficam separadas na aba ADM (/api/admin/campaigns).
-    const list = state.campaigns.filter(c => c.ownerId === me.id || (c.memberIds || []).includes(me.id));
+    const list = state.campaigns.filter(c => {
+      ensureMembership(c);
+      return c.ownerId === me.id || c.memberIds.includes(me.id) ||
+        c.joinRequests.some(r => r.userId === me.id) ||
+        c.deniedRequests.some(r => r.userId === me.id);
+    });
     let changed = false;
     const campaigns = list.map(c => {
       if (!c.code) changed = true;
       mapServer.ensureCode(c);
-      const owner = state.users.find(u => u.id === c.ownerId);
-      return { id: c.id, name: c.name, description: c.description,
-        ownerName: owner ? owner.username : '', isOwner: mapServer.isOwner(c, me),
-        mine: c.ownerId === me.id,
-        code: mapServer.isOwner(c, me) ? c.code : undefined,
-        // Só o mestre/admin sabe se o escudo tem senha (tela de login dele).
-        gmPasswordSet: mapServer.isOwner(c, me) ? !!c.gmPasswordHash : undefined,
-        memberCount: (c.memberIds || []).length };
+      return campaignListView(c, me);
     });
     if (changed) saveSoon();
     return send(res, 200, { campaigns });
@@ -1075,10 +1129,98 @@ async function handle(req, res) {
     const code = String(body.code || '').trim().toUpperCase();
     const camp = state.campaigns.find(c => { mapServer.ensureCode(c); return c.code === code; });
     if (!camp) return send(res, 404, { error: 'Código não encontrado. Confira com o mestre.' });
-    camp.memberIds = camp.memberIds || [];
-    if (camp.ownerId !== me.id && !camp.memberIds.includes(me.id)) camp.memberIds.push(me.id);
+    ensureMembership(camp);
+    // Já é o mestre ou já está dentro: entra direto, como sempre.
+    if (camp.ownerId === me.id || camp.memberIds.includes(me.id)) {
+      return send(res, 200, { id: camp.id, name: camp.name, status: 'member' });
+    }
+    if (camp.bannedMembers.some(b => b.userId === me.id)) {
+      return send(res, 403, { error: 'Você foi banido desta mesa pelo mestre e não pode entrar com o código.' });
+    }
+    // Pedido novo (ou de novo, depois de recusado): fica aguardando o
+    // mestre permitir. Nada da campanha abre antes da aprovação —
+    // canAccess só reconhece dono/membro.
+    camp.deniedRequests = camp.deniedRequests.filter(r => r.userId !== me.id);
+    if (!camp.joinRequests.some(r => r.userId === me.id)) {
+      camp.joinRequests.push({ userId: me.id, username: me.username,
+        at: new Date().toISOString() });
+    }
     saveSoon();
-    return send(res, 200, { id: camp.id, name: camp.name });
+    return send(res, 200, { id: camp.id, name: camp.name, status: 'pending' });
+  }
+  if (p === '/api/campaigns/join/cancel' && req.method === 'POST') {
+    // Jogador desiste do pedido (ou dispensa o aviso de recusado).
+    const camp = state.campaigns.find(c => c.id === body.id);
+    if (camp) {
+      ensureMembership(camp);
+      camp.joinRequests = camp.joinRequests.filter(r => r.userId !== me.id);
+      camp.deniedRequests = camp.deniedRequests.filter(r => r.userId !== me.id);
+      saveSoon();
+    }
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/campaigns/members' && req.method === 'POST') {
+    // Só o mestre da mesa (dono; ADM como sempre, discreto) aprova,
+    // recusa, bane e desbane — conferido aqui, nunca só escondendo botão.
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.isOwner(camp, me)) {
+      return send(res, 403, { error: 'Só o mestre desta mesa decide quem entra.' });
+    }
+    ensureMembership(camp);
+    const targetId = Number(body.userId) || 0;
+    const target = state.users.find(u => u.id === targetId);
+    const action = String(body.action || '');
+    if (action === 'approve') {
+      if (!camp.joinRequests.some(r => r.userId === targetId)) {
+        return send(res, 404, { error: 'Pedido não encontrado (talvez já decidido).' });
+      }
+      camp.joinRequests = camp.joinRequests.filter(r => r.userId !== targetId);
+      camp.deniedRequests = camp.deniedRequests.filter(r => r.userId !== targetId);
+      camp.bannedMembers = camp.bannedMembers.filter(b => b.userId !== targetId);
+      if (camp.ownerId !== targetId && !camp.memberIds.includes(targetId)) {
+        camp.memberIds.push(targetId);
+      }
+    } else if (action === 'deny') {
+      if (!camp.joinRequests.some(r => r.userId === targetId)) {
+        return send(res, 404, { error: 'Pedido não encontrado (talvez já decidido).' });
+      }
+      camp.joinRequests = camp.joinRequests.filter(r => r.userId !== targetId);
+      if (!camp.deniedRequests.some(r => r.userId === targetId)) {
+        camp.deniedRequests.push({ userId: targetId,
+          username: target ? target.username : '', at: new Date().toISOString() });
+      }
+    } else if (action === 'ban') {
+      // Banir é escondido e exige confirmação digitada: sem escrever
+      // "aceitar" o servidor não bane, mesmo com a requisição montada.
+      if (String(body.confirmText || '').trim().toLowerCase() !== 'aceitar') {
+        return send(res, 400, { error: 'Pra banir, escreva "aceitar" na confirmação.' });
+      }
+      if (targetId === camp.ownerId) return send(res, 400, { error: 'O mestre da mesa não pode ser banido dela.' });
+      if (target && target.isAdmin) return send(res, 400, { error: 'Essa conta não pode ser banida.' });
+      camp.memberIds = camp.memberIds.filter(id => id !== targetId);
+      camp.joinRequests = camp.joinRequests.filter(r => r.userId !== targetId);
+      camp.deniedRequests = camp.deniedRequests.filter(r => r.userId !== targetId);
+      if (!camp.bannedMembers.some(b => b.userId === targetId)) {
+        camp.bannedMembers.push({ userId: targetId,
+          username: target ? target.username : '', at: new Date().toISOString() });
+      }
+      // As fichas dele desvinculam da mesa na hora.
+      state.characters.forEach(ch => {
+        if (ch.ownerId === targetId) {
+          ch.campaignIds = (ch.campaignIds || []).filter(id => id !== camp.id);
+        }
+      });
+    } else if (action === 'unban') {
+      camp.bannedMembers = camp.bannedMembers.filter(b => b.userId !== targetId);
+      // Desbanir não coloca dentro: ele pede de novo pelo código e o
+      // mestre aprova de novo.
+    } else {
+      return send(res, 400, { error: 'Ação inválida.' });
+    }
+    saveSoon();
+    return send(res, 200, Object.assign({ ok: true, action,
+      memberCount: camp.memberIds.length, pendingCount: camp.joinRequests.length },
+      membershipView(camp)));
   }
   if (p === '/api/campaigns/delete' && req.method === 'POST') {
     const camp = state.campaigns.find(x => x.id === body.id);
