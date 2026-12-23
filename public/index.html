@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#ffd60a">
+<meta name="theme-color" id="themeColorMeta" content="#ffd60a">
+<script>try{var __t=localStorage.getItem("codexTheme");if(["paper","parchment","comic","neon"].indexOf(__t)>=0)document.documentElement.dataset.theme=__t;else document.documentElement.dataset.theme="comic";}catch(e){document.documentElement.dataset.theme="comic";}</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,7 +15,7 @@
 <title>CODEX — Fichas de D&amp;D</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bangers&amp;family=Comic+Neue:ital,wght@0,400;0,700;1,700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bangers&amp;family=Cinzel:wght@600;800&amp;family=Comic+Neue:ital,wght@0,400;0,700;1,700&amp;family=Orbitron:wght@600;800&amp;display=swap" rel="stylesheet">
 <style>
 /* ===== CODEX HQ: painéis, halftone, cores chapadas ===== */
 :root{
@@ -1072,12 +1073,411 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
   .sheet-card .acc-body{padding:7px}
   .sheet-card .skill{padding:6px 7px}
 }
+
+/* Campanha abre direto no mapa: tudo da sala mora numa gaveta lateral
+   recolhível. Fechada, só a abinha fica na parede esquerda e o mapa
+   fica limpo; aberta, a gaveta para antes do dock do mapa, da bandeja
+   de dados e da faixa/painel de histórico (nunca por cima deles). */
+.campaign-drawer{
+  --drawer-w:min(440px,calc(100vw - 46px));
+  position:fixed;left:0;top:0;z-index:310;width:0;pointer-events:none;
+  bottom:calc(var(--reserve-bottom) + var(--map-dock-h));
+}
+@media(min-width:1101px){
+  body.has-history .campaign-drawer{--drawer-w:min(440px,calc(100vw - 354px))}
+}
+.campaign-drawer-panel{
+  position:absolute;left:0;top:0;bottom:0;width:var(--drawer-w);
+  display:flex;flex-direction:column;pointer-events:auto;
+  background:var(--paper);color:var(--ink);
+  border-right:4px solid var(--ink);
+  box-shadow:10px 0 0 rgba(20,20,20,.45);
+  transform:translateX(-105%);visibility:hidden;
+  transition:transform .24s ease,visibility 0s linear .24s;
+}
+.campaign-drawer.open .campaign-drawer-panel{
+  transform:translateX(0);visibility:visible;
+  transition:transform .24s ease,visibility 0s;
+}
+.campaign-drawer.dragging .campaign-drawer-panel,
+.campaign-drawer.dragging .campaign-drawer-tab{transition:none}
+.campaign-drawer-tab{
+  position:absolute;left:0;top:50%;z-index:2;pointer-events:auto;
+  width:42px;min-height:150px;padding:12px 4px;
+  display:flex;align-items:center;justify-content:center;gap:7px;
+  writing-mode:vertical-rl;transform:translateY(-50%);
+  background:var(--yellow);color:var(--ink);
+  border:4px solid var(--ink);border-left:0;border-radius:0 12px 12px 0;
+  box-shadow:4px 4px 0 rgba(20,20,20,.55);
+  font-size:17px;letter-spacing:.08em;touch-action:none;user-select:none;
+  transition:left .24s ease;
+}
+.campaign-drawer.open .campaign-drawer-tab{left:var(--drawer-w)}
+.campaign-drawer-tab:active{transform:translateY(-50%)}
+.campaign-drawer-tab .drawer-chev{font-size:20px;line-height:1}
+.campaign-drawer-head{
+  flex:none;display:flex;align-items:center;gap:10px;
+  background:var(--yellow);border-bottom:4px solid var(--ink);
+  padding:9px 12px;
+}
+.campaign-drawer-head>div{flex:1;min-width:0}
+.campaign-drawer-head strong{
+  display:block;font-family:Bangers,"Arial Black",sans-serif;font-weight:400;
+  font-size:25px;line-height:1;letter-spacing:.04em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.campaign-drawer-head small{display:block;font-weight:700;opacity:.75;margin-top:2px}
+.campaign-drawer-head button{flex:none;background:#fff;color:var(--ink)}
+.campaign-drawer-nav{
+  flex:none;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;
+  padding:8px;background:#fff3b0;border-bottom:3px solid var(--ink);
+  scrollbar-width:thin;
+}
+.campaign-drawer-nav button{
+  flex:none;background:#fff;color:var(--ink);font-size:15px;
+  padding:5px 10px 3px;box-shadow:2px 2px 0 var(--ink);white-space:nowrap;
+}
+.campaign-drawer-body{
+  flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;padding:4px 12px 18px;
+  scroll-padding-top:12px;
+}
+.campaign-drawer-body #campRoom{min-width:0}
+.campaign-drawer-body .card,
+.campaign-drawer-body .master-login,
+.campaign-drawer-body #gmPanel{margin:12px 0;padding:14px}
+.campaign-drawer-body .screen-head{margin-top:10px}
+.campaign-drawer-body .screen-head h2{
+  min-width:0;overflow-wrap:break-word;word-break:normal;
+}
+.campaign-drawer-body [id]{scroll-margin-top:10px}
+@media(max-width:640px){
+  .campaign-drawer{--drawer-w:calc(100vw - 44px)}
+  .campaign-drawer-tab{width:40px;min-height:138px;font-size:16px}
+  .campaign-drawer-head{padding:8px 10px}
+  .campaign-drawer-head strong{font-size:22px}
+  .campaign-drawer-body{padding:2px 9px 16px}
+  .campaign-drawer-body .card,
+  .campaign-drawer-body .master-login,
+  .campaign-drawer-body #gmPanel{padding:11px}
+}
+@media(prefers-reduced-motion:reduce){
+  .campaign-drawer-panel,.campaign-drawer-tab{transition:none}
+}
+
+/* ===== Configurações: temas prontos do site/app inteiro =====
+   Comic é o visual atual. Papel, pergaminho e neon trocam variáveis,
+   fontes, bordas, sombras e superfícies em tudo (ficha, biblioteca,
+   mapa, campanha/gaveta, bandeja, histórico e pop-ups), sem mexer
+   em tamanho/posição de nada — layout e toque ficam iguais. */
+.settings-overlay{
+  position:fixed;inset:0;z-index:1400;background:rgba(20,12,40,.72);
+  display:flex;align-items:center;justify-content:center;padding:14px;
+}
+.settings-card{
+  width:min(94vw,760px);max-height:calc(100dvh - 28px);overflow-y:auto;
+  background:var(--panel);color:var(--ink);border:4px solid var(--ink);
+  border-radius:10px;box-shadow:var(--shadow);padding:16px;
+}
+.settings-head{display:flex;align-items:flex-start;gap:12px}
+.settings-head>div{flex:1;min-width:0}
+.settings-head h2{margin-top:0}
+.settings-head p{margin:4px 0 0}
+.theme-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+.theme-option{
+  display:flex;flex-direction:column;align-items:stretch;gap:5px;text-align:left;
+  background:#fff;color:#141414;text-transform:none;letter-spacing:0;
+  font-family:"Comic Neue",Verdana,sans-serif;padding:10px;
+}
+.theme-option b{font-size:18px;line-height:1.15}
+.theme-option span{font-size:14px;font-weight:700;opacity:.82}
+.theme-option .theme-check{display:none;font-style:normal;font-weight:700}
+.theme-option.on{outline:4px solid var(--blue);outline-offset:2px}
+.theme-option.on .theme-check{display:block}
+.theme-preview{
+  display:flex;align-items:flex-end;gap:6px;height:74px;padding:10px;
+  border:3px solid #141414;border-radius:7px;overflow:hidden;opacity:1!important;
+}
+.theme-preview i{display:block;flex:1;border:2px solid rgba(20,20,20,.75);border-radius:4px}
+.theme-preview i:nth-child(1){height:34%}
+.theme-preview i:nth-child(2){height:62%}
+.theme-preview i:nth-child(3){height:88%}
+.preview-paper{background:repeating-linear-gradient(#fff 0 13px,#dbe7f3 13px 14px)}
+.preview-paper i{background:#fff}.preview-paper i:nth-child(2){background:#245a8f}.preview-paper i:nth-child(3){background:#b3261e}
+.preview-parchment{background:radial-gradient(circle at 25% 20%,#f3e2bb,#d9bd8a 62%,#b98d55)}
+.preview-parchment i{background:#f3e2bb}.preview-parchment i:nth-child(2){background:#8c2f1b}.preview-parchment i:nth-child(3){background:#c99a3c}
+.preview-comic{background:radial-gradient(rgba(29,127,209,.35) 2px,transparent 2.2px) 0 0/18px 18px,#fff6d8}
+.preview-comic i{background:#1d7fd1}.preview-comic i:nth-child(2){background:#ffd60a}.preview-comic i:nth-child(3){background:#d62828}
+.preview-neon{background:linear-gradient(rgba(0,245,255,.16) 1px,transparent 1px) 0 0/100% 16px,linear-gradient(90deg,rgba(255,47,136,.16) 1px,transparent 1px) 0 0/16px 100%,#040714}
+.preview-neon i{border-color:#00f5ff;box-shadow:0 0 12px #00f5ff;background:#0b1230}
+.preview-neon i:nth-child(2){background:#ff2e88;box-shadow:0 0 14px #ff2e88}
+.preview-neon i:nth-child(3){background:#00f5ff}
+@media(max-width:640px){.theme-grid{grid-template-columns:1fr}}
+
+/* Variáveis e fontes por tema */
+html[data-theme="paper"]{
+  --ink:#263238;--paper:#eef1f3;--panel:#ffffff;
+  --red:#b3261e;--yellow:#dbe7f3;--yellow-soft:#e8f0f8;
+  --blue:#245a8f;--teal:#14707a;--green:#2e7d4f;
+  --orange:#b45f06;--purple:#5e4b8b;--pink:#a13d63;
+  --shadow:0 3px 14px rgba(38,50,56,.18);--shadow-sm:0 2px 8px rgba(38,50,56,.16);
+  --font-body:Arial,Helvetica,sans-serif;
+  --font-display:Arial,Helvetica,sans-serif;
+}
+html[data-theme="parchment"]{
+  --ink:#3b2414;--paper:#d9bd8a;--panel:#f3e2bb;
+  --red:#8c2f1b;--yellow:#c99a3c;--yellow-soft:#e4c887;
+  --blue:#315c63;--teal:#2f6b5e;--green:#596b2f;
+  --orange:#a85b1f;--purple:#5b335f;--pink:#8c3f4d;
+  --shadow:5px 6px 0 rgba(82,50,20,.45);--shadow-sm:3px 3px 0 rgba(82,50,20,.4);
+  --font-body:Georgia,"Times New Roman",serif;
+  --font-display:Cinzel,Georgia,serif;
+}
+html[data-theme="comic"]{
+  --font-body:"Comic Neue","Comic Sans MS","Chalkboard SE",Verdana,sans-serif;
+  --font-display:Bangers,"Arial Black",sans-serif;
+}
+html[data-theme="neon"]{
+  --ink:#e9fbff;--paper:#040714;--panel:#0b1230;
+  --red:#ff2e88;--yellow:#00f5ff;--yellow-soft:#122a55;
+  --blue:#00a3ff;--teal:#00ffd0;--green:#39ff88;
+  --orange:#ffb000;--purple:#9d4dff;--pink:#ff4fd8;
+  --shadow:0 0 22px rgba(0,245,255,.35),0 0 6px rgba(255,47,136,.35);
+  --shadow-sm:0 0 14px rgba(0,245,255,.35);
+  --font-body:"Segoe UI",Verdana,sans-serif;
+  --font-display:Orbitron,"Segoe UI",sans-serif;
+}
+body{font-family:var(--font-body)}
+header h1,h2,h3,button,.btnlike,.map-title,.map-panel-title,.win-title-text,
+.chip-name,.rh-title,.macro-title,.campaign-drawer-head strong,
+.camp-folder b,.create-opt b,details.libclass>summary,table.classtable th,
+.acc-head,#trayLabel,#trayTotal,#trayPow,.portrait-initial,.wiz-card b,
+.wiz-initial,.rh-total{font-family:var(--font-display)}
+html[data-theme="paper"] body{
+  background-image:repeating-linear-gradient(transparent 0 27px,rgba(36,90,143,.14) 27px 28px);
+  background-size:auto;
+}
+html[data-theme="parchment"] body{
+  background-image:
+    radial-gradient(circle at 18% 12%,rgba(255,240,200,.55),transparent 34%),
+    radial-gradient(circle at 84% 78%,rgba(120,72,28,.28),transparent 38%),
+    repeating-linear-gradient(93deg,rgba(96,58,24,.055) 0 2px,transparent 2px 7px);
+  background-size:auto;
+}
+html[data-theme="neon"] body{
+  background-image:
+    radial-gradient(circle at 16% 8%,rgba(0,245,255,.22),transparent 34%),
+    radial-gradient(circle at 88% 18%,rgba(255,47,136,.2),transparent 36%),
+    linear-gradient(rgba(0,245,255,.09) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(157,77,255,.09) 1px,transparent 1px);
+  background-size:auto,auto,34px 34px,34px 34px;
+}
+html[data-theme="paper"] ::selection,
+html[data-theme="parchment"] ::selection,
+html[data-theme="neon"] ::selection{background:var(--yellow);color:var(--ink)}
+html[data-theme="neon"] ::selection{color:#031018}
+
+/* Fora do comic: sem rotação de HQ, bordas e sombras do tema */
+html:not([data-theme="comic"]) header h1{
+  transform:none;-webkit-text-stroke:0;color:var(--ink);
+}
+html[data-theme="paper"] header h1{text-shadow:none;letter-spacing:.02em}
+html[data-theme="parchment"] header h1{color:#5b3317;text-shadow:1px 1px 0 #f7e8c3;letter-spacing:.08em}
+html[data-theme="neon"] header h1{
+  color:var(--yellow);letter-spacing:.1em;
+  text-shadow:0 0 8px var(--yellow),0 0 24px var(--blue),0 0 42px var(--pink);
+}
+html:not([data-theme="comic"]) header .sub,
+html:not([data-theme="comic"]) #who,
+html:not([data-theme="comic"]) h2,
+html:not([data-theme="comic"]) .tabs button.on,
+html:not([data-theme="comic"]) .libtabs button.on,
+html:not([data-theme="comic"]) #trayLabel,
+html:not([data-theme="comic"]) #diceTray .modes button.on{transform:none}
+html:not([data-theme="comic"]) .card,
+html:not([data-theme="comic"]) .settings-card,
+html:not([data-theme="comic"]) .campaign-drawer-panel,
+html:not([data-theme="comic"]) .sheet-win,
+html:not([data-theme="comic"]) .wiz-box,
+html:not([data-theme="comic"]) .present-card,
+html:not([data-theme="comic"]) .ratio-card{border-width:2px}
+html[data-theme="paper"] .card,html[data-theme="paper"] .settings-card,
+html[data-theme="paper"] button,html[data-theme="paper"] .btnlike,
+html[data-theme="paper"] input,html[data-theme="paper"] select,
+html[data-theme="paper"] textarea{border-width:1px;border-radius:4px}
+html[data-theme="paper"] button,html[data-theme="paper"] .btnlike{font-weight:700;letter-spacing:.02em}
+html[data-theme="parchment"] .card,html[data-theme="parchment"] .settings-card{
+  border-width:2px;border-radius:3px;
+  background-image:radial-gradient(circle at 12% 8%,rgba(255,248,220,.7),transparent 42%);
+}
+html[data-theme="parchment"] button,html[data-theme="parchment"] .btnlike{
+  border-width:2px;border-radius:3px;font-weight:700;letter-spacing:.06em;
+}
+html[data-theme="neon"] .card,html[data-theme="neon"] .settings-card,
+html[data-theme="neon"] .campaign-drawer-panel,html[data-theme="neon"] .sheet-win,
+html[data-theme="neon"] .wiz-box,html[data-theme="neon"] .present-card,
+html[data-theme="neon"] .ratio-card{
+  background:rgba(11,18,48,.94);border-color:var(--yellow);
+}
+html[data-theme="neon"] button,html[data-theme="neon"] .btnlike{
+  border-width:1px;border-color:var(--yellow);border-radius:8px;
+  box-shadow:0 0 12px rgba(0,245,255,.35);letter-spacing:.07em;
+}
+html[data-theme="neon"] button:hover,html[data-theme="neon"] .btnlike:hover{
+  box-shadow:0 0 20px rgba(0,245,255,.65),0 0 10px rgba(255,47,136,.45);
+}
+html:not([data-theme="comic"]) h2{box-shadow:none}
+html[data-theme="paper"] h2{background:transparent;border:0;border-bottom:2px solid var(--blue);padding-left:0}
+html[data-theme="parchment"] h2{background:transparent;border:0;border-bottom:2px solid var(--yellow);padding-left:0;color:#5b3317}
+html[data-theme="neon"] h2{background:rgba(0,245,255,.1);border-color:var(--yellow);color:var(--yellow);text-shadow:0 0 12px rgba(0,245,255,.8)}
+html[data-theme="neon"] h3{color:var(--pink);text-shadow:0 0 10px rgba(255,79,216,.55)}
+html[data-theme="neon"] #charList h3,html[data-theme="neon"] .card h3{color:var(--ink);text-shadow:none}
+
+/* Superfícies claras fixas acompanham o tema (contraste no neon) */
+html[data-theme="paper"] input,html[data-theme="paper"] select,html[data-theme="paper"] textarea,
+html[data-theme="parchment"] input,html[data-theme="parchment"] select,html[data-theme="parchment"] textarea{
+  background:var(--panel);color:var(--ink);
+}
+html[data-theme="neon"] input,html[data-theme="neon"] select,html[data-theme="neon"] textarea,
+html[data-theme="neon"] .skill,html[data-theme="neon"] details.feat,
+html[data-theme="neon"] .feed>div,html[data-theme="neon"] details.libclass,
+html[data-theme="neon"] details.libsub,html[data-theme="neon"] .classtable-wrap,
+html[data-theme="neon"] .acc,html[data-theme="neon"] .admin-folder,
+html[data-theme="neon"] .feat-applied,html[data-theme="neon"] .camp-folder,
+html[data-theme="neon"] .create-opt,html[data-theme="neon"] .wiz-card,
+html[data-theme="neon"] .wiz-preview,html[data-theme="neon"] .wiz-steps li,
+html[data-theme="neon"] .species-detail,html[data-theme="neon"] .rh-item,
+html[data-theme="neon"] .rh-latest,html[data-theme="neon"] .rh-clear,
+html[data-theme="neon"] .macro-chip,html[data-theme="neon"] .map-status,
+html[data-theme="neon"] .map-panel-close,html[data-theme="neon"] .win-btn,
+html[data-theme="neon"] .chip-stats,html[data-theme="neon"] #trayLabel,
+html[data-theme="neon"] #diceTray .modes button,
+html[data-theme="neon"] .campaign-drawer-head button,
+html[data-theme="neon"] .campaign-drawer-nav button,
+html[data-theme="neon"] .libtabs .count,
+html[data-theme="neon"] details.libclass>summary .subcount,
+html[data-theme="neon"] .acc-head .chev,html[data-theme="neon"] .acc-head .hint{
+  background:#101a3d;color:var(--ink);
+}
+html[data-theme="neon"] input:focus,html[data-theme="neon"] select:focus,
+html[data-theme="neon"] textarea:focus{background:#16245c;box-shadow:0 0 16px rgba(0,245,255,.45)}
+html[data-theme="neon"] table.classtable td{border-top-color:rgba(0,245,255,.25)}
+html[data-theme="neon"] .admin-folder-counts{color:var(--ink);opacity:.75}
+html[data-theme="neon"] .feat-badge,html[data-theme="neon"] .cond-chip{
+  background:#1b2a63;color:var(--ink);
+}
+html[data-theme="neon"] .feat-badge.on{background:#14532d}
+html[data-theme="neon"] .cond-chip.on{background:#7f1d3d}
+html[data-theme="neon"] .leva2-result{background:#0d2b24}
+html[data-theme="neon"] [style*="background:#fee2e2"],
+html[data-theme="neon"] [style*="background:#ffe45e"],
+html[data-theme="neon"] [style*="background:#e9e2ff"]{
+  background:#26336e!important;color:var(--ink)!important;
+}
+/* Caixas coloridas da ficha: pastel no papel/pergaminho, vidro neon no digital */
+html[data-theme="neon"] .sheet-stats>.stat,html[data-theme="neon"] .ability-grid>.stat,
+html[data-theme="neon"] .grid>.stat{
+  background:rgba(18,42,85,.72)!important;border-color:var(--yellow);
+  box-shadow:0 0 12px rgba(0,245,255,.25);
+}
+html[data-theme="paper"] .sheet-stats>.stat,html[data-theme="paper"] .ability-grid>.stat{
+  box-shadow:0 2px 8px rgba(38,50,56,.14);
+}
+
+/* Bandeja, histórico, mapa, gaveta e janelas no tema */
+html[data-theme="paper"] #diceTray{background-color:#fff;background-image:none;border-top-width:2px}
+html[data-theme="parchment"] #diceTray{background-color:#e4c887;background-image:repeating-linear-gradient(93deg,rgba(96,58,24,.06) 0 2px,transparent 2px 7px);border-top-width:3px}
+html[data-theme="neon"] #diceTray{
+  background-color:rgba(5,10,32,.96);border-top:2px solid var(--yellow);
+  background-image:linear-gradient(90deg,rgba(0,245,255,.12),rgba(255,47,136,.1));
+  box-shadow:0 -4px 24px rgba(0,245,255,.35);
+}
+html:not([data-theme="comic"]) #trayBurst,html:not([data-theme="comic"]) #trayTotal{clip-path:none;border-radius:12px}
+html[data-theme="paper"] #trayBurst{background:var(--blue)}
+html[data-theme="paper"] #trayTotal{background:#fff;color:var(--ink)}
+html[data-theme="parchment"] #trayBurst{background:#5b3317}
+html[data-theme="parchment"] #trayTotal{background:var(--panel);color:var(--ink)}
+html[data-theme="neon"] #trayBurst{background:var(--pink);box-shadow:0 0 20px rgba(255,79,216,.65)}
+html[data-theme="neon"] #trayTotal{background:#07122e;color:var(--yellow);text-shadow:0 0 14px var(--yellow)}
+html[data-theme="neon"] #trayPow{text-shadow:0 0 12px var(--pink)}
+html[data-theme="neon"] .rh-head{background:#101a3d;border-bottom-color:var(--yellow)}
+html[data-theme="paper"] .rh-head{background:var(--blue)}
+html[data-theme="parchment"] .rh-head{background:#5b3317}
+html[data-theme="neon"] #rollHistory{background:rgba(5,10,32,.97);border-color:var(--yellow);box-shadow:0 0 24px rgba(0,245,255,.3)}
+html[data-theme="neon"] .rh-chat{background:#14265c}
+html[data-theme="paper"] #mapOverlay{background:#dfe7ee}
+html[data-theme="parchment"] #mapOverlay{background:#4a3018}
+html[data-theme="neon"] #mapOverlay{background:#02040d}
+html[data-theme="paper"] .map-top,html[data-theme="paper"] .campaign-drawer-head{background:#fff}
+html[data-theme="parchment"] .map-top,html[data-theme="parchment"] .campaign-drawer-head{background:#c99a3c}
+html[data-theme="neon"] .map-top,html[data-theme="neon"] .campaign-drawer-head{
+  background:rgba(7,18,46,.96);color:var(--ink);border-bottom-color:var(--yellow);
+  box-shadow:0 3px 20px rgba(0,245,255,.3);
+}
+html[data-theme="paper"] .campaign-drawer-tab{background:#fff}
+html[data-theme="parchment"] .campaign-drawer-tab{background:#c99a3c}
+html[data-theme="neon"] .campaign-drawer-tab{
+  background:#07122e;color:var(--yellow);border-color:var(--yellow);
+  box-shadow:4px 0 20px rgba(0,245,255,.5);text-shadow:0 0 10px var(--yellow);
+}
+html[data-theme="paper"] .campaign-drawer-nav{background:#e8f0f8}
+html[data-theme="parchment"] .campaign-drawer-nav{background:#e4c887}
+html[data-theme="neon"] .campaign-drawer-nav{background:#0b1230;border-bottom-color:var(--yellow)}
+html[data-theme="neon"] .map-dock{background:#050a20;border-top:2px solid var(--yellow)}
+html[data-theme="neon"] .map-dock button{background:#101a3d;color:var(--ink);box-shadow:none}
+html[data-theme="neon"] .map-dock button.on{background:var(--yellow);color:#031018;box-shadow:0 0 16px rgba(0,245,255,.7)}
+html[data-theme="paper"] .map-dock{background:#263238}
+html[data-theme="parchment"] .map-dock{background:#3b2414}
+html[data-theme="neon"] .map-panel,html[data-theme="neon"] .sheet-win,
+html[data-theme="neon"] .leva2-music-mini,html[data-theme="neon"] #encounterBanner,
+html[data-theme="neon"] #swUpdateBar{
+  background:rgba(11,18,48,.97);color:var(--ink);border-color:var(--yellow);
+}
+html[data-theme="neon"] .win-title,html[data-theme="neon"] .wiz-head,
+html[data-theme="neon"] .map-panel-head{background:#101a3d;color:var(--ink);border-bottom-color:var(--yellow)}
+html[data-theme="paper"] .win-title,html[data-theme="paper"] .wiz-head,
+html[data-theme="paper"] .map-panel-head{background:#dbe7f3}
+html[data-theme="parchment"] .win-title,html[data-theme="parchment"] .wiz-head,
+html[data-theme="parchment"] .map-panel-head{background:#c99a3c}
+html[data-theme="neon"] .sheet-chip{background:#07122e;color:var(--yellow);border-color:var(--yellow);box-shadow:0 0 18px rgba(0,245,255,.5)}
+html[data-theme="paper"] .sheet-chip{background:#fff}
+html[data-theme="parchment"] .sheet-chip{background:#e4c887}
+
+/* Escudo/login do mestre e botões coloridos: contraste em cada tema */
+html[data-theme="paper"] #gmPanel,html[data-theme="paper"] .master-login{background:#334155}
+html[data-theme="parchment"] #gmPanel,html[data-theme="parchment"] .master-login{background:#3b2414}
+html[data-theme="neon"] #gmPanel,html[data-theme="neon"] .master-login{
+  background:rgba(22,11,56,.96);border-color:var(--pink);
+  box-shadow:0 0 24px rgba(255,47,136,.35);
+}
+html[data-theme="neon"] .tabs button:nth-child(2),
+html[data-theme="neon"] .tabs button:nth-child(4),
+html[data-theme="neon"] .libtabs button:nth-child(2),
+html[data-theme="neon"] .libtabs button:nth-child(4),
+html[data-theme="neon"] .acc[data-section="pericias"] .acc-head,
+html[data-theme="neon"] .acc[data-section="inventario"] .acc-head{color:#031018}
+html[data-theme="neon"] .libtabs button:nth-child(1){background:#101a3d;color:var(--ink)}
+html[data-theme="paper"] .libtabs button:nth-child(5),
+html[data-theme="parchment"] .libtabs button:nth-child(5),
+html[data-theme="paper"] .acc[data-section="talentos"] .acc-head,
+html[data-theme="parchment"] .acc[data-section="talentos"] .acc-head,
+html[data-theme="paper"] .wiz-steps li.done,
+html[data-theme="parchment"] .wiz-steps li.done{color:#fff}
+html[data-theme="neon"] :focus-visible{outline-color:var(--pink)}
+html[data-theme="paper"] :focus-visible{outline:2px solid var(--blue)}
+html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
+
+/* Imprimir continua documento limpo, qualquer que seja o tema. */
+@media print{
+  body{background:#fff!important;color:#111!important}
+  #printSheet{color:#111!important}
+}
 </style>
 </head>
 <body>
 <div id="encounterBanner" class="hidden" role="alert"></div>
 <div class="wrap">
-<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="installBtn" class="ghost hidden" onclick="installCodex()">📲 Instalar app</button><button id="logoutBtn" class="ghost hidden">Sair</button></header>
+<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="settingsBtn" class="ghost" onclick="openSettings()" title="Configurações e tema do site">⚙️ Configurações</button><button id="installBtn" class="ghost hidden" onclick="installCodex()">📲 Instalar app</button><button id="logoutBtn" class="ghost hidden">Sair</button></header>
 
 <section id="authCard" class="card">
   <h2>Entrar</h2>
@@ -1128,7 +1528,7 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
       <div class="card"><div class="row"><h2 style="flex:1">Campanhas</h2>
         <label class="btnlike small" style="cursor:pointer;margin:0" title="Importar backup JSON de campanha (cria campanha nova, você vira o mestre)">⬆ Importar campanha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCampaignJson(this)"></label>
         <button id="newCampBtn">＋ Nova campanha</button></div>
-        <p class="muted">Cada campanha é uma pasta fechada. Toque numa pasta pra entrar nela: personagens, mapa, feed e os arquivos do mestre ficam lá dentro.</p>
+        <p class="muted">Cada campanha é uma pasta fechada. Toque numa pasta pra entrar direto no mapa; sala, anotações, mundo, escudo e o resto ficam na gaveta lateral, recolhida na abinha da esquerda.</p>
         <div id="campList" class="camp-folders"></div>
       </div>
     </div>
@@ -1234,6 +1634,66 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
     <div id="trayMacros" aria-label="Macros de rolagem favorita"></div>
   </div>
 </div>
+
+<!-- Gaveta da campanha sobre o mapa: fechada vira só a abinha da
+     esquerda; aberta traz a sala inteira (o #campRoom é movido pra cá
+     pelo app.js) sem cobrir dock, bandeja nem histórico/chat. -->
+<aside id="campaignDrawer" class="campaign-drawer hidden" aria-label="Arquivos e ferramentas da campanha">
+  <section id="campaignDrawerPanel" class="campaign-drawer-panel" aria-hidden="true">
+    <div class="campaign-drawer-head">
+      <div><strong id="campaignDrawerTitle">Campanha</strong>
+        <small>Arquivos e ferramentas da mesa</small></div>
+      <button type="button" class="small ghost" onclick="setCampaignDrawer(false)">‹ Recolher</button>
+    </div>
+    <nav class="campaign-drawer-nav" aria-label="Atalhos da campanha">
+      <button type="button" onclick="campaignDrawerJump('room')">📁 Sala</button>
+      <button type="button" onclick="campaignDrawerJump('notes')">📝 Anotações</button>
+      <button type="button" onclick="campaignDrawerJump('world')">🌍 Mundo</button>
+      <button type="button" id="drawerGmBtn" onclick="campaignDrawerJump('gm')">🛡️ Escudo</button>
+      <button type="button" id="drawerSheetsBtn" onclick="campaignDrawerJump('sheets')">👁 Fichas</button>
+      <button type="button" onclick="campaignDrawerJump('shop')">🛒 Loja</button>
+      <button type="button" onclick="campaignDrawerJump('session')">📅 Sessão</button>
+      <button type="button" onclick="campaignDrawerJump('music')">🎵 Música</button>
+      <button type="button" onclick="campaignDrawerJump('present')">📣 Apresentar</button>
+      <button type="button" onclick="campaignDrawerJump('chat')">💬 Chat</button>
+      <button type="button" onclick="openSettings()">⚙️ Tema</button>
+    </nav>
+    <div id="campaignDrawerBody" class="campaign-drawer-body"></div>
+  </section>
+  <button type="button" id="campaignDrawerTab" class="campaign-drawer-tab"
+    aria-controls="campaignDrawerPanel" aria-expanded="false"
+    title="Puxar os arquivos da campanha">
+    <span aria-hidden="true">📁</span><span>Campanha</span>
+    <span class="drawer-chev" id="campaignDrawerChev" aria-hidden="true">›</span>
+  </button>
+</aside>
+<div id="settingsOverlay" class="settings-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <section class="settings-card">
+    <div class="settings-head"><div><h2 id="settingsTitle">⚙️ Configurações</h2>
+      <p class="muted">Tema do site/app inteiro: ficha, mapa, biblioteca, campanha, gaveta e bandeja.</p></div>
+      <button type="button" class="small ghost" onclick="closeSettings()" aria-label="Fechar configurações">✕</button></div>
+    <div class="theme-grid" role="radiogroup" aria-label="Tema do CODEX">
+      <button type="button" class="theme-option" data-theme-option="paper" role="radio" aria-checked="false">
+        <span class="theme-preview preview-paper" aria-hidden="true"><i></i><i></i><i></i></span>
+        <b>📄 Papel / documento</b><span>Limpo, claro e direto, como uma ficha impressa.</span>
+        <em class="theme-check">✓ Tema atual</em></button>
+      <button type="button" class="theme-option" data-theme-option="parchment" role="radio" aria-checked="false">
+        <span class="theme-preview preview-parchment" aria-hidden="true"><i></i><i></i><i></i></span>
+        <b>📜 Pergaminho antigo</b><span>Marrom, dourado e letra clássica de grimório.</span>
+        <em class="theme-check">✓ Tema atual</em></button>
+      <button type="button" class="theme-option" data-theme-option="comic" role="radio" aria-checked="false">
+        <span class="theme-preview preview-comic" aria-hidden="true"><i></i><i></i><i></i></span>
+        <b>💥 Comic</b><span>O visual HQ atual, colorido e chapado.</span>
+        <em class="theme-check">✓ Tema atual</em></button>
+      <button type="button" class="theme-option" data-theme-option="neon" role="radio" aria-checked="false">
+        <span class="theme-preview preview-neon" aria-hidden="true"><i></i><i></i><i></i></span>
+        <b>🌌 Digital futurista</b><span>Escuro, com neon, brilho e luzes.</span>
+        <em class="theme-check">✓ Tema atual</em></button>
+    </div>
+    <p class="muted" id="themeSavedNote">A escolha fica salva neste aparelho e, quando você está logado, também ligada à sua conta neste aparelho.</p>
+  </section>
+</div>
+<script src="theme.js"></script>
 <script src="image-ratio.js"></script>
 <script src="library.js"></script>
 <script src="spell-details.js"></script>
