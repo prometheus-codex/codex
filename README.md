@@ -168,3 +168,5 @@ próprios personagens. Rolagem secreta mora na campanha, fora da lista
 pública de rolagens: não entra no feed nem no histórico sempre visível
 dos jogadores. A vista **Revelado pelo mestre** atualiza sozinha a cada
 5s enquanto aberta.
+
+- Mapa: configurações em pop-up arrastável/fechável fora da faixa do histórico de rolagens; toque no token abre a ficha (própria editável, jogador só a sua e as reveladas, mestre qualquer uma incl. monstro/NPC); segurar o token abre a edição.
