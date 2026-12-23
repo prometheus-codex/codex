@@ -14,11 +14,12 @@
   // Completa os níveis sem marco fixo com a escolha de poder de classe,
   // que é o ritmo normal de progressão: quase todo nível rende um poder.
   function prog(className, fixed) {
-    var out = fixed.slice(), seen = {};
-    fixed.forEach(function (f) { seen[f.level] = true; });
-    for (var lv = 2; lv <= 19; lv++) {
-      if (!seen[lv]) out.push(F(lv, 'Poder de ' + className,
-        'Escolha um poder da lista da classe cujos pré-requisitos você cumpra; é assim que a classe se especializa nível a nível.'));
+    // Poder de classe em TODO nível do 2º ao 20º, além das habilidades
+    // fixas daquele nível (pode trocar por poder geral).
+    var out = fixed.slice();
+    for (var lv = 2; lv <= 20; lv++) {
+      out.push(F(lv, 'Poder de ' + className,
+        'Escolha um poder da lista da classe cujos pré-requisitos você cumpra (ou um poder geral no lugar); é assim que a classe se especializa nível a nível.'));
     }
     return out.sort(function (a, b) { return a.level - b.level; });
   }
@@ -773,8 +774,898 @@
       'Armas simples e marciais; armaduras leves e médias; escudos.'), { source: 'Heróis de Arton' })
   );
 
+  // ===== Auditoria Tormenta 20 (2026-12-23) =====
+  // Camada de correção/detalhe sobre o catálogo acima, conferida contra
+  // fontes públicas de regra (fichas oficiais de exemplo, tabelas de
+  // classes/raças/origens e resumos de fãs). Números e nomes são fatos de
+  // regra; todo o texto explicativo é resumo próprio deste projeto.
+  // Onde o número exato não pôde ser confirmado, a descrição detalha
+  // função, ação, custo e gatilho sem inventar valor, ou marca a entrada
+  // como "catálogo CODEX" (definição da casa, não transcrição oficial).
+  function byName(list) {
+    var m = {};
+    list.forEach(function (x) { m[x.name] = x; });
+    return m;
+  }
+  function set(map, name, fields) {
+    var x = map[name];
+    if (!x) return null;
+    Object.keys(fields).forEach(function (k) { x[k] = fields[k]; });
+    return x;
+  }
+  function append(x, text) {
+    if (x && text && (x.summary || '').indexOf(text.slice(0, 40)) < 0) {
+      x.summary = (x.summary ? x.summary + ' ' : '') + text;
+    }
+  }
+  var RC = byName(races), CC = byName(classes), OC = byName(origins),
+    PC = byName(powers), SC = byName(spells), IC = byName(items),
+    MC = byName(monsters), GC = byName(gods), UC = byName(rules);
+
+  // ---- Classes: números, perícias fixas/à escolha, proficiências e
+  // habilidades com ação/custo/efeito. Poder de classe: todo nível do
+  // 2º ao 20º (pode trocar por poder geral cujos pré-requisitos cumpra).
+  function classFix(name, fields, feats) {
+    var c = set(CC, name, fields);
+    if (!c) return;
+    if (feats) {
+      c.features = prog(name.replace(/ \(.*\)$/, ''),
+        feats.map(function (f) { return F(f[0], f[1], f[2], f[3]); }));
+    }
+    var fixedTxt = (c.fixed || []).join(', ') +
+      (c.fixedChoice ? (c.fixed.length ? ' e ' : '') +
+        '1 entre ' + c.fixedChoice.join(' ou ') + ' (fixa, à escolha)' : '');
+    append(c, 'PV ' + c.hp + ' + Constituição no 1º nível, +' + c.hpLevel +
+      ' + Con por nível seguinte (mínimo 1 PV/nível). PM ' + c.pm +
+      '/nível' + (c.key ? ' + ' + c.key.toUpperCase() +
+        ' (atributo-chave) no total' : ' (sem somar atributo-chave)') +
+      '. Perícias treinadas: ' + fixedTxt + ', mais ' + c.choose +
+      ' da lista da classe (cada ponto de Inteligência dá 1 perícia ' +
+      'treinada extra qualquer). Proficiências além do padrão (armas ' +
+      'simples e armaduras leves): ' + (c.proficiencies || 'nenhuma') + '.');
+  }
+  classFix('Arcanista', { hp: 8, hpLevel: 2, pm: 6, key: 'int',
+    fixed: ['Misticismo', 'Vontade'], choose: 1,
+    list: ['Conhecimento', 'Iniciativa', 'Ofício', 'Percepção'],
+    proficiencies: 'nenhuma' }, [
+    [1, 'Caminho do arcanista', 'Escolha bruxo, feiticeiro ou mago. Bruxo conjura por um foco (sem ele, teste de Misticismo CD 20 + custo em PM da magia; se falhar, os PM são gastos mesmo assim; o foco tem RD 10 e PV iguais à metade dos seus). Feiticeiro conjura pelo sangue/linhagem e usa Carisma como atributo-chave. Mago estuda um grimório (1 hora de estudo para recuperar PM no descanso) e usa Inteligência. Nesta ficha o atributo-chave padrão é INT: feiticeiro deve trocar para CAR no campo de atributo-chave.'],
+    [1, 'Magias arcanas', 'Começa com 3 magias arcanas de 1º círculo e aprende +1 magia a cada nível. Custo base por círculo: 1º = 1 PM, 2º = 3, 3º = 6, 4º = 10, 5º = 15. CD para resistir: 10 + metade do nível + atributo-chave. O total gasto numa magia (base + aprimoramentos) não passa seu nível na classe, salvo poderes que aumentem esse limite.'],
+    [5, 'Magias de 2º círculo', 'Desbloqueia o 2º círculo arcano (ex.: Bola de Fogo, Invisibilidade, Velocidade, Dissipar Magia), custo base 3 PM.'],
+    [9, 'Magias de 3º círculo', 'Desbloqueia o 3º círculo (ex.: Voo, Imobilizar, Tentáculos de Trevas), custo base 6 PM.'],
+    [13, 'Magias de 4º círculo', 'Desbloqueia o 4º círculo, custo base 10 PM.'],
+    [17, 'Magias de 5º círculo', 'Desbloqueia o 5º círculo (ex.: Teletransporte, Desejo), custo base 15 PM.'],
+    [20, 'Alta arcana', 'Marco final: escolha um poder de arcanista de nível alto; a esta altura o limite de PM por magia e a reserva (6 PM/nível + chave) sustentam aprimoramentos pesados nas cenas decisivas.']]);
+  classFix('Bárbaro', { hp: 24, hpLevel: 6, pm: 3, key: '',
+    fixed: ['Fortitude', 'Luta'], choose: 4,
+    list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Iniciativa', 'Intimidação', 'Ofício', 'Percepção', 'Pontaria', 'Sobrevivência'],
+    proficiencies: 'armas marciais e escudos' }, [
+    [1, 'Fúria', 'Ação livre, 2 PM, duração cena: +2 em testes de ataque e rolagens de dano corpo a corpo. Em fúria você não faz ações que exijam calma ou concentração (ex.: Furtividade, conjurar magias). Pode encerrar a fúria quando quiser; os PM não voltam.', 2],
+    [2, 'Instinto selvagem', 'Reflexos de predador: bônus em Iniciativa e Percepção e dificuldade maior para ser pego desprevenido (valor exato conforme a tabela da classe no livro).'],
+    [5, 'Fúria maior (poderes)', 'Poderes de bárbaro aprofundam a fúria: mais dano, redução de dano, resistência a medo/veneno e feitos de força bruta, sempre pagando o PM indicado em cada poder.'],
+    [20, 'Fúria titânica', 'Marco final: poder de bárbaro de nível alto; com 24 PV iniciais e +6/nível, é o maior tanque de PV do jogo.']]);
+  classFix('Bardo', { hp: 12, hpLevel: 3, pm: 4, key: 'car',
+    fixed: ['Atuação', 'Reflexos'], choose: 6,
+    list: ['Acrobacia', 'Cavalgar', 'Conhecimento', 'Diplomacia', 'Enganação', 'Furtividade', 'Iniciativa', 'Intuição', 'Investigação', 'Jogatina', 'Ladinagem', 'Luta', 'Misticismo', 'Nobreza', 'Percepção', 'Pontaria', 'Religião', 'Vontade'],
+    proficiencies: 'armas marciais' }, [
+    [1, 'Inspiração', 'Ação padrão, 1 PM: aliados em alcance curto (9m) que possam ouvi-lo recebem +1 em testes de ataque, rolagens de dano e testes de perícia até o fim da cena. O bônus sobe para +2 no 5º nível, +3 no 9º, +4 no 13º e +5 no 17º. Poderes de bardo criam usos novos (curar moral, assustar, acelerar).', 1],
+    [1, 'Magias arcanas (bardo)', 'Conjura magias arcanas de 3 escolas à escolha: começa com 2 magias de 1º círculo e aprende +1 em cada nível par. Círculos novos: 2º no 6º nível, 3º no 10º, 4º no 14º (não chega ao 5º). Atributo-chave: Carisma; CD = 10 + metade do nível + CAR.'],
+    [2, 'Eclético', 'Quando faz um teste de perícia em que não é treinado, pode gastar 1 PM para receber os benefícios de treinado naquele teste (inclusive usar perícia só treinada e somar o bônus de treino).', 1],
+    [20, 'Artista completo', 'Marco final: inspiração e repertório no auge; escolha um poder de bardo de nível alto.']]);
+  classFix('Bucaneiro', { hp: 16, hpLevel: 4, pm: 3, key: '',
+    fixed: ['Reflexos'], fixedChoice: ['Luta', 'Pontaria'], choose: 4,
+    list: ['Acrobacia', 'Atletismo', 'Atuação', 'Enganação', 'Fortitude', 'Furtividade', 'Iniciativa', 'Intimidação', 'Jogatina', 'Luta', 'Ofício', 'Percepção', 'Pilotagem', 'Pontaria'],
+    proficiencies: 'armas marciais' }, [
+    [1, 'Audácia', 'Quando faz um teste de perícia (exceto testes de ataque), pode gastar 2 PM para somar seu Carisma ao teste.', 2],
+    [1, 'Insolência', 'Some seu Carisma na Defesa, limitado pelo seu nível. Exige liberdade de movimentos: não funciona de armadura pesada nem na condição imóvel.'],
+    [2, 'Evasão', 'Se um efeito permite teste de Reflexos para reduzir o dano à metade e você passa no teste, não sofre dano algum.'],
+    [3, 'Esquiva sagaz +1', '+1 na Defesa. Sobe para +2 no 7º nível, +3 no 11º, +4 no 15º e +5 no 19º.'],
+    [5, 'Panache', 'Sempre que acerta um crítico em combate ou reduz um inimigo a 0 PV, recupera 1 PM.'],
+    [10, 'Evasão aprimorada', 'Contra efeito com Reflexos para metade: sucesso = nenhum dano; falha = metade do dano.'],
+    [20, 'Sorte de Nimb', 'Marco final: poder de bucaneiro de nível alto, com a sorte virando recurso de cena.']]);
+  classFix('Caçador', { hp: 16, hpLevel: 4, pm: 4, key: '',
+    fixed: ['Sobrevivência'], fixedChoice: ['Luta', 'Pontaria'], choose: 6,
+    list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Cura', 'Fortitude', 'Furtividade', 'Iniciativa', 'Investigação', 'Luta', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos'],
+    proficiencies: 'armas marciais e escudos' }, [
+    [1, 'Marca da presa', 'Ação de movimento, 1 PM: analise uma criatura em alcance curto (9m) e marque-a como presa. Você recebe bônus de ataque e dano contra ela e para rastreá-la, até ela cair ou você trocar de marca (valores crescem com poderes de caçador).', 1],
+    [1, 'Rastreador', 'Especialista em seguir rastros, achar água/comida e ler o terreno: bônus em Sobrevivência e Percepção para rastrear e evitar perigos naturais, e pode guiar o grupo sem se perder em terreno conhecido.'],
+    [20, 'Mestre caçador', 'Marca a presa como ação livre. Gastando 5 PM, sua margem de ameaça contra a presa aumenta em +2; ao reduzir a presa a 0 PV, recupera 5 PM.', 5]]);
+  classFix('Cavaleiro', { hp: 20, hpLevel: 5, pm: 3, key: '',
+    fixed: ['Fortitude', 'Luta'], choose: 2,
+    list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Diplomacia', 'Guerra', 'Iniciativa', 'Intimidação', 'Nobreza', 'Percepção', 'Vontade'],
+    proficiencies: 'armas marciais, armaduras pesadas e escudos' }, [
+    [1, 'Código de honra', 'Segue um código (honra, ordem, senhor ou causa). Quebrá-lo custa os benefícios de cavaleiro (inclusive PM) até se redimir conforme o mestre; em troca, a reputação de honra abre portas e sustenta os poderes de postura.'],
+    [1, 'Baluarte', 'Ação de movimento, 1 PM: assuma postura defensiva até o fim da cena, com bônus de Defesa e de testes de resistência e proteção a aliados adjacentes conforme os poderes de baluarte escolhidos. Armadura pesada não soma Destreza na Defesa e reduz o deslocamento em 3m.', 1],
+    [20, 'Campeão lendário', 'Marco final: poder de cavaleiro de nível alto; baluarte e código no auge.']]);
+  classFix('Clérigo', { hp: 16, hpLevel: 4, pm: 5, key: 'sab',
+    fixed: ['Religião', 'Vontade'], choose: 2,
+    list: ['Conhecimento', 'Cura', 'Diplomacia', 'Fortitude', 'Iniciativa', 'Intuição', 'Luta', 'Misticismo', 'Nobreza', 'Ofício', 'Percepção'],
+    proficiencies: 'escudos (e a arma favorita da divindade via poder concedido)' }, [
+    [1, 'Devoto', 'Escolha uma divindade: você recebe 2 poderes concedidos dela e deve seguir suas obrigações e proibições; violá-las pode suspender poderes e magias até a expiação.'],
+    [1, 'Magias divinas', 'Começa com 3 magias divinas de 1º círculo e aprende +1 a cada nível. Círculos novos: 2º no 5º nível, 3º no 9º, 4º no 13º, 5º no 17º. Atributo-chave: Sabedoria; CD = 10 + metade do nível + SAB. Custo base: 1/3/6/10/15 PM por círculo.'],
+    [1, 'Missa', 'Rito diário da fé (cerca de 1 hora de prece/celebração) ligado à recuperação de PM e à vida do templo; sem cumprir as obrigações, a fé cobra.'],
+    [20, 'Avatar da fé', 'Marco final: poder de clérigo de nível alto; a divindade age através de você nas cenas decisivas.']]);
+  classFix('Druida', { hp: 16, hpLevel: 4, pm: 4, key: 'sab',
+    fixed: ['Sobrevivência', 'Vontade'], choose: 4,
+    list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Conhecimento', 'Cura', 'Fortitude', 'Iniciativa', 'Intuição', 'Luta', 'Misticismo', 'Ofício', 'Percepção', 'Religião'],
+    proficiencies: 'escudos' }, [
+    [1, 'Devoto da natureza', 'Segue o equilíbrio natural (Allihanna, Oceano ou a própria natureza, conforme a mesa): recebe poderes concedidos e obrigações ligadas a proteger o mundo selvagem.'],
+    [1, 'Empatia selvagem', 'Comunica-se com animais e pode acalmar feras com testes sociais adaptados (Adestramento/Diplomacia contra a vontade do animal, a critério do mestre).'],
+    [1, 'Magias divinas (druida)', 'Conjura magias divinas de 3 escolas à escolha: começa com 2 magias de 1º círculo e aprende +1 em cada nível par. Círculos novos: 2º no 6º nível, 3º no 10º, 4º no 14º (não chega ao 5º). Atributo-chave: Sabedoria.'],
+    [5, 'Forma selvagem (poderes)', 'Poderes de druida permitem assumir forma animal gastando PM, ganhando sentidos, deslocamento e ataques da fera enquanto durar a forma.', 2],
+    [20, 'Guardião primordial', 'Marco final: poder de druida de nível alto; formas, clima e feras em escala lendária.']]);
+  classFix('Guerreiro', { hp: 20, hpLevel: 5, pm: 3, key: '',
+    fixed: ['Fortitude'], fixedChoice: ['Luta', 'Pontaria'], choose: 2,
+    list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Guerra', 'Iniciativa', 'Intimidação', 'Luta', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos'],
+    proficiencies: 'armas marciais, armaduras pesadas e escudos' }, [
+    [1, 'Ataque especial', 'Ao fazer um ataque, gaste 1 PM para receber +4 no teste de ataque ou +4 na rolagem de dano daquele golpe (declare antes de rolar). Poderes de guerreiro permitem investir mais PM e adicionar efeitos (área, manobras, condições).', 1],
+    [6, 'Ataque extra', 'Uma vez por rodada, gaste 2 PM para fazer um ataque adicional com a mesma arma.', 2],
+    [20, 'Campeão', 'Marco final: seus ataques causam dano aumentado e você escolhe um poder de guerreiro de nível alto.']]);
+  classFix('Inventor', { hp: 12, hpLevel: 3, pm: 4, key: '',
+    fixed: ['Ofício', 'Vontade'], choose: 4,
+    list: ['Conhecimento', 'Cura', 'Diplomacia', 'Fortitude', 'Iniciativa', 'Investigação', 'Luta', 'Misticismo', 'Ofício', 'Percepção', 'Pilotagem', 'Pontaria'],
+    proficiencies: 'nenhuma (armas de fogo e marciais vêm de poderes como Balística/Armeiro)' }, [
+    [1, 'Engenhosidade', 'Quando faz um teste de perícia, pode gastar 2 PM para somar sua Inteligência ao teste. Não funciona em testes de ataque. O inventor NÃO conjura magias pela classe: PM é 4/nível sem somar atributo-chave.', 2],
+    [1, 'Protótipo', 'Começa o jogo com um item superior ou com 10 itens alquímicos, com preço total de até T$ 500.'],
+    [20, 'Obra-prima', 'Marco final: a invenção definitiva; escolha um poder de inventor de nível alto.']]);
+  classFix('Ladino', { hp: 12, hpLevel: 3, pm: 4, key: '',
+    fixed: ['Ladinagem', 'Reflexos'], choose: 8,
+    list: ['Acrobacia', 'Atletismo', 'Atuação', 'Cavalgar', 'Conhecimento', 'Diplomacia', 'Enganação', 'Furtividade', 'Iniciativa', 'Intimidação', 'Intuição', 'Investigação', 'Jogatina', 'Luta', 'Nobreza', 'Ofício', 'Percepção', 'Pontaria'],
+    proficiencies: 'armas marciais' }, [
+    [1, 'Ataque furtivo', 'Uma vez por rodada, ao acertar um alvo desprevenido ou flanqueado, cause +1d6 de dano. O dano extra sobe +1d6 em cada nível ímpar (2d6 no 3º, 3d6 no 5º, até 10d6 no 19º).'],
+    [1, 'Especialista', 'Escolha perícias de foco (ligadas à sua Inteligência): gastando 1 PM, role novamente um teste dessas perícias e fique com o melhor resultado.', 1],
+    [2, 'Evasão', 'Se um efeito permite teste de Reflexos para reduzir o dano à metade e você passa no teste, não sofre dano algum.'],
+    [10, 'Evasão aprimorada', 'Contra efeito com Reflexos para metade: sucesso = nenhum dano; falha = metade do dano.'],
+    [20, 'Sombra lendária', 'Marco final: poder de ladino de nível alto; furtivo e perícias no teto.']]);
+  classFix('Lutador', { hp: 20, hpLevel: 5, pm: 3, key: '',
+    fixed: ['Fortitude', 'Luta'], choose: 4,
+    list: ['Acrobacia', 'Adestramento', 'Atletismo', 'Cavalgar', 'Enganação', 'Furtividade', 'Iniciativa', 'Intimidação', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos'],
+    proficiencies: 'nenhuma extra confirmada neste catálogo (vale o padrão: armas simples e armaduras leves) — confira no livro' }, [
+    [1, 'Briga', 'Seus ataques desarmados causam 1d6 de dano de impacto (não contam como arma improvisada) e o dano sobe por patamar de nível conforme a tabela da classe. Pode usar Destreza nos ataques desarmados conforme os poderes escolhidos.'],
+    [1, 'Golpe relâmpago', 'Gaste 1 PM para fazer um ataque desarmado adicional na rodada.', 1],
+    [2, 'Casca grossa', 'Some sua Constituição na Defesa (limitado pelo nível) enquanto não usar armadura pesada: o corpo treinado é a armadura.'],
+    [20, 'Punho lendário', 'Marco final: poder de lutador de nível alto; dano desarmado e técnicas no teto.']]);
+  classFix('Nobre', { hp: 16, hpLevel: 4, pm: 4, key: '',
+    fixed: ['Vontade'], fixedChoice: ['Diplomacia', 'Intimidação'], choose: 4,
+    list: ['Cavalgar', 'Conhecimento', 'Diplomacia', 'Enganação', 'Guerra', 'Iniciativa', 'Intimidação', 'Intuição', 'Investigação', 'Jogatina', 'Luta', 'Nobreza', 'Ofício', 'Percepção', 'Pontaria'],
+    proficiencies: 'armas marciais e escudos' }, [
+    [1, 'Autoconfiança', 'Use seu Carisma no lugar da Destreza na Defesa.'],
+    [1, 'Orgulho', 'Quando faz um teste de perícia, pode gastar uma quantidade de PM à escolha (limitado pelo nível e pelo seu Carisma): para cada PM, +2 no teste.', 1],
+    [1, 'Palavras afiadas', 'Ação padrão, 1 PM: faça um teste de Diplomacia ou Intimidação oposto à Vontade de uma criatura em alcance curto (9m) que possa ouvi-lo; se vencer, ela fica abalada até o fim da cena.', 1],
+    [20, 'Soberano', 'Marco final: poder de nobre de nível alto; autoridade que move cortes e exércitos.']]);
+  classFix('Paladino', { hp: 20, hpLevel: 5, pm: 3, key: 'car',
+    fixed: ['Luta', 'Vontade'], choose: 2,
+    list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Cura', 'Diplomacia', 'Fortitude', 'Guerra', 'Iniciativa', 'Intuição', 'Nobreza', 'Percepção', 'Religião'],
+    proficiencies: 'armas marciais, armaduras pesadas e escudos' }, [
+    [1, 'Abençoado', 'Devoto de uma divindade do bem/ordem (ex.: Azgher, Khalmyr, Lena, Lin-Wu, Marah, Tanna-Toh, Thyatis, Valkaria): recebe poderes concedidos, soma o Carisma no total de PM e segue o Código do Herói. Quebrar o código faz perder os PM até o dia seguinte. O paladino não conjura magias de classe: o CAR no PM vem da bênção, não de lista de magias.'],
+    [1, 'Golpe divino', 'Ao atacar, gaste 2 PM: some seu Carisma no teste de ataque e cause +1d8 de dano de luz. A cada 4 níveis, pode gastar +1 PM para +1d8 de dano adicional.', 2],
+    [2, 'Cura pelas mãos', 'Ação de movimento, 1 PM: toque uma criatura e cure 1d8+1 PV. A cada 4 níveis, pode gastar +1 PM para curar +1d8+1 adicionais. Contra morto-vivo, o toque causa dano de luz com um ataque desarmado.', 1],
+    [5, 'Aura sagrada (poder)', 'Poder de paladino: gaste 1 PM para gerar aura de alcance curto (9m) que soma seu Carisma nos testes de resistência de aliados; manter custa 1 PM por turno.', 1],
+    [20, 'Campeão divino', 'Marco final: poder de paladino de nível alto; golpe, aura e presença no teto.']]);
+  classFix('Frade', { hp: 12, hpLevel: 3, pm: 6, key: 'sab',
+    fixed: ['Religião', 'Vontade'], choose: 4,
+    list: ['Adestramento', 'Atuação', 'Conhecimento', 'Cura', 'Diplomacia', 'Fortitude', 'Guerra', 'Iniciativa', 'Intimidação', 'Intuição', 'Investigação', 'Misticismo', 'Nobreza', 'Ofício', 'Percepção'],
+    proficiencies: 'nenhuma' }, [
+    [1, 'Devoto', 'Devoto andarilho de uma divindade (Deuses de Arton): recebe 2 poderes concedidos e segue as obrigações da fé vivendo na estrada, sem templo fixo.'],
+    [1, 'Magias divinas (frade)', 'Começa com 3 magias divinas de 1º círculo e aprende +1 a cada nível. Círculos novos: 2º no 5º nível, 3º no 9º, 4º no 13º, 5º no 17º. Atributo-chave: Sabedoria; CD = 10 + metade do nível + SAB.'],
+    [2, 'Versiculário', 'Seu livro de versículos/preces é o foco da fé: recurso para rituais, pregações e poderes de frade que citam versículos.'],
+    [20, 'Santo da estrada', 'Marco final: poder de frade de nível alto; fé, corpo e magia no teto.']]);
+  classFix('Treinador', { hp: 12, hpLevel: 3, pm: 4, key: '',
+    fixed: ['Adestramento', 'Vontade'], choose: 4,
+    list: ['Atletismo', 'Cavalgar', 'Diplomacia', 'Guerra', 'Iniciativa', 'Intimidação', 'Intuição', 'Luta', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos', 'Religião', 'Sobrevivência'],
+    proficiencies: 'nenhuma' }, [
+    [1, 'Melhor amigo', 'Um parceiro animal que evolui com você e aprende truques. Ficha base do amigo: PV 16 + Constituição dele, +4 PV por nível seu; não tem PM próprios (usa os seus); Defesa = 10 + Destreza dele + seu Carisma + metade do seu nível.'],
+    [1, 'Direcionar', 'Quando seu melhor amigo em alcance curto (9m) faz um teste, você pode gastar 2 PM para somar seu Carisma ao teste dele.', 2],
+    [2, 'Domar criatura', 'Ação de movimento, 1 PM: teste de Adestramento oposto à Vontade de uma criatura não inteligente em alcance curto; se vencer, ela sofre 2d8 de dano psíquico não letal (escala com o nível) e pode ser domada conforme a cena.', 1],
+    [20, 'Lenda de dois corações', 'Marco final: poder de treinador de nível alto; a dupla vira lenda.']]);
+  classFix('Ginete (variante do Treinador)', { hp: 16, hpLevel: 4, pm: 4,
+    key: '', fixed: ['Cavalgar', 'Reflexos'], choose: 2,
+    list: ['Adestramento', 'Atletismo', 'Diplomacia', 'Fortitude', 'Guerra', 'Iniciativa', 'Luta', 'Ofício', 'Percepção', 'Sobrevivência'],
+    proficiencies: 'armas marciais e escudos' }, [
+    [1, 'Direcionar', 'Quando sua montaria em alcance curto (9m) faz um teste, você pode gastar 2 PM para somar seu Carisma ao teste dela.', 2],
+    [1, 'Montaria', 'Sua montaria é seu melhor amigo (mesmas regras do treinador) e começa com 2 truques.'],
+    [1, 'Ginete', 'Você passa automaticamente em testes de Cavalgar para não cair da montaria ao sofrer dano e não sofre penalidade para atacar à distância ou conjurar montado.'],
+    [2, 'Dois como um', 'Você e a montaria agem em sincronia: comandos e movimento coordenados em combate montado.'],
+    [5, 'Investida e especialização', 'Pode continuar o movimento após uma investida montada; gastando 2 PM, investe em terreno difícil sem penalidade de Defesa. Escolha uma especialização (ex.: Equestre dos Horizontes ou Treino Intensivo — este dá +4 PV/nível, RD 5 e 1 truque extra ao amigo).', 2],
+    [8, 'Investida destruidora', 'Gaste 2 PM numa investida montada para causar +2d8 de dano.', 2],
+    [10, 'Trabalho coordenado', 'Você e a montaria combinam ações: benefícios de coordenação em ataques e manobras montadas.'],
+    [20, 'Um só coração', 'Marco final: poder de ginete de nível alto; cavaleiro e montaria inseparáveis.']]);
+
+  // ---- Raças: habilidades com função, ação, custo e números onde
+  // confirmados. Tamanho Pequeno: +2 em Furtividade, −2 em manobras.
+  // Grande: −2 em Furtividade, +2 em manobras e alcance maior.
+  var ABIL = {
+    'Versátil': 'Versátil: treinado em duas perícias quaisquer; pode trocar uma delas por um poder geral cujos pré-requisitos cumpra.',
+    'Conhecimento das Rochas': 'Conhecimento das Rochas: visão no escuro e +2 em Percepção e Sobrevivência no subterrâneo (notar armadilhas, passagens e perigos de pedra).',
+    'Devagar e Sempre': 'Devagar e Sempre: deslocamento 6m, mas não é reduzido por armadura pesada nem por carga.',
+    'Duro como Pedra': 'Duro como Pedra: corpo de montanha — resistência a dano e a efeitos que derrubam/empurram (valor exato no livro; anote na ficha).',
+    'Tradição de Heredrimm': 'Tradição de Heredrimm: proficiência com armas tradicionais anãs (machados e martelos) e afinidade com Ofício de pedra/metal.',
+    'Amiga das Plantas': 'Amiga das Plantas: comunicação simples com plantas e facilidade para lidar com flora (não é conversa completa: impressões e pedidos simples).',
+    'Armadura de Allihanna': 'Armadura de Allihanna: ação de movimento, 1 PM: casca e cipós cobrem o corpo e dão +2 na Defesa até o fim da cena.',
+    'Empatia Selvagem': 'Empatia Selvagem: comunica-se com animais e pode acalmar feras com testes sociais adaptados.',
+    'Graça de Glórienn': 'Graça de Glórienn: deslocamento 12m, leveza feérica ao se mover.',
+    'Sangue Mágico': 'Sangue Mágico: +1 PM por nível (some no bônus de PM da ficha).',
+    'Sentidos Élficos': 'Sentidos Élficos: visão na penumbra e +2 em Misticismo e Percepção.',
+    'Engenhoso': 'Engenhoso: não sofre penalidade por falta de ferramentas em testes de perícia que as exigiriam (improvisa com o que tiver).',
+    'Espelunqueiro': 'Espelunqueiro: visão no escuro e costume de cavernas/esgotos — bônus para se orientar e escalar no subterrâneo.',
+    'Peste Esguia': 'Peste Esguia: tamanho Pequeno (+2 em Furtividade, −2 em manobras) sem perder deslocamento (9m).',
+    'Rato das Ruas': 'Rato das Ruas: +2 em Fortitude e sua recuperação de PV/PM por descanso nunca é inferior ao seu nível.',
+    'Arremessador': 'Arremessador: bônus em ataques e dano com armas de arremesso e funda (a pedra do hynne sempre acha o alvo).',
+    'Pequeno e Rechonchudo': 'Pequeno e Rechonchudo: tamanho Pequeno (+2 em Furtividade, −2 em manobras) e corpo difícil de acertar/agarrar.',
+    'Sorte Salvadora': 'Sorte Salvadora: gastando PM, role novamente um teste recém-feito e fique com o melhor resultado (limite de uso conforme o livro).',
+    'Híbrido': 'Híbrido: conta como humano e como gnomo para pré-requisitos e efeitos que dependam de raça.',
+    'Engenhosidade': 'Engenhosidade: quando faz um teste de perícia, pode gastar 2 PM para somar sua Inteligência ao teste (não funciona em testes de ataque).',
+    'Ossos Frágeis': 'Ossos Frágeis: sofre 1 ponto de dano adicional por dado de dano de impacto.',
+    'Vanguardista': 'Vanguardista: proficiência com armas de fogo.',
+    'Cria da Tormenta': 'Cria da Tormenta: seu tipo é monstro e você recebe +5 em testes de resistência contra efeitos de lefeu e da Tormenta; escolha poderes de tormenta conforme a raça/classe permitir.',
+    'Deformidade': 'Deformidade: um traço físico marcante da corrupção (chifres, olhos, pele, membros) — bônus social com quem teme a Tormenta, penalidade com quem a odeia; combine o traço com o mestre.',
+    'Cria de Megalokk': 'Cria de Megalokk: descendente do deus dos monstros; presença bestial que impõe respeito/medo a feras e gente.',
+    'Natureza Venenosa': 'Natureza Venenosa: serpentes e veneno no sangue — resistência a venenos e mordida/picada venenosa conforme o livro (Fortitude para resistir).',
+    'Olhar Atordoante': 'Olhar Atordoante: gastando PM, encare uma criatura em alcance curto: ela testa Fortitude (CD = 10 + metade do nível + CAR) ou fica atordoada por 1 rodada. Custo exato conforme o livro.',
+    'Chifres': 'Chifres: arma natural corpo a corpo, dano 1d6, crítico x2, perfuração; soma Força no ataque (Luta) e no dano. Em investida, é a arma clássica do minotauro.',
+    'Couro Rígido': 'Couro Rígido: pele grossa que dá bônus de Defesa natural/redução de dano (valor exato no livro).',
+    'Faro': 'Faro: sente cheiros a distância — bônus em Percepção/Sobrevivência para rastrear e notar criaturas escondidas pelo odor.',
+    'Medo de Altura': 'Medo de Altura: penalidade em testes (e desconforto real) em lugares altos ou ao voar; o mestre pode cobrar testes de Vontade em penhascos e torres.',
+    'Armadura Óssea': 'Armadura Óssea: redução de dano de corte, frio e perfuração 5.',
+    'Memória Póstuma': 'Memória Póstuma: lembranças da vida anterior rendem uma perícia treinada ou poder ligado ao que você foi (combine com o mestre).',
+    'Natureza Esquelética': 'Natureza Esquelética: visão no escuro; imune a veneno, doença, sono e efeitos que só afetam seres vivos; magias de cura causam dano em você em vez de curar.',
+    'Preço da Não Vida': 'Preço da Não Vida: para recuperar PV/PM por descanso, precisa passar 8 horas sob as estrelas ou no subterrâneo; condições boas/ruins de descanso não afetam você.',
+    'Desejos': 'Desejos: 1 vez por dia, lance uma magia que você conhece sem gastar PM, se alguém tiver pedido aquilo desde o seu último turno. Se sua classe não concede magias, aprenda 1 magia de 1º círculo para usar assim.',
+    'Resistência Elemental': 'Resistência Elemental: resistência 10 a um elemento ligado ao seu ancestral (fogo, frio, eletricidade ou ácido — escolha na criação).',
+    'Tatuagem Mística': 'Tatuagem Mística: ação livre, 1 PM: +2 em Carisma e em testes de perícias de Carisma até o fim do turno.',
+    'Canção dos Mares': 'Canção dos Mares: pode lançar Amedrontar e Despedaçar como magias (atributo-chave Carisma, pagando o PM normal); se aprender essas magias pela classe, o custo delas cai em 1 PM.',
+    'Mestre do Tridente': 'Mestre do Tridente: proficiência e bônus com tridente, a arma do povo do mar.',
+    'Transformação Anfíbia': 'Transformação Anfíbia: na água, ganha cauda, deslocamento de natação e respiração aquática; em terra, pernas normais.',
+    'Asas de Borboleta': 'Asas de Borboleta: voo com deslocamento 6m (tamanho Pequeno: +2 em Furtividade, −2 em manobras).',
+    'Espírito da Natureza': 'Espírito da Natureza: visão na penumbra e pode falar com animais livremente.',
+    'Magia das Fadas': 'Magia das Fadas: pode lançar duas magias entre Criar Ilusão, Enfeitiçar, Luz e Sono (como magias arcanas, atributo-chave Carisma, pagando o PM normal).',
+    'Herança Divina': 'Herança Divina: sangue de outro plano — resistência a um tipo de dano e afinidade com o plano ancestral (luz para aggelus, trevas para sulfure; valores no livro).',
+    'Luz Sagrada': 'Luz Sagrada: gastando PM, emana luz e fere criaturas das trevas/mortos-vivos em alcance curto (resistência conforme o livro).',
+    'Sombras Profanas': 'Sombras Profanas: gastando PM, envolve-se em trevas e fere com dano de trevas em alcance curto (resistência conforme o livro).',
+    'Mau Cheiro': 'Mau Cheiro: criaturas adjacentes testam Fortitude (CD = 10 + metade do nível + CON) ou ficam enjoadas enquanto permanecerem perto de você.',
+    'Mordida': 'Mordida: arma natural corpo a corpo (Luta + Força), dano de perfuração conforme o tamanho (em geral 1d6 para Médio), crítico x2.',
+    'Reptiliano': 'Reptiliano: escamas dão bônus de Defesa natural e você prende a respiração por muito tempo (minutos, não rodadas).',
+    'Sangue Frio': 'Sangue Frio: penalidade em testes e deslocamento em frio intenso; calor e sol recarregam você.'
+  };
+  function abilFallback(name) {
+    if (/^Faro/.test(name)) return name + ': sente cheiros a distância — bônus em Percepção/Sobrevivência para rastrear e notar criaturas escondidas.';
+    if (/Mordida|Garras|Cascos|Cauda|Chifres|Marrada|Abraço/.test(name)) return name + ': arma natural corpo a corpo (Luta + Força, crítico x2; dano conforme o tamanho — em geral 1d6 para Médio, 1d8 para Grande).';
+    if (/Asas|Voo|Senhor dos Céus|Caminhante do Céu/.test(name)) return name + ': deslocamento de voo (veja o deslocamento da raça); voar exige espaço e não funciona sobrecarregado.';
+    if (/Visão|Olhos|Sentidos|Ecolocalização|Espírito Corvino/.test(name)) return name + ': sentidos especiais (visão no escuro/na penumbra ou bônus em Percepção) conforme o livro da raça.';
+    if (/Regeneração|Cura/.test(name)) return name + ': recupera PV ao longo do tempo ou com gatilho próprio (valor e limite no livro; fogo/ácido costumam bloquear regeneração).';
+    if (/Carapaça|Couraça|Couro|Paquidérmico|Pele/.test(name)) return name + ': proteção natural — bônus de Defesa ou redução de dano (valor exato no livro).';
+    if (/Medo|Terror|Rugido|Grito|Presença/.test(name)) return name + ': presença que assusta — criaturas em alcance curto testam Vontade (CD = 10 + metade do nível + CAR) ou ficam abaladas/apavoradas.';
+    if (/Magia|Presença Arcana|Bênção|Herança|Dons|Presentes/.test(name)) return name + ': magia inata/herança sobrenatural — magias ou efeitos pagando PM, atributo-chave conforme o livro da raça.';
+    if (/Sensibilidade|Intolerância|Aversão|Tabu|Fraqueza|Dependência|Preço/.test(name)) return name + ': fraqueza racial — penalidade ou proibição que o mestre cobra em cena (detalhe no livro).';
+    return name + ': habilidade racial de suplemento — efeito, ação e custo em PM conforme o livro da raça; anote os números na ficha ao escolher.';
+  }
+  races.forEach(function (r) {
+    r.abilities = (r.abilities || []).map(function (a) {
+      var nome = String(a).split(':')[0].trim();
+      return ABIL[nome] || (String(a).indexOf(':') > 0 ? a : abilFallback(nome));
+    });
+    if (r.size === 'Pequeno') append(r, 'Tamanho Pequeno: +2 em Furtividade, −2 em manobras de combate.');
+    if (r.size === 'Grande') append(r, 'Tamanho Grande: −2 em Furtividade, +2 em manobras de combate e alcance corpo a corpo maior.');
+    if (r.source && r.source !== 'Livro Básico') {
+      append(r, 'Raça de ' + r.source + ': atributos e nomes conferem com o catálogo; números finos de cada habilidade (custo em PM, CD, duração) devem ser confirmados no livro.');
+    }
+  });
+
+  // ---- Origens: benefício = perícia treinada ou poder; itens são
+  // extras (livro básico). Em Heróis de Arton o formato lista perícias
+  // e itens como benefícios a escolher (2 no total).
+  var ORIGIN_POWER = {
+    'Medicina': 'Medicina: com maleta de medicamentos, ação padrão e 1 PM, cure um aliado adjacente (teste de Cura; valor conforme o livro), 1 vez por cena por alvo.',
+    'Membro da Igreja': 'Membro da Igreja: hospedagem, comida e ajuda básica em templos da sua fé; fiéis tratam você como autoridade religiosa.',
+    'Vontade de Ferro': 'Vontade de Ferro: +1 PM a cada 2 níveis e +2 em Vontade.',
+    'Amigo Especial': 'Amigo Especial: um parceiro animal (cão, cavalo, pônei ou trobo) que age com você e evolui por patamares.',
+    'Lembranças Graduais': 'Lembranças Graduais: o mestre escolhe 1 perícia treinada e 1 poder para você, revelados aos poucos conforme a memória volta.',
+    'Comandar': 'Comandar: ação de movimento, 1 PM: aliados em alcance médio (30m) recebem +1 em testes de perícia até o fim da cena.',
+    'Sangue Azul': 'Sangue Azul: reconhecimento nobre — acesso a cortes, crédito e +2 em Diplomacia/Intimidação com a nobreza e servos dela.',
+    'Frutos do Trabalho': 'Frutos do Trabalho: você fabrica/mantém seu equipamento e vende seu ofício entre aventuras (renda e desconto em itens do seu ofício).',
+    'Sortudo': 'Sortudo: 1 PM para rolar novamente um teste recém-feito e ficar com o melhor resultado (limite por cena conforme o livro).',
+    'Atraente': 'Atraente: +2 em Diplomacia, Enganação e Intimidação contra quem possa se atrair por você.',
+    'Dom Artístico': 'Dom Artístico: +2 em Atuação e pode se sustentar/apresentar em qualquer cidade.',
+    'Torcida': 'Torcida: com plateia torcendo por você, +2 em testes de perícia e de ataque na cena da apresentação/luta.',
+    'Esse Cheiro': 'Esse Cheiro: faro para substâncias — identifica venenos, poções e reagentes pelo cheiro (teste de Ofício/Percepção).',
+    'Venefício': 'Venefício: proficiência com venenos: aplica sem risco de se envenenar e a CD dos seus venenos aumenta.',
+    'À Prova de Tudo': 'À Prova de Tudo: resistência a dano de ambiente (frio, calor, queda) e +2 em Fortitude contra efeitos do clima/terreno.',
+    'Estilo de Disparo': 'Estilo de Disparo: +2 nas rolagens de dano com armas de ataque à distância.',
+    'Sentidos Aguçados': 'Sentidos Aguçados: +2 em Percepção e não fica desprevenido por camuflagem leve.',
+    'Confissão': 'Confissão: pode usar Intimidação para obter informações sem pagar o custo normal da perícia (ameaça que dispensa suborno/tempo).',
+    'Alpinista Social': 'Alpinista Social: mistura-se a qualquer círculo social; +2 em Diplomacia/Enganação para se passar por quem não é.',
+    'Aparência Inofensiva': 'Aparência Inofensiva: inimigos tendem a ignorá-lo — Vontade CD 15 para um inimigo decidir atacá-lo primeiro (valor de ficha de exemplo).',
+    'Acrobático': 'Acrobático: +2 em Acrobacia e reduz dano de queda.',
+    'Truque de Mágica': 'Truque de Mágica: prestidigitação — pequenos efeitos de ilusão/manipulação pagando PM, sem ser conjurador.',
+    'Punguista': 'Punguista: +2 em Ladinagem para furtar e esconder objetos pequenos.',
+    'Médico de Campo': 'Médico de Campo: estabiliza e cura em combate melhor que o normal (bônus em Cura sob pressão).',
+    'Busca Interior': 'Busca Interior: meditação recupera PM/foco em descanso curto conforme o livro.',
+    'Lobo Solitário': 'Lobo Solitário: +1 em testes de perícia e na Defesa enquanto não houver aliado em alcance curto (9m).',
+    'Desejo de Liberdade': 'Desejo de Liberdade: +2 para escapar de amarras, agarrões e prisão (Acrobacia/Atletismo/Ladinagem).',
+    'Vitalidade': 'Vitalidade: +1 PV por nível.',
+    'Palpite Fundamentado': 'Palpite Fundamentado: 1 PM para somar Inteligência a um teste de perícia de conhecimento/investigação conforme o livro.',
+    'Água no Feijão': 'Água no Feijão: comida simples que restaura — refeição preparada por você ajuda o grupo a recuperar PV/PM no descanso.',
+    'Ginete': 'Ginete (origem): +2 em Cavalgar e não cai da montaria ao sofrer dano com facilidade.',
+    'Cultura Exótica': 'Cultura Exótica: 1 PM para fazer um teste de perícia só treinada mesmo sem ser treinado nela.',
+    'Pão e Circo': 'Pão e Circo: multidões o adoram — +2 em Atuação/Diplomacia com plateia e acesso a arenas.',
+    'Detetive': 'Detetive: +2 em Investigação para seguir pistas e reconstruir cenas.',
+    'Investigador': 'Investigador: +2 em Investigação e Intuição para interrogar e notar mentiras.',
+    'Herança': 'Herança: um bem de família valioso (arma, item ou propriedade) que é seu por direito — e pode atrair problema.',
+    'Coração Heroico': 'Coração Heroico: PM extras e coragem — +2 contra medo e reserva para feitos heroicos.',
+    'Surto Heroico': 'Surto Heroico: 5 PM para uma ação padrão ou de movimento extra, 1 vez por rodada.',
+    'Passagem de Navio': 'Passagem de Navio: transporte marítimo/fluvial gratuito ou barato e contatos em portos.',
+    'Vendedor de Carcaças': 'Vendedor de Carcaças: vende peles, presas e troféus por preço melhor e sabe o que vale numa criatura morta.',
+    'Foco em Perícia': 'Foco em Perícia: +2 numa perícia escolhida.',
+    'Rede de Contatos': 'Rede de Contatos: em cidades, encontra quem sabe/vende/ajuda com um teste social.',
+    'Negociação': 'Negociação: compra mais barato e vende mais caro (desconto/acréscimo conforme o livro).',
+    'Proficiência': 'Proficiência: escolha armas marciais, armas de fogo, armaduras pesadas ou escudos e torne-se proficiente.',
+    'Escavador': 'Escavador: cava e minera rápido; +2 em Atletismo/Ofício para escavação e notar veios/túneis.',
+    'Mochileiro': 'Mochileiro: carrega mais sem sobrecarga e viaja leve (capacidade de carga maior).',
+    'Quebra-Galho': 'Quebra-Galho: improvisa ferramenta/conserto com o que tiver, sem penalidade por falta de equipamento.',
+    'Estoico': 'Estoico: +2 em Fortitude/Vontade contra dor, fome, frio e efeitos de resistência prolongada.',
+    'Antigo Mestre': 'Antigo Mestre: um mestre (vivo ou memória) que ensina, empresta item e cobra favores.',
+    'Vida Rústica': 'Vida Rústica: sobrevive no mato sem suprimentos e +2 em Sobrevivência para achar comida/abrigo.',
+    'Influência Militar': 'Influência Militar: patente/respeito entre soldados; acesso a quartéis, suprimentos e ordens menores.',
+    'Gororoba': 'Gororoba: comida de taverna que restaura PV/PM no descanso e levanta o moral do grupo.',
+    'Atlético': 'Atlético: +2 em Atletismo e deslocamento maior ao correr/escalar/nadar.',
+    'Esforçado': 'Esforçado: quando falha por pouco num teste físico, pode gastar PM para tentar de novo conforme o livro.',
+    'um poder de combate': 'Um poder de combate: escolha um poder geral de combate cujos pré-requisitos cumpra.',
+    'um poder da Tormenta': 'Um poder da Tormenta: escolha um poder de tormenta (com o preço social/corrupção que ele cobra).'
+  };
+  origins.forEach(function (o) {
+    var bens = o.benefits || [];
+    var notas = bens.map(function (b) {
+      var nome = String(b).replace(/^Poder:\s*/, '');
+      return ORIGIN_POWER[nome] || null;
+    }).filter(Boolean);
+    if (o.name === 'Amnésico') {
+      o.summary = 'Exceção à regra das origens: o mestre escolhe para você 1 perícia treinada e 1 poder (Lembranças Graduais), revelados aos poucos. Itens iniciais: até T$ 500 aprovados pelo mestre, mais uma pista do passado.';
+    } else if (o.source === 'Heróis de Arton') {
+      o.summary = 'Origem de Heróis de Arton (formato novo): escolha 2 benefícios entre as perícias listadas e os itens iniciais' +
+        (bens.length ? ' — perícias: ' + bens.join(', ') : ' — as perícias desta origem não estão catalogadas aqui, confira no livro') +
+        '. Itens: ' + (o.items || '—') + '.';
+    } else {
+      o.summary = 'Escolha 2 benefícios entre: ' + bens.join('; ') +
+        '. Além disso, comece com os itens da origem (não contam como benefício): ' +
+        (o.items || '—') + '.';
+    }
+    if (notas.length) o.benefitNotes = notas;
+  });
+
+  // ---- Poderes gerais: pré-requisito, ação, custo em PM e efeito.
+  // catalog=true = definição do catálogo CODEX (não confirmado como
+  // poder oficial com esse nome/número; vale como regra da casa).
+  // [nome, pré-requisito, ação, PM, efeito, catalogo?]
+  var POWERS_FIX = [
+    ['Acuidade com Arma', 'Destreza 1+', 'passivo', 0, 'Com armas leves ou ágeis, use Destreza no lugar de Força nos testes de ataque e nas rolagens de dano corpo a corpo.'],
+    ['Arquearia', '', 'passivo', 0, '+2 em testes de ataque com armas de ataque à distância.', 1],
+    ['Ataque Poderoso', 'Força 1+', 'livre (ao atacar)', 0, 'Antes de um ataque corpo a corpo, declare: −2 no teste de ataque e +5 na rolagem de dano daquele golpe. Sem custo em PM.'],
+    ['Combate Defensivo', '', 'livre (ao atacar)', 0, 'Ao atacar, aceite −2 em todos os seus testes de ataque para receber +5 na Defesa até o início do seu próximo turno.'],
+    ['Combate com Duas Armas', 'Destreza 1+', 'livre', 1, 'Gaste 1 PM para fazer um ataque adicional com uma arma leve na mão inábil, na mesma ação padrão de ataque.', 1],
+    ['Combate com Escudo', '', 'passivo', 0, 'Pode atacar com o escudo (dano 1d6 de impacto, crítico x2) sem perder o bônus de Defesa dele na rodada.', 1],
+    ['Desarmar Aprimorado', '', 'passivo', 0, '+2 em testes de manobra para desarmar e a manobra não provoca ataque de oportunidade.', 1],
+    ['Derrubar Aprimorado', '', 'passivo', 0, '+2 em testes de manobra para derrubar e a manobra não provoca ataque de oportunidade.', 1],
+    ['Agarrar Aprimorado', '', 'passivo', 0, '+2 em testes de manobra para agarrar/manter agarrão e a manobra não provoca ataque de oportunidade.', 1],
+    ['Foco em Arma', '', 'passivo', 0, '+2 em testes de ataque com um tipo de arma à escolha (ex.: espada longa). Pode ser escolhido várias vezes para armas diferentes.', 1],
+    ['Especialização em Arma', 'Foco em Arma', 'passivo', 0, '+2 nas rolagens de dano com a arma do seu Foco em Arma.'],
+    ['Crítico Aprimorado', '', 'passivo', 0, 'A margem de ameaça das suas armas aumenta em 1 (ex.: 19–20 vira 18–20).', 1],
+    ['Tiro Preciso', '', 'passivo', 0, 'Ignora cobertura leve e camuflagem leve em ataques à distância e não sofre penalidade por atirar em alvo engajado em corpo a corpo.', 1],
+    ['Tiro Longo', '', 'passivo', 0, 'Dobra o alcance das suas armas de distância e ignora a penalidade por distância longa.', 1],
+    ['Saque Rápido', '', 'livre', 0, '+2 em Iniciativa e pode sacar ou guardar itens como ação livre.'],
+    ['Iniciativa Aprimorada', '', 'passivo', 0, '+4 em Iniciativa.', 1],
+    ['Reflexos em Combate', '', 'passivo', 0, '+2 na Defesa contra ataques de oportunidade e pode fazer 1 reação extra por rodada só para ataques de oportunidade.', 1],
+    ['Ataque Furtivo Aprimorado', 'ataque furtivo', 'passivo', 0, 'Seu dano de ataque furtivo aumenta em +1d6.', 1],
+    ['Arma Improvisada', '', 'passivo', 0, 'Não sofre penalidade por usar armas improvisadas e o dano delas sobe um passo (ex.: 1d6 vira 1d8).', 1],
+    ['Quebrar Aprimorado', '', 'passivo', 0, '+2 em testes de manobra para quebrar armas/escudos e a manobra não provoca ataque de oportunidade.', 1],
+    ['Montaria de Combate', 'Cavalgar treinada', 'passivo', 0, 'Sua montaria recebe +2 na Defesa e você não cai dela ao sofrer dano (sem teste).', 1],
+    ['Investida Poderosa', '', 'livre (na investida)', 1, 'Gaste 1 PM numa investida: +2d6 de dano no ataque da investida, mas −2 na Defesa até o próximo turno.', 1],
+    ['Defesa Aprimorada', '', 'passivo', 0, '+1 na Defesa.', 1],
+    ['Esquiva', 'Destreza 1+', 'passivo', 0, '+2 na Defesa e em testes de Reflexos.'],
+    ['Bloqueio com Escudo', 'proficiência com escudos', 'reação', 1, 'Gaste 1 PM como reação a um ataque contra você: +4 na Defesa contra esse ataque (precisa estar empunhando escudo).', 1],
+    ['Riposte', '', 'reação', 1, 'Quando um inimigo adjacente erra um ataque corpo a corpo contra você, gaste 1 PM para atacá-lo de volta como reação.', 1],
+    ['Golpe Atordoante', '', 'livre (ao acertar)', 2, 'Ao acertar um ataque corpo a corpo, gaste 2 PM: o alvo testa Fortitude (CD = 10 + metade do nível + Força) ou fica atordoado por 1 rodada.', 1],
+    ['Finta Aprimorada', 'Enganação treinada', 'movimento', 0, '+2 em Enganação para fintar e pode fintar como ação de movimento (alvo fintado fica desprevenido contra seu próximo ataque).'],
+    ['Sortudo', '', 'reação', 1, 'Gaste 1 PM para rolar novamente um teste recém-feito e ficar com o melhor resultado (limite por cena conforme o livro).'],
+    ['Heroísmo', '', 'livre', 0, '1 vez por dia, receba PM temporários iguais ao seu nível até o fim da cena.', 1],
+    ['Torcida', '', 'passivo', 0, 'Com plateia torcendo por você, +2 em testes de perícia e de ataque durante a apresentação/luta.', 1],
+    ['Liderança', 'Carisma 1+', 'passivo', 0, 'Aliados em alcance curto (9m) que possam ouvi-lo recebem +1 em testes de resistência e contra medo.', 1],
+    ['Parceiro', '', 'passivo', 0, 'Um parceiro (animal, montaria, ajudante ou autômato) que age com você, tem ficha simplificada e evolui por patamares de nível.'],
+    ['Riqueza', '', 'passivo', 0, 'Patrimônio e renda entre aventuras: crédito, propriedades e dinheiro para gastos sociais conforme o mestre.', 1],
+    ['Contatos', '', 'passivo', 0, 'Em cidades e portos, encontra quem sabe, vende ou ajuda com um teste social; 1 favor relevante por aventura.', 1],
+    ['Fama', '', 'passivo', 0, '+2 em Diplomacia e Intimidação onde sua fama chegou — e você é reconhecido, para o bem e para o mal.', 1],
+    ['Sorte dos Hynnes', 'hynne ou equivalente', 'reação', 1, 'Gaste 1 PM para rolar novamente um teste de resistência recém-falho e ficar com o melhor resultado.', 1],
+    ['Destino Manifesto', '', 'reação', 2, 'Gaste 2 PM para rolar novamente qualquer teste e ficar com o melhor resultado; 1 vez por aventura, pode evitar cair a 0 PV ficando com 1 PV.', 1],
+    ['Presença Aterradora', 'Carisma 1+', 'movimento', 1, 'Ação de movimento, 1 PM: criaturas em alcance curto (9m) testam Vontade (CD = 10 + metade do nível + CAR) ou ficam abaladas até o fim da cena.', 1],
+    ['Comandar', '', 'movimento', 1, 'Ação de movimento, 1 PM: aliados em alcance médio (30m) recebem +1 em testes de perícia até o fim da cena.'],
+    ['Magia Acelerada', 'conjurar magias', 'livre', 4, 'Ao conjurar, gaste +4 PM para mudar a execução da magia para ação livre. O total (base + aprimoramentos + aceleração) continua limitado pelo seu nível na classe conjuradora.'],
+    ['Elevar Magia', 'conjurar magias', 'livre', 1, 'Ao conjurar, gaste +1 PM por +1 na CD para resistir à magia (respeitando o limite de PM por magia).', 1],
+    ['Foco em Magia', 'conjurar magias', 'passivo', 0, 'Escolha uma magia que você conhece: ela custa 1 PM a menos (mínimo 1 PM).', 1],
+    ['Magia Ampliada', 'conjurar magias', 'livre', 2, 'Ao conjurar, gaste +2 PM para dobrar o alcance ou aumentar a área em 50%.', 1],
+    ['Magia Potencializada', 'conjurar magias', 'livre', 2, 'Ao conjurar, gaste +2 PM para rolar novamente os dados de dano/cura que resultarem 1 ou 2 (uma vez por dado).', 1],
+    ['Magia Silenciosa', 'conjurar magias', 'livre', 1, 'Ao conjurar, gaste +1 PM para lançar a magia sem precisar falar.', 1],
+    ['Magia Sem Gestos', 'conjurar magias', 'livre', 1, 'Ao conjurar, gaste +1 PM para lançar a magia sem gestos (mãos ocupadas/amarradas não impedem).', 1],
+    ['Conjurar em Combate', 'conjurar magias', 'passivo', 0, '+2 em Misticismo para conjurar sob ameaça e suas magias não provocam ataque de oportunidade por conjuração.', 1],
+    ['Contra-Magia', 'Misticismo treinada', 'reação', 1, 'Reação, 1 PM: teste de Misticismo oposto ao do conjurador em alcance curto (9m) para dissipar a magia que ele está lançando.', 1],
+    ['Foco em Escola', 'conjurar magias', 'passivo', 0, '+1 na CD para resistir às suas magias de uma escola escolhida.', 1],
+    ['Reserva de Mana', '', 'passivo', 0, '+3 PM no total, e +1 PM adicional a cada 5 níveis.', 1],
+    ['Recuperar Mana', '', 'passivo', 0, '1 vez por dia, num descanso curto (1 hora), recupere PM iguais ao seu nível.', 1],
+    ['Magia Inata', '', 'padrão', 1, 'Aprenda 1 magia de 1º círculo (arcana ou divina) e lance-a pagando o PM normal, atributo-chave Carisma, mesmo sem ser conjurador.', 1],
+    ['Toque Mágico', 'conjurar magias', 'livre', 1, 'Ao conjurar magia de toque, gaste +1 PM para lançá-la em alcance curto (9m) em vez de tocar o alvo.', 1],
+    ['Foco em Perícia', '', 'passivo', 0, '+2 numa perícia escolhida. Pode ser escolhido várias vezes para perícias diferentes.'],
+    ['Treinamento em Perícia', '', 'passivo', 0, 'Torne-se treinado em 2 perícias quaisquer.'],
+    ['Fortitude Maior', '', 'passivo', 0, '+2 em Fortitude e pode rolar novamente 1 teste contra veneno/doença por cena.', 1],
+    ['Vontade de Ferro', '', 'passivo', 0, '+1 PM a cada 2 níveis e +2 em Vontade.'],
+    ['Reflexos Rápidos', '', 'passivo', 0, '+2 em Reflexos e +2 em Iniciativa.', 1],
+    ['Sentidos Aguçados', '', 'passivo', 0, '+2 em Percepção e não fica desprevenido por camuflagem leve.'],
+    ['Resistência a Energia', '', 'passivo', 0, 'Resistência 5 a um tipo de energia escolhido (fogo, frio, eletricidade, ácido ou trevas); sobe por patamar de nível.', 1],
+    ['Vitalidade', '', 'passivo', 0, '+1 PV por nível.'],
+    ['Atlético', '', 'passivo', 0, '+2 em Atletismo e seu deslocamento ao correr, escalar ou nadar aumenta em 3m.', 1],
+    ['Acrobático', '', 'passivo', 0, '+2 em Acrobacia e reduz o dano de quedas à metade (com teste bem-sucedido).', 1],
+    ['Furtivo', '', 'passivo', 0, '+2 em Furtividade e pode se esconder se movendo sem a penalidade normal.', 1],
+    ['Persuasivo', '', 'passivo', 0, '+2 em Diplomacia e Enganação.', 1],
+    ['Intimidador', '', 'passivo', 0, '+2 em Intimidação; quem você abala com Intimidação continua abalado até o fim da cena.', 1],
+    ['Investigador', '', 'passivo', 0, '+2 em Investigação e Intuição.', 1],
+    ['Sobrevivente', '', 'passivo', 0, '+2 em Sobrevivência e em Fortitude contra ambiente (frio, calor, fome); descanso em condições ruins não reduz sua recuperação.', 1],
+    ['Medicina de Campo', 'Cura treinada', 'padrão', 1, 'Ação padrão, 1 PM, com maleta de medicamentos: cure um aliado adjacente em 1d8 + Sabedoria PV, 1 vez por cena por alvo.', 1],
+    ['Veneno', '', 'passivo', 0, 'Proficiência com venenos: aplica sem risco de se envenenar e a CD dos seus venenos aumenta em +2.', 1],
+    ['Armadilhas', '', 'passivo', 0, 'Monta armadilhas de caça/combate com Ofício ou Sobrevivência (CD conforme o efeito: dano, imobilização ou alarme).', 1],
+    ['Línguas', '', 'passivo', 0, 'Aprenda 3 línguas adicionais, mais 1 por ponto de Inteligência.', 1],
+    ['Artífice', 'Ofício treinada', 'passivo', 0, '+2 em Ofício e fabrica itens superiores em metade do tempo/custo normal.', 1],
+    ['Montaria', '', 'passivo', 0, '+2 em Cavalgar, sua montaria se desloca +3m e você ataca montado sem penalidade.', 1],
+    ['Natação / Escalada', '', 'passivo', 0, 'Deslocamento de natação e de escalada igual à metade do deslocamento terrestre e +2 em Atletismo para nadar/escalar.', 1],
+    ['Visão no Escuro', '', 'passivo', 0, 'Enxerga no escuro até 18m (em preto e branco), sem camuflagem por escuridão nesse alcance.', 1],
+    ['Armadura Natural', '', 'passivo', 0, '+2 na Defesa por couraça/pele grossa (não acumula com outra armadura natural).', 1],
+    ['Ataque Natural', '', 'passivo', 0, 'Garra ou mordida: arma natural corpo a corpo, dano 1d6 + Força, crítico x2, ágil.', 1],
+    ['Carapaça', 'lefou ou exposição à Tormenta', 'passivo', 0, 'Placas quitinosas: +2 na Defesa.', 1],
+    ['Garras da Tormenta', 'lefou ou exposição à Tormenta', 'passivo', 0, 'Garras deformadas: arma natural corpo a corpo, dano 1d6 + Força de corte, crítico x2, ágil.', 1],
+    ['Olhos da Tormenta', 'lefou ou exposição à Tormenta', 'passivo', 0, 'Visão no escuro e +2 em Percepção; seus olhos denunciam a corrupção.', 1],
+    ['Mente Alienígena', 'lefou ou exposição à Tormenta', 'passivo', 0, '+2 em Vontade contra efeitos mentais e resistência a dano psíquico 5.', 1],
+    ['Sangue Ácido', 'lefou ou exposição à Tormenta', 'passivo', 0, 'Quem fere você em corpo a corpo sofre 1d4 de dano de ácido pelo sangue que espirra.', 1],
+    ['Tentáculo', 'lefou ou exposição à Tormenta', 'livre', 1, 'Gaste 1 PM: um tentáculo brota por 1 cena — alcance corpo a corpo +1,5m e +2 em manobras de agarrar.', 1],
+    ['Asas Membranosas', 'lefou ou exposição à Tormenta', 'movimento', 1, 'Ação de movimento, 1 PM: asas membranosas por 1 cena, voo com deslocamento 9m.', 1],
+    ['Fome da Tormenta', 'lefou ou exposição à Tormenta', 'livre', 1, 'Ao reduzir uma criatura a 0 PV, gaste 1 PM para recuperar 1d6 PV devorando a essência dela.', 1],
+    ['Voz do Vazio', 'lefou ou exposição à Tormenta', 'padrão', 1, 'Ação padrão, 1 PM: criaturas em alcance curto (9m) testam Vontade (CD = 10 + metade do nível + CAR) ou ficam abaladas até o fim da cena.', 1],
+    ['Forma Aberrante', 'vários poderes de tormenta', 'movimento', 2, 'Ação de movimento, 2 PM, cena: forma monstruosa com +2 em Força e Destreza, +2 na Defesa e redução de dano 5.', 1],
+    ['Resistência à Tormenta', '', 'passivo', 0, '+5 em testes de resistência contra efeitos de lefeu e da Tormenta (como o lefou).', 1],
+    ['Sentir a Tormenta', '', 'passivo', 0, 'Sente áreas e criaturas da Tormenta em alcance médio (30m) como um arrepio na nuca.', 1]
+  ];
+  POWERS_FIX.forEach(function (row) {
+    set(PC, row[0], { prereq: row[1], action: row[2], pm: row[3],
+      summary: row[4], catalog: !!row[5] });
+  });
+
+  // ---- Magias: círculo/custo conferidos onde há fonte; alvo e
+  // resistência preenchidos; aprimoramentos reais nas confirmadas e
+  // nota honesta nas demais. Alcances: curto 9m, médio 30m, longo 90m.
+  // CD para resistir: 10 + metade do nível + atributo-chave.
+  var CIRCLE_PM = { 1: 1, 2: 3, 3: 6, 4: 10, 5: 15 };
+  function spellFix(name, fields) {
+    var s = SC[name];
+    if (!s) return;
+    if (fields.name && fields.name !== name) s.alias = name;
+    Object.keys(fields).forEach(function (k) { s[k] = fields[k]; });
+    if (s.circle && CIRCLE_PM[s.circle]) s.pm = CIRCLE_PM[s.circle];
+    s.confirmed = true;
+  }
+  spellFix('Mísseis Mágicos', { name: 'Seta Infalível de Talude', circle: 1,
+    type: 'arcana', school: 'evocação', action: 'padrão',
+    range: 'médio (30m)', target: '2 setas em criaturas à escolha',
+    duration: 'instantânea', resistance: 'nenhuma (acerto automático)',
+    summary: 'Duas setas de energia que acertam automaticamente: cada uma causa 1d4+1 de dano de essência, no mesmo alvo ou em alvos diferentes.',
+    enhancements: ['+2 PM: uma seta adicional (pode repetir para mais setas, respeitando o limite de PM por magia).'] });
+  spellFix('Armadura Arcana', { circle: 1, action: 'padrão',
+    range: 'pessoal', target: 'você', duration: 'cena',
+    resistance: 'nenhuma',
+    summary: 'Película de força invisível sobre o corpo: +5 na Defesa até o fim da cena, sem peso nem penalidade de armadura. Não acumula com bônus de armadura vestida.',
+    enhancements: ['+2 PM: +1 adicional na Defesa (cumulativo).'] });
+  spellFix('Toque Chocante', { circle: 1, action: 'padrão', range: 'toque',
+    target: '1 criatura', duration: 'instantânea',
+    resistance: 'nenhuma (teste de ataque corpo a corpo)',
+    summary: 'Descarga elétrica na mão: ataque corpo a corpo que causa 2d8+2 de dano de eletricidade. Alvo de armadura de metal é mais fácil de acertar com esta magia.',
+    enhancements: ['+1 PM: +1d8+1 de dano de eletricidade (cumulativo).'] });
+  spellFix('Arma Mágica', { circle: 1, action: 'padrão', range: 'toque',
+    target: '1 arma', duration: 'cena', resistance: 'nenhuma',
+    summary: 'A arma tocada recebe +1 em testes de ataque e rolagens de dano até o fim da cena.',
+    enhancements: ['+2 PM: +1 adicional de bônus (máximo igual ao seu círculo máximo).',
+      '+2 PM: a arma causa +1d6 de dano de um elemento à escolha (ácido, eletricidade, fogo ou frio).',
+      '+3 PM: o dano elemental sobe para +2d6 (requer o aprimoramento anterior).'] });
+  spellFix('Curar Ferimentos', { circle: 1, type: 'divina',
+    action: 'padrão', range: 'toque', target: '1 criatura',
+    duration: 'instantânea', resistance: 'nenhuma (Vontade metade contra morto-vivo)',
+    summary: 'Toque que fecha feridas: cure 2d8+2 PV de uma criatura. Truque: sem gastar PM, contra morto-vivo causa 1d8 de dano de luz (Vontade metade). Em Tormenta 20 não há "curar moderado/maior/em massa" como magias separadas: são aprimoramentos desta.',
+    enhancements: ['+1 PM: cure +1d8+1 PV adicionais (cumulativo).',
+      '+2 PM: também remove a condição fatigado.',
+      '+2 PM: alcance curto (9m) em vez de toque.',
+      '+5 PM: alcance curto e afeta criaturas à escolha na área.'] });
+  ['Curar Ferimentos Moderado', 'Curar Ferimentos Maior',
+   'Curar Ferimentos em Massa'].forEach(function (n, i) {
+    spellFix(n, { name: 'Curar Ferimentos (uso aprimorado ' +
+      ['+dados de cura', 'alcance curto', 'vários alvos'][i] +
+      ' — não é magia separada)', circle: 1, type: 'divina',
+      action: 'padrão', range: i === 0 ? 'toque' : 'curto (9m)',
+      target: i === 2 ? 'criaturas à escolha' : '1 criatura',
+      duration: 'instantânea', resistance: 'nenhuma',
+      summary: 'Não é uma magia separada em Tormenta 20: é Curar Ferimentos (1º círculo, 1 PM, cura 2d8+2 PV) com aprimoramentos — +1 PM por +1d8+1 de cura (cumulativo), +2 PM para alcance curto, +5 PM para curto afetando criaturas à escolha. O total gasto não passa seu nível na classe.',
+      enhancements: ['Veja os aprimoramentos de Curar Ferimentos.'] });
+  });
+  spellFix('Bola de Fogo', { circle: 2, type: 'arcana', school: 'evocação',
+    action: 'padrão', range: 'médio (30m)', target: 'esfera de 6m de raio',
+    duration: 'instantânea', resistance: 'Reflexos metade',
+    summary: 'Explosão de chamas numa esfera de 6m de raio: 6d6 de dano de fogo em todas as criaturas na área (Reflexos metade). É magia de 2º círculo (3 PM), não de 3º.',
+    enhancements: ['+2 PM: +2d6 de dano de fogo (cumulativo).',
+      '+2 PM: em vez de explodir, cria uma esfera flamejante Média por 1 cena: criatura que começar o turno adjacente ou entrar nela sofre 3d6 de fogo (1 vez por rodada); você move a esfera 9m com ação de movimento.',
+      '+3 PM: a bola dura 1 dia como uma pedra detonável: pode ser arremessada em alcance curto ou detonada como reação.'] });
+  spellFix('Relâmpago', { circle: 2, type: 'arcana', school: 'evocação',
+    action: 'padrão', range: 'médio (30m)', target: 'linha de 30m',
+    duration: 'instantânea', resistance: 'Reflexos metade',
+    summary: 'Rajada elétrica em linha: 6d6 de dano de eletricidade em todas as criaturas na linha (Reflexos metade). Magia de 2º círculo (3 PM).',
+    enhancements: ['+2 PM: +2d6 de dano de eletricidade (cumulativo).',
+      '+3 PM: em vez de linha, atinge criaturas à escolha no alcance (requer acesso ao 3º círculo).'] });
+  spellFix('Velocidade', { circle: 2, type: 'arcana', action: 'padrão',
+    range: 'curto (9m)', target: '1 criatura', duration: 'sustentada (1 PM/rodada)',
+    resistance: 'nenhuma',
+    summary: 'O alvo ganha uma ação padrão extra por turno enquanto você sustentar a magia (1 PM por rodada). A ação extra não pode ser usada para conjurar magias nem ativar engenhocas.',
+    enhancements: ['+7 PM: alcance pessoal e a ação extra pode ser usada para conjurar (requer acesso ao 4º círculo).'] });
+  spellFix('Dissipar Magia', { circle: 2, action: 'padrão',
+    range: 'médio (30m)', target: '1 criatura, objeto ou efeito mágico',
+    duration: 'instantânea', resistance: 'nenhuma (teste de Misticismo oposto)',
+    summary: 'Encerra efeitos mágicos no alvo: teste de Misticismo contra a CD do efeito/conjurador. Magia de 2º círculo (3 PM).',
+    enhancements: ['+2 PM: afeta todos os efeitos mágicos no alvo de uma vez (catálogo).'] });
+  spellFix('Invisibilidade', { circle: 2, type: 'arcana', school: 'ilusão',
+    action: 'livre', range: 'pessoal', target: 'você', duration: '1 rodada',
+    resistance: 'nenhuma',
+    summary: 'Execução livre: você fica invisível por 1 rodada — camuflagem total, +10 em Furtividade para não ser ouvido e inimigos desprevenidos contra seus ataques. Termina se você fizer ação hostil.',
+    enhancements: ['+1 PM: execução padrão, alcance toque, afeta 1 criatura ou objeto até tamanho Grande.',
+      '+3 PM: duração cena (requer acesso ao 3º círculo).',
+      '+3 PM: duração sustentada (1 PM/rodada).'] });
+  spellFix('Imagem Espelhada', { circle: 1, type: 'arcana', school: 'ilusão',
+    action: 'padrão', range: 'pessoal', target: 'você', duration: 'cena',
+    resistance: 'nenhuma',
+    summary: 'Três cópias ilusórias suas se movem com você: +6 na Defesa até o fim da cena. Magia de 1º círculo (1 PM).',
+    enhancements: ['+2 PM: uma cópia adicional (e bônus de Defesa maior, conforme o livro).'] });
+  spellFix('Imobilizar Pessoa', { name: 'Imobilizar', circle: 3,
+    type: 'universal', action: 'padrão', range: 'curto (9m)',
+    target: '1 humanoide ou animal', duration: 'cena',
+    resistance: 'Vontade parcial',
+    summary: 'O alvo fica paralisado até o fim da cena. Se passar na Vontade, fica apenas lento. A cada rodada, pode gastar ação completa para testar Vontade de novo e se livrar. Magia universal de 3º círculo (6 PM).',
+    enhancements: ['+2 PM: um alvo adicional.',
+      '+3 PM: afeta qualquer criatura, não só humanoide/animal (requer acesso ao 4º círculo).'] });
+  spellFix('Voo', { circle: 3, action: 'padrão', range: 'toque',
+    target: '1 criatura', duration: 'cena', resistance: 'nenhuma',
+    summary: 'O alvo voa com deslocamento igual ao terrestre (ou maior, conforme o livro) até o fim da cena.',
+    enhancements: ['+2 PM: deslocamento de voo maior ou um alvo adicional (catálogo).'] });
+  spellFix('Banimento', { circle: 3, type: 'divina', action: 'padrão',
+    range: 'médio (30m)', target: '1 criatura extraplanar',
+    duration: 'instantânea', resistance: 'Vontade nega',
+    summary: 'Expulsa uma criatura extraplanar de volta ao plano de origem. Magia divina de 3º círculo (6 PM).',
+    enhancements: ['+2 PM: um alvo extraplanar adicional (catálogo).'] });
+  spellFix('Pele de Pedra (menor) / Pele de Árvore', { name: 'Pele de Pedra',
+    circle: 3, type: 'universal', action: 'padrão', range: 'toque',
+    target: '1 criatura', duration: 'cena', resistance: 'nenhuma',
+    summary: 'A pele do alvo endurece como pedra: redução de dano físico até o fim da cena (valor conforme o livro). Magia universal de 3º círculo (6 PM).',
+    enhancements: ['+2 PM: redução de dano maior (catálogo).'] });
+  spellFix('Milagre', { name: 'Intervenção Divina', circle: 5,
+    type: 'divina', school: 'universal', action: 'completa',
+    range: 'longo (90m)', target: 'variável', duration: 'instantânea',
+    resistance: 'variável',
+    summary: 'A divindade intervém diretamente. Escolha um efeito: curar todos os PV e condições de até 10 criaturas em alcance longo; dissipar magias de até 4º círculo; ou sacrificar 2 PM adicionais por um efeito maior (ex.: criar item de até T$ 30.000, duplicar uma magia de até 4º círculo). Não se chama "Milagre" em Tormenta 20.',
+    enhancements: ['+2 PM (sacrifício): efeito maior, a critério do mestre/divindade.'] });
+  spellFix('Desejo', { circle: 5, type: 'arcana', school: 'transmutação',
+    action: 'padrão', range: 'variável', target: 'variável',
+    duration: 'variável', resistance: 'variável',
+    summary: 'O ápice arcano: duplica magias menores, cria itens, desfaz desastres ou altera a realidade — sempre com preço e interpretação do mestre. Magia arcana de transmutação de 5º círculo (15 PM).',
+    enhancements: ['Efeitos além do básico custam PM/condições extras a critério do mestre.'] });
+  spellFix('Tentáculos Negros', { name: 'Tentáculos de Trevas', circle: 3,
+    type: 'arcana', school: 'necromancia', action: 'padrão',
+    range: 'médio (30m)', target: 'esfera de 6m de raio', duration: 'cena',
+    resistance: 'Reflexos/Fortitude (agarrar)',
+    summary: 'Tentáculos de trevas brotam do chão numa esfera de 6m de raio e agarram/esmagam quem estiver na área até o fim da cena. Magia de necromancia de 3º círculo (6 PM).',
+    enhancements: ['+2 PM: dano dos tentáculos maior (catálogo).'] });
+  spellFix('Convocar Monstro I–II', { name: 'Conjurar Monstro', circle: 1,
+    action: 'padrão', range: 'curto (9m)', target: 'criatura conjurada',
+    duration: 'cena', resistance: 'nenhuma',
+    summary: 'Conjura um monstro aliado que luta por você até o fim da cena; aprimoramentos conjuram criaturas mais fortes. Começa no 1º círculo (1 PM) — não é uma magia por "nível de convocação" como em outros sistemas.',
+    enhancements: ['+2 PM: criatura conjurada mais forte (catálogo — tabela no livro).'] });
+  spellFix('Ilusão Menor', { name: 'Criar Ilusão', circle: 1,
+    action: 'padrão', range: 'curto (9m)', target: 'área/objeto ilusório',
+    duration: 'cena', resistance: 'Vontade desacredita',
+    summary: 'Cria uma ilusão visual ou sonora simples (objeto, som, figura parada). Quem interage testa Vontade para perceber que é falso.',
+    enhancements: ['+1 PM: ilusão maior ou com som e imagem juntos (catálogo).'] });
+  spellFix('Enfeitiçar Pessoa', { name: 'Enfeitiçar', circle: 1,
+    action: 'padrão', range: 'curto (9m)', target: '1 criatura',
+    duration: 'cena', resistance: 'Vontade nega',
+    summary: 'O alvo fica enfeitiçado: trata você como amigo e não o ataca de bom grado. Alvo hostil ou em combate recebe +5 no teste de resistência.',
+    enhancements: ['+2 PM: duração maior ou um alvo adicional (catálogo).'] });
+  spellFix('Proteção contra o Mal', { name: 'Proteção Divina', circle: 1,
+    type: 'divina', action: 'padrão', range: 'toque', target: '1 criatura',
+    duration: 'cena', resistance: 'nenhuma',
+    summary: 'Proteção sagrada contra o mal: bônus de Defesa e de resistência contra criaturas e efeitos malignos até o fim da cena (valores no livro). Nome no catálogo ajustado para o padrão de Tormenta 20.',
+    enhancements: ['+2 PM: bônus maiores ou área ao redor do alvo (catálogo).'] });
+  spellFix('Escudo Arcano', { circle: 1, action: 'reação', range: 'pessoal',
+    target: 'você', duration: '1 rodada', resistance: 'nenhuma',
+    summary: 'Entrada do catálogo CODEX: reação que ergue uma barreira mágica e soma bônus na Defesa por 1 rodada. Em Tormenta 20, as proteções clássicas são Armadura Arcana (arcana) e Escudo da Fé (divina, reação, +2 na Defesa) — confira qual existe na sua mesa.',
+    enhancements: ['+1 PM: duração cena em vez de 1 rodada (catálogo).'] });
+  spellFix('Chuva de Meteoros', { circle: 5, type: 'arcana',
+    action: 'padrão', range: 'longo (90m)', target: 'área do impacto',
+    duration: 'instantânea', resistance: 'Reflexos metade',
+    summary: 'Um meteorito enorme cai do céu sobre a área: dano massivo de impacto e fogo em tudo que estiver embaixo (dados no livro). Não é uma chuva de vários meteoros miráveis.',
+    enhancements: ['+2 PM: área/dano maiores (catálogo).'] });
+  ['Força do Touro', 'Agilidade do Gato', 'Vigor do Urso'].forEach(function (n) {
+    spellFix(n, { name: 'Físico Aprimorado (' + n + ')', circle: 2,
+      action: 'padrão', range: 'toque', target: '1 criatura',
+      duration: 'cena', resistance: 'nenhuma',
+      summary: 'Em Tormenta 20 os bônus de atributo vêm de Físico Aprimorado (atributos físicos) e Mente Aprimorada (mentais), não de uma magia por animal: o alvo recebe bônus num atributo físico até o fim da cena (valor no livro).',
+      enhancements: ['+2 PM: bônus maior ou outro atributo (catálogo).'] });
+  });
+  ['Sabedoria da Coruja / Astúcia da Raposa', 'Esplendor da Águia'].forEach(function (n) {
+    spellFix(n, { name: 'Mente Aprimorada (' + n + ')', circle: 2,
+      action: 'padrão', range: 'toque', target: '1 criatura',
+      duration: 'cena', resistance: 'nenhuma',
+      summary: 'Em Tormenta 20 os bônus de atributo vêm de Mente Aprimorada (atributos mentais) e Físico Aprimorado (físicos): o alvo recebe bônus num atributo mental até o fim da cena (valor no livro).',
+      enhancements: ['+2 PM: bônus maior ou outro atributo (catálogo).'] });
+  });
+  spells.forEach(function (s) {
+    if (s.circle && CIRCLE_PM[s.circle]) s.pm = CIRCLE_PM[s.circle];
+    if (!s.target) {
+      s.target = /pessoal/.test(s.range || '') ? 'você' :
+        /toque/.test(s.range || '') ? '1 criatura/objeto tocado' :
+        /área|cone|linha/.test(s.range || '') ? 'criaturas na área' :
+        '1 criatura';
+    }
+    if (!s.resistance) {
+      s.resistance = /encantamento/.test(s.school || '')
+        ? 'Vontade nega (CD = 10 + metade do nível + atributo-chave)'
+        : 'conforme a magia (CD = 10 + metade do nível + atributo-chave, quando houver teste)';
+    }
+    s.range = String(s.range || '')
+      .replace(/\bcurto\b(?!\s*\()/, 'curto (9m)')
+      .replace(/\bmédio\b(?!\s*\()/, 'médio (30m)')
+      .replace(/\blongo\b(?!\s*\()/, 'longo (90m)');
+    if (!s.confirmed) {
+      append(s, 'Custo base ' + s.pm + ' PM (' + s.circle + 'º círculo); ' +
+        'o total com aprimoramentos não passa seu nível na classe ' +
+        'conjuradora. Aprimoramentos abaixo são sugestão do catálogo ' +
+        'CODEX — confira custo e efeito exatos no livro antes de usar ' +
+        'em mesa oficial.');
+    }
+  });
+
+  // ---- Itens: em Tormenta 20 armadura é leve ou pesada (não há
+  // "média"). Pesada: não soma Destreza na Defesa, deslocamento −3m,
+  // vestir leva 5 minutos e dormir com ela deixa fatigado. Penalidade
+  // de armadura vale em Acrobacia, Furtividade, Ladinagem e Atletismo
+  // para nadar; sem proficiência, vale em todas as perícias de For/Des.
+  function itemFix(name, fields) {
+    var i = IC[name];
+    if (!i) return;
+    if (fields.name && fields.name !== name) i.alias = name;
+    Object.keys(fields).forEach(function (k) { i[k] = fields[k]; });
+  }
+  itemFix('Armadura acolchoada', { kind: 'armadura leve', price: 'T$ 5', defense: 1, penalty: 0 });
+  itemFix('Armadura de couro', { kind: 'armadura leve', price: 'T$ 20', defense: 2, penalty: 0 });
+  itemFix('Couro batido', { kind: 'armadura leve', price: 'T$ 35', defense: 3, penalty: -1 });
+  itemFix('Gibão de peles', { kind: 'armadura leve', price: 'T$ 25', defense: 4, penalty: -3,
+    summary: 'Peles grossas costuradas: a melhor Defesa entre as leves comuns, com penalidade pesada em perícias. É armadura leve (soma Destreza na Defesa).' });
+  itemFix('Peitoral de aço', { name: 'Couraça', kind: 'armadura leve',
+    price: 'T$ 500', defense: 5, penalty: -4,
+    summary: 'Placa de metal moldada no tronco: Defesa de armadura pesada mantendo a Destreza, pelo preço de uma joia. É a armadura leve de elite.' });
+  itemFix('Cota de malha', { kind: 'armadura pesada', price: 'T$ 150', defense: 6, penalty: -2,
+    summary: 'Anéis de metal entrelaçados: armadura pesada clássica. Não soma Destreza na Defesa e reduz o deslocamento em 3m.' });
+  itemFix('Armadura de placas (meia)', { name: 'Meia armadura',
+    kind: 'armadura pesada', price: 'T$ 600', defense: 8, penalty: -4,
+    summary: 'Placas parciais sobre cota de malha: tanque com alguma mobilidade. Não soma Destreza na Defesa; deslocamento −3m.' });
+  itemFix('Armadura completa', { kind: 'armadura pesada', price: 'T$ 3.000',
+    defense: 10, penalty: -5,
+    summary: 'O tanque de guerra medieval: Defesa máxima, furtividade zero. Não soma Destreza na Defesa; deslocamento −3m; vestir leva 5 minutos (com ajuda) e dormir com ela deixa fatigado.' });
+  itemFix('Escudo leve', { kind: 'escudo', price: 'T$ 5', defense: 1, penalty: -1,
+    summary: 'Escudo pequeno preso ao antebraço: +1 na Defesa ocupando a mão do escudo.' });
+  itemFix('Escudo pesado', { kind: 'escudo', price: 'T$ 15', defense: 2, penalty: -2,
+    summary: 'Parede portátil: +2 na Defesa, ocupa a mão. Penalidade conferida pelo padrão do catálogo — confirme no livro.' });
+  itemFix('Escudo de corpo (pavês)', { kind: 'escudo', defense: 4, penalty: -10,
+    catalog: true,
+    summary: 'Item do catálogo CODEX (escudo enorme de cerco, +4 na Defesa): não confirmado como item padrão de Tormenta 20 — use só se a mesa aprovar.' });
+  items.push(
+    { name: 'Brunea', kind: 'armadura pesada', price: 'T$ 50', defense: 5,
+      penalty: -2, damage: '', crit: '',
+      summary: 'Placas de metal costuradas em couro grosso: a armadura pesada mais barata. Não soma Destreza na Defesa; deslocamento −3m.' },
+    { name: 'Loriga segmentada', kind: 'armadura pesada', price: 'T$ 250',
+      defense: 7, penalty: -3, damage: '', crit: '',
+      summary: 'Faixas de metal sobrepostas, estilo legionário: pesada intermediária. Não soma Destreza na Defesa; deslocamento −3m.' },
+    { name: 'Bálsamo restaurador', kind: 'item alquímico', price: 'T$ 10',
+      damage: 'cura 1d8+1', crit: '', defense: '', penalty: '',
+      summary: 'Unguento de ervas: ação padrão para aplicar/beber e curar 1d8+1 PV. O curativo barato de toda mochila (preço do catálogo — confira no livro).' },
+    { name: 'Essência de mana', kind: 'item alquímico', price: 'T$ 50',
+      damage: 'recupera PM', crit: '', defense: '', penalty: '',
+      summary: 'Frasco de energia condensada: ação padrão para beber e recuperar PM (quantidade conforme o livro).' },
+    { name: 'Flechas (20)', kind: 'munição', price: 'T$ 1', damage: '',
+      crit: '', defense: '', penalty: '',
+      summary: 'Munição de arco: 20 flechas por T$ 1. Sem flecha, arco é só um pedaço de madeira.' },
+    { name: 'Virotes (20)', kind: 'munição', price: 'T$ 2', damage: '',
+      crit: '', defense: '', penalty: '',
+      summary: 'Munição de besta: 20 virotes por T$ 2.' },
+    { name: 'Balas (20)', kind: 'munição', price: 'T$ 20', damage: '',
+      crit: '', defense: '', penalty: '',
+      summary: 'Munição de arma de fogo: 20 balas (e pólvora) por T$ 20. Recarregar pistola/mosquete é ação padrão.' });
+  itemFix('Adaga', { kind: 'arma simples leve', price: 'T$ 2', damage: '1d4',
+    crit: '19/x2', range: 'corpo a corpo ou arremesso curto (9m)',
+    summary: 'Faca afiada de perfuração: pode usar Destreza no ataque, arremessa em alcance curto e dá +5 em Ladinagem para escondê-la no corpo.' });
+  itemFix('Lança', { kind: 'arma simples', damage: '1d6', crit: '20/x2',
+    range: 'corpo a corpo ou arremesso curto (9m)',
+    summary: 'Haste com ponta de perfuração: arma simples, arremessável em alcance curto. Não confundir com a lança montada (marcial, 1d8 x3).' });
+  itemFix('Espada curta', { kind: 'arma simples leve',
+    summary: 'Lâmina curta de perfuração: arma simples leve (não marcial) — todo mundo sabe usar, inclusive ladino sem proficiência marcial.' });
+  itemFix('Maça', { kind: 'arma simples', price: 'T$ 12', damage: '1d8',
+    crit: '20/x2', summary: 'Cabeça de metal de impacto: arma simples de uma mão, favorita de clérigos e contra esqueletos.' });
+  itemFix('Arco curto', { kind: 'arma simples de distância', price: 'T$ 30',
+    damage: '1d6', crit: '20/x3', range: 'médio (30m)',
+    summary: 'Arco de caça, duas mãos, alcance médio. Arma simples: não exige proficiência marcial.' });
+  itemFix('Arco longo', { kind: 'arma marcial de distância', price: 'T$ 100',
+    damage: '1d8', crit: '20/x3', range: 'médio (30m)',
+    summary: 'Arco de guerra, duas mãos, alcance médio: soma sua Força nas rolagens de dano (arco pesado de puxar).' });
+  itemFix('Besta leve', { kind: 'arma simples de distância', price: 'T$ 35',
+    damage: '1d8', crit: '19/x2', range: 'médio (30m)',
+    summary: 'Dispara virotes com força mecânica, duas mãos. Recarregar é ação de movimento.' });
+  itemFix('Besta pesada', { kind: 'arma marcial de distância', price: 'T$ 50',
+    damage: '1d12', crit: '19/x2', range: 'médio (30m)',
+    summary: 'Besta de cerco portátil: dano enorme, recarregar é ação padrão.' });
+  itemFix('Chicote', { kind: 'arma exótica leve', price: 'T$ 2', damage: '1d3',
+    crit: '20/x2', range: 'corpo a corpo (alcance maior)',
+    summary: 'Arma exótica de alcance estendido: dano baixo, ótimo para desarmar e derrubar de longe.' });
+  itemFix('Espada bastarda', { kind: 'arma exótica', price: 'T$ 35',
+    damage: '1d10 (uma mão) / 1d12 (duas mãos)', crit: '19/x2',
+    summary: 'Espada de mão e meia: exótica, dano 1d10 com uma mão ou 1d12 com as duas.' });
+  itemFix('Katana', { kind: 'arma exótica', price: 'T$ 100',
+    damage: '1d8 (uma mão) / 1d10 (duas mãos)', crit: '19/x2',
+    summary: 'Lâmina de Tamu-ra: exótica, dano 1d8 com uma mão ou 1d10 com as duas, corte preciso.' });
+  itemFix('Corrente com cravos', { name: 'Corrente de espinhos',
+    kind: 'arma exótica dupla', price: 'T$ 25', damage: '2d4/2d4',
+    crit: '19/x2', summary: 'Corrente com pesos espinhosos nas pontas: arma exótica dupla, 2d4 de dano em cada extremidade.' });
+  itemFix('Machado grande', { name: 'Machado de guerra (duas mãos)',
+    kind: 'arma marcial de duas mãos', price: 'T$ 20', damage: '1d12',
+    crit: '20/x3', summary: 'Machado de guerra empunhado com as duas mãos: 1d12 de corte, crítico x3.' });
+  itemFix('Rede', { kind: 'arma exótica de arremesso', price: 'T$ 20',
+    range: 'curto (9m)',
+    summary: 'Arma exótica de arremesso em alcance curto: enreda o alvo (preso até se libertar com teste), sem causar dano.' });
+  itemFix('Pistola', { kind: 'arma de fogo', price: 'T$ 250', damage: '2d6',
+    crit: '19/x3', range: 'curto (9m)',
+    summary: 'Arma de fogo de uma mão, alcance curto. Recarregar é ação padrão. Exige proficiência com armas de fogo.' });
+  itemFix('Mosquete', { kind: 'arma de fogo', price: 'T$ 500', damage: '2d8',
+    crit: '19/x3', range: 'médio (30m)',
+    summary: 'Arma de fogo longa, duas mãos, alcance médio. Recarregar é ação padrão.' });
+  itemFix('Poção de cura', { name: 'Poção de curar ferimentos',
+    summary: 'Poção mágica: ação padrão para beber (sacar é ação de movimento) e curar 2d8+2 PV, como a magia Curar Ferimentos.' });
+  itemFix('Poção de cura maior', { catalog: true,
+    summary: 'Item do catálogo CODEX: em Tormenta 20, poções mais fortes são a mesma poção de curar ferimentos com aprimoramentos (mais dados de cura), não um item separado com tabela própria.' });
+  ['Arma mágica +1 a +5', 'Armadura mágica +1 a +5', 'Anel de proteção',
+   'Manto da resistência', 'Botas de velocidade / voo',
+   'Amuleto de saúde / força', 'Varinha mágica', 'Pergaminho mágico',
+   'Mochila de carga mágica'].forEach(function (n) {
+    var i = IC[n];
+    if (!i) return;
+    i.catalog = true;
+    append(i, 'Categoria do catálogo CODEX: em Tormenta 20 itens ' +
+      'superiores e mágicos funcionam por melhorias e encantos ' +
+      'específicos (não pela escala +1 a +5 de outros sistemas); ' +
+      'preço e efeito finais são do mestre, conforme o livro de itens.');
+  });
+  items.forEach(function (i) {
+    if (typeof i.defense === 'string') {
+      i.defense = i.defense ? parseInt(i.defense, 10) || 0 : '';
+    }
+    if (typeof i.penalty === 'string') {
+      i.penalty = i.penalty ? parseInt(i.penalty.replace('−', '-'), 10) || 0 : '';
+    }
+    if (/armadura pesada/.test(i.kind || '')) i.heavy = true;
+    if (/armadura/.test(i.kind || '')) {
+      append(i, 'Penalidade ' + (i.penalty || 0) + ' em Acrobacia, ' +
+        'Furtividade, Ladinagem e Atletismo para nadar. Vestir: ' +
+        (i.heavy ? '5 minutos; dormir com ela deixa fatigado; não soma Destreza na Defesa e o deslocamento cai 3m.'
+                 : 'ação completa; soma Destreza na Defesa normalmente.'));
+    } else if (/escudo/.test(i.kind || '')) {
+      append(i, 'Ocupa a mão do escudo; penalidade ' + (i.penalty || 0) +
+        ' nas perícias afetadas por armadura.');
+    } else if (/arma/.test(i.kind || '')) {
+      append(i, 'Proficiência: ' +
+        (/exótica/.test(i.kind) ? 'exótica (poder/origem específico)' :
+         /de fogo/.test(i.kind) ? 'armas de fogo' :
+         /marcial/.test(i.kind) ? 'marcial' : 'simples (todo mundo)') +
+        '. Ataque com ' + (/distância|arremesso|de fogo/.test(i.kind)
+          ? 'Pontaria' : 'Luta') + ' (metade do nível + atributo + treino).');
+    }
+  });
+
+  // ---- Ameaças: fichas prontas aproximadas por ND (não transcrição
+  // de bestiário). Perícias arredondadas; CD estimada das habilidades
+  // especiais = 10 + metade do ND + atributo relevante.
+  monsters.forEach(function (m) {
+    m.skills = String(m.skills || '').replace(/([+-])(\d+)\.5/g,
+      function (_, s, n) { return s + (Number(n) + 1); });
+    var at = m.attributes || {};
+    m.cd = 10 + Math.floor((m.nd || 1) / 2) +
+      Math.max(at.for || 0, at.sab || 0, at.car || 0);
+    var hab = (m.abilities || []).join(' ');
+    m.speed = /voo|voa|flutua/i.test(hab + m.name) ? '9m, voo 12m' :
+      /nada|água|mar/i.test(hab) ? '9m, natação 12m' : '9m';
+    m.senses = /faro/i.test(hab) ? 'faro, visão na penumbra' :
+      /morto-vivo|construto|aberr|extraplanar/.test(m.type || '')
+        ? 'visão no escuro' : 'percepção comum';
+    if (/morto-vivo/.test(m.type || '')) {
+      m.immunities = 'veneno, doença, sono e efeitos mentais';
+      m.vulnerabilities = 'magias de cura causam dano; luz sagrada';
+    } else if (/construto/.test(m.type || '')) {
+      m.immunities = 'veneno, doença, sono e efeitos mentais';
+    } else if (/elemental do fogo/.test(m.name)) {
+      m.immunities = 'fogo'; m.vulnerabilities = 'frio e água';
+    } else if (/dragão/.test(m.type || '')) {
+      m.resistances = 'elemento do sopro (conforme a cor)';
+    }
+    m.abilities = (m.abilities || []).map(function (a) {
+      return /\bCD\b|Fortitude|Reflexos|Vontade/.test(a)
+        ? a + ' (CD ' + m.cd + ')' : a;
+    });
+    append(m, 'Ficha pronta aproximada pelo ND ' + m.nd + ' (Defesa ' +
+      m.defense + ', PV ' + m.hp + ', PM ' + m.pm + ', CD das ' +
+      'habilidades especiais ≈ ' + m.cd + '): números de mesa para ' +
+      'usar na hora, não transcrição do bestiário oficial — ajuste ' +
+      'atributos, tesouro (' + (m.treasure || 'padrão') + ') e ' +
+      'habilidades ao livro da sua mesa.');
+    if (/equivalente/.test(m.name)) {
+      append(m, 'Nome de outro sistema, mantido como equivalente: não é uma ameaça oficial de Tormenta 20 com esse nome.');
+    }
+  });
+
+  // ---- Deuses: obrigação específica de cada fé. Devoto comum recebe
+  // 1 poder concedido; clérigo, frade e paladino recebem 2.
+  var OBLIG = {
+    'Aharadak': 'Espalhar a corrupção da Tormenta; devotos "normais" praticamente não existem fora de cultos apocalípticos.',
+    'Allihanna': 'Proteger a natureza selvagem; não desmatar, não caçar por esporte, não usar metal em excesso (druidas).',
+    'Arsenal': 'Viver para a guerra: treinar, lutar e nunca recusar um desafio justo de combate.',
+    'Azgher': 'Honrar o sol e a verdade; não mentir nem agir nas trevas contra inocentes.',
+    'Hyninn': 'Trapacear com estilo: nunca recusar um golpe esperto nem entregar um comparsa.',
+    'Kallyadranoch': 'Acumular poder e tesouro como um dragão; nunca se humilhar diante de mortais.',
+    'Khalmyr': 'Cumprir e defender a lei; nunca mentir nem quebrar uma promessa.',
+    'Lena': 'Proteger a vida: curar quem precisa, nunca matar sem necessidade extrema.',
+    'Lin-Wu': 'Honra e disciplina acima de tudo; nunca desonrar a palavra, a família ou o senhor.',
+    'Marah': 'Promover amor e paz; evitar violência e nunca separar quem se ama.',
+    'Megalokk': 'Abraçar a fera interior: força bruta, fome e território acima de civilidade.',
+    'Nimb': 'Entregar-se ao acaso: nunca planejar demais nem recusar uma aposta do destino.',
+    'Oceano': 'Respeitar o mar e suas criaturas; nunca poluir as águas nem quebrar juramento de marinheiro.',
+    'Ragnar': 'Respeitar os mortos e o fim natural; nunca criar nem tolerar mortos-vivos.',
+    'Sszzaas': 'Traição e segredo: nunca revelar os planos do culto nem confiar de verdade em ninguém.',
+    'Tanna-Toh': 'Buscar e preservar conhecimento; nunca destruir livros nem mentir sobre o que sabe.',
+    'Tauron': 'Força e domínio: nunca mostrar fraqueza nem aceitar ser dominado.',
+    'Tenebra': 'Guardar segredos e agir na noite; nunca expor o que as trevas escondem.',
+    'Thyatis': 'Valorizar segundas chances e profecias; nunca negar redenção a quem a busca de verdade.',
+    'Valkaria': 'Ambição humana: nunca aceitar limites impostos, sempre mirar mais alto.',
+    'Wynna': 'Proteger a magia e quem a estuda; nunca destruir conhecimento arcano.'
+  };
+  gods.forEach(function (g) {
+    if (OBLIG[g.name]) g.obligations = OBLIG[g.name];
+    append(g, 'Devoto comum recebe 1 poder concedido desta divindade; ' +
+      'clérigo, frade e paladino recebem 2. Quebrar as obrigações pode ' +
+      'suspender poderes concedidos e magias até a expiação.');
+  });
+
+  // ---- Regras: textos corrigidos/completados.
+  function ruleFix(name, summary) { set(UC, name, { summary: summary }); }
+  ruleFix('PV e PM', 'PV inicial = PV da classe + Constituição; a cada nível seguinte, +PV/nível + Constituição (mínimo 1 PV por nível). PM = PM/nível × nível, somando o atributo-chave apenas se a classe conjura (arcanista INT ou CAR conforme o caminho, bardo CAR, clérigo/druida/frade SAB) — o paladino soma CAR pela bênção, e o inventor NÃO soma atributo-chave. Descanso de uma noite recupera 1 PV e 1 PM por nível.');
+  ruleFix('Defesa', 'Defesa = 10 + Destreza + bônus de armadura + escudo + outros. Exceção: armadura pesada NÃO soma Destreza na Defesa e reduz o deslocamento em 3m. Ataque (Luta/Pontaria) que iguala ou passa a Defesa acerta.');
+  ruleFix('CD de magia', 'CD para resistir = 10 + metade do nível + atributo-chave. O total de PM gasto numa magia (custo base + aprimoramentos) não pode passar seu nível na classe que concede a magia; aprimoramento que "aumenta" um efeito é cumulativo (pode repetir). Magia Ilimitada soma o atributo-chave a esse limite.');
+  ruleFix('Carga e equipamento', 'Carga em espaços: capacidade normal = 10 espaços +2 por ponto positivo de Força (−1 por ponto negativo). Sobrecarregado (acima da capacidade, até o dobro): penalidade de armadura −5 nas perícias afetadas e deslocamento −3m. Penalidade de armadura vale em Acrobacia, Furtividade, Ladinagem e Atletismo para nadar; sem proficiência com a armadura/escudo, vale em todas as perícias de Força e Destreza.');
+  ruleFix('Subir de nível', 'A cada nível: +PV e +PM da classe, metade do nível sobe a cada dois níveis, e um poder de classe novo (do 2º ao 20º nível; pode trocar por poder geral). Aumento de Atributo: +1 num atributo, no máximo uma vez por patamar (níveis 1–5, 6–10, 11–15, 16–20) para o mesmo atributo. Círculos novos de magia e bônus de treino (+2/+4/+6) sobem nos marcos próprios.');
+  ruleFix('Origem', 'Livro básico: escolha 2 benefícios da origem (perícias treinadas e/ou poderes da lista dela) e comece com os itens dela, que não contam como benefício. Amnésico é exceção: o mestre escolhe 1 perícia + 1 poder. Origens de Heróis de Arton listam perícias e itens como benefícios: escolha 2 no total.');
+  ruleFix('Devoto e obrigações', 'Devoto comum recebe 1 poder concedido da divindade; clérigo, frade e paladino recebem 2. Todos devem seguir as obrigações e proibições da fé: violá-las pode suspender poderes concedidos (e magias, para conjuradores divinos) até a expiação. Paladino que quebra o Código do Herói perde os PM até o dia seguinte.');
+  ruleFix('Descanso', 'Noite de sono recupera 1 PV e 1 PM por nível. Condições ruins (fome, vigília, desconforto) recuperam metade (mínimo 1). Condições boas podem recuperar mais, a critério do mestre/livro.');
+  ruleFix('Condições', 'Exemplos: abalado (−2 em testes), apavorado (foge da fonte do medo), atordoado (perde as ações), caído (−5 na Defesa contra corpo a corpo, +5 contra distância; levantar é ação de movimento), cego, desprevenido (−5 na Defesa e em Reflexos), enredado, fatigado, imobilizado, paralisado. Anote na ficha e confira a condição exata no livro.');
+  rules.push(
+    { name: 'Limite de PM por uso', summary: 'Numa única habilidade/magia, o total de PM gasto não passa seu nível na classe que concede a habilidade (raça/origem: nível de personagem). O custo mínimo da habilidade é sempre permitido, mesmo acima do limite, e reduções de custo nunca baixam de 1 PM. Nesta ficha (classe única), o limite exibido é o nível do personagem.' },
+    { name: 'Armadura pesada', summary: 'Armadura pesada não soma Destreza na Defesa, reduz o deslocamento em 3m, leva 5 minutos para vestir e dormir com ela deixa o personagem fatigado. Marque "armadura pesada" na ficha para a Defesa calcular certo. Em Tormenta 20 só há armadura leve e pesada (não existe média).' },
+    { name: 'Alcances', summary: 'Alcance curto = 9m, médio = 30m, longo = 90m. Corpo a corpo é adjacente (1,5m, mais para criaturas Grandes).' },
+    { name: 'Aumento de Atributo', summary: 'Poder geral: +1 num atributo. O mesmo atributo só pode ser aumentado uma vez por patamar de nível (1–5, 6–10, 11–15, 16–20).' },
+    { name: 'Tamanho', summary: 'Pequeno: +2 em Furtividade, −2 em manobras de combate. Grande: −2 em Furtividade, +2 em manobras e alcance corpo a corpo maior. Médio: sem modificadores.' });
+
+
   window.T20_DATA = {
-    version: 2,
+    version: 3,
     note: 'Resumos próprios para consulta rápida; texto completo e números finais só nos livros oficiais da Jambô Editora. Ferramenta de fã, sem vínculo oficial.',
     races: races, classes: classes, origins: origins, powers: powers,
     spells: spells, items: items, monsters: monsters, gods: gods,
