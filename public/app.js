@@ -746,13 +746,15 @@ function renderCampaigns() {
     <div class="card" style="margin:8px 0"><div class="row"><h3 style="flex:1;margin:0">${esc(c.name)} ${activeCampaign===c.id?'· ativa':''}</h3>
     <button class="small" onclick="setCampaign(${c.id})">Usar esta campanha</button>
     <button class="small" onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
+    ${c.isOwner ? `<button class="small" onclick="openGm(${c.id})">🤫 Segredos do mestre</button>` : ''}
+    <button class="small ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
     <button class="small ghost" onclick="delCampaign(${c.id})">${c.code ? 'Apagar' : 'Sair'}</button></div>
     <p class="muted">${esc(c.description||'')}</p>
     <p class="muted">${c.code ? 'Código dos jogadores: <b>' + esc(c.code) + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro' : 'Mestre: ' + esc(c.ownerName || '')}</p>
     <p>Personagens: ${characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ') || '<span class="muted">nenhum</span>'}</p></div>`).join('')
     : '<p class="muted">Nenhuma campanha ainda.</p>';
 }
-window.setCampaign = id => { activeCampaign = id; renderCampaigns(); loadFeed(); if (current) renderSheet(); };
+window.setCampaign = id => { activeCampaign = id; if (window.GmPanel) GmPanel.onCampaignChange(id); renderCampaigns(); loadFeed(); if (current) renderSheet(); };
 window.delCampaign = async id => { const c = campaigns.find(x => x.id === id); const own = c && c.code;
   if (confirm(own ? 'Apagar campanha (e o mapa)? As fichas continuam.' : 'Sair desta campanha?')) { await api('/api/campaigns/delete', { id }); if (activeCampaign === id) activeCampaign = null; refresh(); loadFeed(); } };
 window.linkChar = async (charId, campId, link) => { await api('/api/link', { characterId: charId, campaignId: campId, link }); refresh(); };
@@ -764,17 +766,73 @@ async function loadFeed() {
 }
 
 // ---------- Biblioteca (abas: Raças, Classes c/ subclasses, Itens, Talentos...) ----------
+// Dados grandes (magias/monstros/itens/extras) ficam em arquivos libdata-*.js
+// carregados sob demanda na primeira abertura da Biblioteca, pra não pesar
+// no celular. Busca usa índice normalizado pré-calculado por entrada.
 let libTab = ''; // '' = Tudo
-const LIB_TAB_LABEL = { '': 'Tudo', 'Espécie': 'Raças', 'Classe': 'Classes', 'Item': 'Itens', 'Talento': 'Talentos', 'Antecedente': 'Antecedentes', 'Magia': 'Magias', 'Monstro': 'Monstros' };
+let libFilter = ''; // filtro secundário (nível da magia, ND, raridade...)
+let libFilter2 = ''; // segundo filtro (escola da magia, tipo do monstro)
+let libLimit = 120; // quantas linhas mostrar (botão "mostrar mais")
+const LIB_TAB_LABEL = { '': 'Tudo', 'Espécie': 'Raças', 'Classe': 'Classes', 'Item': 'Itens', 'Talento': 'Talentos', 'Antecedente': 'Antecedentes', 'Magia': 'Magias', 'Monstro': 'Monstros', 'Regra': 'Regras' };
+const libNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function libIndex(e) { if (!e._ix) e._ix = libNorm(e.pt) + '|' + libNorm(e.en) + '|' + libNorm(e.parent) + '|' + libNorm(e.tag); return e; }
+LIB.forEach(libIndex);
+let libDataPromise = null;
+function loadLibData() {
+  if (libDataPromise) return libDataPromise;
+  const files = ['libdata-spells.js', 'libdata-monsters.js', 'libdata-items.js', 'libdata-extra.js'];
+  libDataPromise = Promise.all(files.map(f => new Promise(res => {
+    const s = document.createElement('script'); s.src = f; s.onload = res; s.onerror = res; document.head.appendChild(s);
+  }))).then(() => {
+    const byKey = new Map(LIB.map(e => [e.cat + '|' + libNorm(e.en), e]));
+    (window.LIBDATA || []).forEach(([cat, pt, en, summary, tag, path]) => {
+      const key = cat + '|' + libNorm(en);
+      const old = byKey.get(key);
+      if (old) { // enriquece a entrada curada com tag/nível/escola dos dados
+        if (!old.tag && tag) { old.tag = tag; old._ix = null; libIndex(old); }
+        return;
+      }
+      const e = libIndex({ cat, pt, en, summary: summary || '', tag: tag || '',
+        url: 'https://5e.tools/' + (path || 'search.html') });
+      byKey.set(key, e); LIB.push(e);
+    });
+    window.LIBDATA = [];
+  });
+  return libDataPromise;
+}
 function libRow(e, showCat) {
   const canAdd = current && ['Magia', 'Item', 'Talento', 'Espécie', 'Classe', 'Subclasse', 'Antecedente'].includes(e.cat);
-  return `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)})</span>${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span></span>
+  const lvl = e.cat === 'Magia' && e.tag ? (e.tag.startsWith('Truque') ? 0 : parseInt(e.tag, 10) || 1) : null;
+  return `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)})</span>${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}${e.tag ? ` <span class="libcat">${esc(e.tag)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span></span>
     <span class="row"><a href="${e.url}" target="_blank" rel="noopener">5etools</a>
-    ${canAdd ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt)}','${e.cat}'${e.parent ? `,'${esc(e.parent)}'` : ''})">+ ficha</button>` : ''}</span></div>`;
+    ${canAdd ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt).replace(/'/g, "\\'")}','${e.cat}'${e.parent ? `,'${esc(e.parent)}'` : ''}${lvl !== null ? `,${lvl}` : ''})">+ ficha</button>` : ''}</span></div>`;
+}
+function renderLibFilter() {
+  const fill = (sel, idx, label, cur) => {
+    if (!sel) return '';
+    const vals = [...new Set(LIB.filter(e => libTab && e.cat === libTab && e.tag)
+      .map(e => (e.tag.split('·')[idx] || '').trim()))].filter(Boolean);
+    const show = libTab && vals.length > 1 && vals.length <= 40;
+    sel.classList.toggle('hidden', !show);
+    if (!show) return '';
+    if (!vals.includes(cur)) cur = '';
+    sel.innerHTML = `<option value="">${esc(label)}: todos</option>`
+      + vals.map(v => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
+    return cur;
+  };
+  // Magias: filtro 1 = nível (truque, 1º–9º), filtro 2 = escola.
+  // Monstros: filtro 1 = ND, filtro 2 = tipo. Demais abas: só filtro 1.
+  libFilter = fill($('libFilter'), 0,
+    libTab === 'Magia' ? 'Nível' : libTab === 'Monstro' ? 'ND' : LIB_TAB_LABEL[libTab], libFilter);
+  libFilter2 = (libTab === 'Magia' || libTab === 'Monstro')
+    ? fill($('libFilter2'), 1, libTab === 'Magia' ? 'Escola' : 'Tipo', libFilter2)
+    : fill($('libFilter2'), 99, '', '');
 }
 function renderLibrary(q) {
-  const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const match = e => !q || norm(e.pt).includes(norm(q)) || norm(e.en).includes(norm(q)) || norm(e.parent).includes(norm(q));
+  const nq = libNorm(q);
+  const match = e => (!nq || e._ix.includes(nq))
+    && (!libFilter || (e.tag || '').split('·')[0].trim() === libFilter)
+    && (!libFilter2 || ((e.tag || '').split('·')[1] || '').trim() === libFilter2);
   // contadores nas abas
   document.querySelectorAll('#libTabs button').forEach(b => {
     const t = b.dataset.libtab;
@@ -797,13 +855,39 @@ function renderLibrary(q) {
     $('libResults').innerHTML = groups || '<p class="muted">Nada encontrado nesta aba.</p>';
     return;
   }
-  const hits = LIB.filter(e => (!libTab || e.cat === libTab) && match(e)).slice(0, 120);
-  $('libResults').innerHTML = hits.length ? hits.map(e => libRow(e, !libTab)).join('')
+  renderLibFilter();
+  let all = LIB.filter(e => (!libTab || e.cat === libTab) && match(e));
+  if (libTab === 'Magia') {
+    // Magias separadas por nível e, dentro do nível, por escola (não alfabético puro)
+    const lvl = e => !e.tag ? 99 : e.tag.startsWith('Truque') ? 0 : parseInt(e.tag, 10) || 99;
+    const school = e => ((e.tag || '').split('·')[1] || '').trim();
+    all = all.slice().sort((a, b) => lvl(a) - lvl(b)
+      || school(a).localeCompare(school(b), 'pt-BR') || a.pt.localeCompare(b.pt, 'pt-BR'));
+    const hits = all.slice(0, libLimit);
+    let lastLvl = null, lastSchool = null, html = '';
+    hits.forEach(e => {
+      const l = lvl(e), s = school(e);
+      if (l !== lastLvl) { html += `<h3>${l === 0 ? 'Truques' : l === 99 ? 'Outras magias' : 'Magias de ' + l + 'º nível'}</h3>`; lastLvl = l; lastSchool = null; }
+      if (s && s !== lastSchool) { html += `<p class="muted" style="margin:8px 0 2px"><b>${esc(s)}</b></p>`; lastSchool = s; }
+      html += libRow(e, false);
+    });
+    $('libResults').innerHTML = hits.length ? html + libMore(all.length, hits.length)
+      : '<p class="muted">Nada encontrado nesta aba. Tente a aba Tudo.</p>';
+    return;
+  }
+  const hits = all.slice(0, libLimit);
+  $('libResults').innerHTML = hits.length
+    ? hits.map(e => libRow(e, !libTab)).join('') + libMore(all.length, hits.length)
     : '<p class="muted">Nada encontrado nesta aba. Tente a aba Tudo.</p>';
 }
-window.addFromLib = async (name, cat, parent) => {
+function libMore(total, shown) {
+  return total > shown
+    ? `<p class="muted">Mostrando ${shown} de ${total}.</p><button class="small ghost" onclick="libShowMore()">Mostrar mais</button>` : '';
+}
+window.libShowMore = () => { libLimit += 200; renderLibrary($('libSearch').value.trim()); };
+window.addFromLib = async (name, cat, parent, level) => {
   if (!current) return;
-  if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: 1, prepared: false });
+  if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: level != null ? level : (typeof parent === 'number' ? parent : 1), prepared: false });
   else if (cat === 'Talento') { current.feats = current.feats || []; if (!current.feats.some(f => normName(f) === normName(name))) current.feats.push(name); }
   else if (cat === 'Espécie') current.species = name;
   else if (cat === 'Classe') current.className = name;
@@ -812,8 +896,20 @@ window.addFromLib = async (name, cat, parent) => {
   else current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
   await saveCurrent(); alert(name + ' aplicado à ficha de ' + current.name + '.');
 };
-$('libSearch').oninput = e => renderLibrary(e.target.value.trim());
-document.querySelectorAll('#libTabs button').forEach(b => b.onclick = () => { libTab = b.dataset.libtab; renderLibrary($('libSearch').value.trim()); });
+let libSearchTimer = null;
+$('libSearch').oninput = e => { clearTimeout(libSearchTimer); const v = e.target.value.trim(); libLimit = 120;
+  libSearchTimer = setTimeout(() => renderLibrary(v), 120); };
+if ($('libFilter')) $('libFilter').onchange = e => { libFilter = e.target.value; libLimit = 120; renderLibrary($('libSearch').value.trim()); };
+if ($('libFilter2')) $('libFilter2').onchange = e => { libFilter2 = e.target.value; libLimit = 120; renderLibrary($('libSearch').value.trim()); };
+document.querySelectorAll('#libTabs button').forEach(b => b.onclick = () => { libTab = b.dataset.libtab; libFilter = ''; libFilter2 = ''; libLimit = 120; renderLibrary($('libSearch').value.trim()); });
+// Primeira abertura da Biblioteca carrega os dados grandes sob demanda.
+document.querySelectorAll('.tabs button').forEach(b => {
+  if (b.dataset.tab !== 'library') return;
+  const prev = b.onclick;
+  b.onclick = ev => { if (prev) prev(ev);
+    $('libHint').textContent = 'Carregando a biblioteca completa...';
+    loadLibData().then(() => renderLibrary($('libSearch').value.trim())); };
+});
 
 boot();
 
