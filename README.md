@@ -9,21 +9,32 @@ link ao 5etools e importação de PDF com prévia editável.
 
 **Divisão de sistema ao entrar:** logo após o login, a primeira tela
 pergunta o sistema — **🐉 D&D 2024** (o site de sempre) ou
-**⚔️ Tormenta 20**. No modo Tormenta 20: fichas próprias separadas das
-de D&D (atributos que já são o modificador, PV/PM pela classe, Defesa,
-perícias com metade do nível + atributo + treino, ataques, poderes,
-magias gastando PM e itens), **criação guiada básica** (raça, classe,
-origem, compra de pontos de atributo, perícias fixas/da classe/Int,
-poderes e magias iniciais, revisão), **biblioteca resumida** (raças,
-classes, origens, poderes, magias, itens e regras — resumos próprios,
-sem texto de livro; Tormenta/Tormenta20 são marcas da Jambô Editora,
-ferramenta de fã sem vínculo oficial) e rolagens no padrão do sistema.
-Conta, **campanhas, mapa e chat são compartilhados** entre os sistemas:
-abrir uma campanha no Tormenta 20 entra no mapa/gaveta de sempre, a
+**⚔️ Tormenta 20**. No modo Tormenta 20, no mesmo padrão do D&D:
+fichas próprias separadas (atributos que já são o modificador, PV/PM
+pela classe, Defesa, CD, limite de PM por uso, PV temporário,
+condições/resistências, carga, perícias, ataques, poderes, magias com
+aprimoramentos selecionáveis gastando PM e itens), **criação guiada**
+(raça/classe/origem com traços e poderes de classe aplicados, compra
+de pontos, perícias, poderes/magias, revisão), **biblioteca explicada**
+(`public/t20-data.js`: 29 raças, 14 classes com poderes por nível,
+33 origens, 91 poderes, 97 magias por círculo com aprimoramentos,
+75 itens, 55 ameaças com ficha pronta, 21 deuses e 28 regras —
+resumos próprios explicando como funciona, sem texto de livro;
+Tormenta/Tormenta20 são marcas da Jambô Editora, ferramenta de fã sem
+vínculo oficial), **🛡️ Escudo do mestre T20** (notas/NPCs secretos,
+iniciativa, revelar filtrado, rolagens secretas, dano/cura/PM no
+grupo; mesma senha/token do Escudo D&D, ADM livre discreto) e
+**🧪 Oficina/comunidade T20** (homebrew de raça/classe/origem/poder/
+magia/item/monstro, limite 10/categoria, publicar opt-in, busca,
+cópia com crédito e usar na ficha). Ameaça da biblioteca entra no
+Escudo com um toque. Conta, **campanhas, mapa e chat são
+compartilhados**: abrir campanha entra no mapa/gaveta de sempre, a
 rolagem/conjuração cai no feed da campanha escolhida na ficha, e sair
-da campanha volta pro Tormenta 20. Trocar de sistema: engrenagem ⚙️ do
-topo → “Trocar de sistema” (volta pra divisão). Limite de 5 fichas de
-Tormenta 20 por conta (ADM sem limite), igual ao D&D.
+volta pro Tormenta 20. Trocar de sistema: engrenagem ⚙️ → “Trocar de
+sistema”. Limite de 5 fichas T20 por conta (ADM sem limite).
+Limites honestos: estatísticas de ameaças são plausíveis por ND e
+ajustáveis (não transcrição de bestiário); raças de suplemento e
+detalhes finos devem ser conferidos no livro da mesa.
 
 **Temas prontos** (botão **⚙️ Configurações** no topo, ou **⚙️ Tema** na
 gaveta da campanha): **📄 papel/documento**, **📜 pergaminho antigo**,
