@@ -353,8 +353,77 @@ window.banCampaignMember = async (campId, userId) => {
   } catch (e) { alert(e.message); }
 };
 
+// ---------- Divisão de sistema (logo ao entrar) ----------
+// Ao logar, a primeira tela é a escolha: D&D 2024 (o site de sempre)
+// ou Tormenta 20 (ficha/criação/biblioteca próprias em tormenta.js).
+// Conta, campanhas, mapa e chat são compartilhados; trocar de sistema
+// volta pra esta divisão (engrenagem do topo).
+let codexSystem = null; // 'dnd' | 'tormenta20' | null (na divisão)
+let dndStarted = false;
+function showSystemGate() {
+  codexSystem = null;
+  $('authCard').classList.add('hidden');
+  $('app').classList.add('hidden');
+  if ($('tormentaApp')) $('tormentaApp').classList.add('hidden');
+  if ($('systemGate')) $('systemGate').classList.remove('hidden');
+  $('logoutBtn').classList.remove('hidden');
+  if ($('switchSystemBtn')) $('switchSystemBtn').classList.add('hidden');
+  if ($('headerSub')) $('headerSub').textContent =
+    'fichas, campanhas e rolagens de RPG';
+  showTray(false);
+  if (window.RollHistory) RollHistory.refresh();
+  window.scrollTo(0, 0);
+}
+async function chooseSystem(system) {
+  codexSystem = system;
+  if ($('systemGate')) $('systemGate').classList.add('hidden');
+  if ($('switchSystemBtn')) $('switchSystemBtn').classList.remove('hidden');
+  if (system === 'tormenta20') {
+    $('app').classList.add('hidden');
+    if ($('tormentaApp')) $('tormentaApp').classList.remove('hidden');
+    if ($('headerSub')) $('headerSub').textContent =
+      'Tormenta 20 — fichas, campanhas e rolagens';
+    showTray(false);
+    await refresh(); // campanhas compartilhadas (lista p/ ficha e aba)
+    if (window.TormentaPanel) TormentaPanel.open();
+    if (window.RollHistory) RollHistory.refresh();
+    window.scrollTo(0, 0);
+    return;
+  }
+  if ($('tormentaApp')) $('tormentaApp').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  if ($('headerSub')) $('headerSub').textContent =
+    'fichas, campanhas e rolagens de D&D 2024';
+  if (!dndStarted) {
+    dndStarted = true;
+    await refresh();
+    const waiting = pendingTotal(campaigns);
+    if (waiting) campToast('🔔 Você tem ' + waiting +
+      ' pedido(s) de entrada aguardando na sua mesa. Abra a campanha e veja em Jogadores da mesa.');
+    const idle = window.requestIdleCallback || (fn => setTimeout(fn, 2500));
+    idle(() => loadClassDetails(), { timeout: 6000 });
+  } else {
+    await refresh();
+  }
+  if (window.RollHistory) RollHistory.refresh();
+}
+window.CodexSystem = {
+  get current() { return codexSystem; },
+  choose: chooseSystem,
+  gate: showSystemGate,
+  // Abrir campanha a partir do Tormenta 20: mapa/gaveta/chat são os
+  // compartilhados; ao sair da campanha, volta pro Tormenta 20.
+  openCampaign: id => {
+    if ($('tormentaApp')) $('tormentaApp').classList.add('hidden');
+    $('app').classList.remove('hidden');
+    const tabBtn = document.querySelector('.tabs button[data-tab="campaigns"]');
+    if (tabBtn) tabBtn.click();
+    enterCampaign(id);
+  },
+  refreshCampaigns: async () => { await refresh(); }
+};
 async function showApp() {
-  $('authCard').classList.add('hidden'); $('app').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden');
+  $('authCard').classList.add('hidden'); $('logoutBtn').classList.remove('hidden');
   $('who').innerHTML = nickHtml(
     (me.profile && (me.profile.nick || me.profile.displayName)) || me.username,
     me.profile && me.profile.nickStyle) + (me.isAdmin ? ' (admin)' : '');
@@ -363,19 +432,17 @@ async function showApp() {
   // Aba ADM só existe na tela da conta admin.
   if ($('adminTabBtn')) $('adminTabBtn').classList.toggle('hidden', !me.isAdmin);
   startPresence();
-  // Aba ADM: luzinha de presença em tempo quase real (SSE), sem
-  // recarregar a página nem redesenhar a lista — ver startAdminPresence.
   if (me.isAdmin) startAdminPresence();
-  await refresh();
   startMembershipPoll();
   if (window.SocialPanel) SocialPanel.start();
-  // Voltou do vínculo com o Discord (?discord=ok/erro/falta-config):
-  // avisa, abre a aba Conversas no perfil e limpa a URL.
+  // Voltou do vínculo com o Discord: vai direto pro D&D (perfil fica
+  // nas Conversas) sem parar na divisão.
   const discordBack = new URLSearchParams(location.search).get('discord');
   if (discordBack) {
     const msg = new URLSearchParams(location.search).get('msg');
     const semFoto = new URLSearchParams(location.search).get('foto') === '0';
     history.replaceState(null, '', location.pathname);
+    await chooseSystem('dnd');
     const tabBtn = document.querySelector('.tabs button[data-tab="social"]');
     if (tabBtn) tabBtn.click();
     if (discordBack === 'ok') {
@@ -387,14 +454,9 @@ async function showApp() {
     } else {
       campToast('🎮 ' + (msg || 'Não consegui vincular o Discord. Tente de novo pelo perfil.'));
     }
+    return;
   }
-  const waiting = pendingTotal(campaigns);
-  if (waiting) campToast('🔔 Você tem ' + waiting +
-    ' pedido(s) de entrada aguardando na sua mesa. Abra a campanha e veja em Jogadores da mesa.');
-  // Biblioteca só renderiza quando aberta (antes renderizava escondida
-  // a cada login). Detalhes de classe entram com o aparelho ocioso.
-  const idle = window.requestIdleCallback || (fn => setTimeout(fn, 2500));
-  idle(() => loadClassDetails(), { timeout: 6000 });
+  showSystemGate();
 }
 async function refresh() {
   const c = await api('/api/characters'); characters = c.characters;
@@ -1573,6 +1635,11 @@ window.exitCampaign = () => {
     $('campHome').classList.remove('hidden');
     renderCampaigns();
     window.scrollTo(0, 0);
+    if (codexSystem === 'tormenta20') {
+      $('app').classList.add('hidden');
+      if ($('tormentaApp')) $('tormentaApp').classList.remove('hidden');
+      if (window.TormentaPanel) TormentaPanel.open();
+    }
   } finally {
     campaignExiting = false;
   }
