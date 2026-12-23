@@ -577,7 +577,8 @@
       }
     } catch (e) { /* tenta no próximo ciclo */ }
   }
-  setInterval(pollLive, 4000);
+  setInterval(function () { if (!document.hidden) pollLive(); }, 4000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) pollLive(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pollLive);
   else pollLive();
 
