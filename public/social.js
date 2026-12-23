@@ -10,16 +10,38 @@
   var searchTimer = null, pollTimer = null, started = false;
   var groupPick = {}; // userId -> true (montando grupo novo)
 
+  // Molduras/auras do avatar (o desenho é CSS: .frame-<id>).
+  var FRAMES = [
+    { id: '', label: 'Sem moldura', icon: '⚪' },
+    { id: 'dourada', label: 'Dourada', icon: '👑' },
+    { id: 'neon', label: 'Neon', icon: '🌌' },
+    { id: 'fogo', label: 'Fogo', icon: '🔥' },
+    { id: 'gelo', label: 'Gelo', icon: '❄️' },
+    { id: 'sombra', label: 'Sombra', icon: '🌑' },
+    { id: 'natureza', label: 'Natureza', icon: '🌿' },
+    { id: 'arcana', label: 'Arcana', icon: '🔮' }
+  ];
   function el(id) { return document.getElementById(id); }
   function loggedIn() { return typeof me !== 'undefined' && !!me; }
+  // Avatar sempre dentro da moldura escolhida (sem moldura = anel
+  // simples do tema), pra aura aparecer em todo lugar igual.
   function avatarHtml(p, cls) {
     var name = (p && (p.displayName || p.username)) || '?';
-    if (p && p.avatarUrl) {
-      return '<img class="soc-avatar ' + (cls || '') + '" src="' + esc(p.avatarUrl) +
-        '" alt="Foto de ' + esc(name) + '" loading="lazy" decoding="async">';
-    }
-    return '<span class="soc-avatar soc-avatar-initial ' + (cls || '') +
-      '" aria-hidden="true">' + esc(name.slice(0, 1).toUpperCase()) + '</span>';
+    var frame = (p && p.frame) || '';
+    var inner = (p && p.avatarUrl)
+      ? '<img class="soc-avatar" src="' + esc(p.avatarUrl) +
+        '" alt="Foto de ' + esc(name) + '" loading="lazy" decoding="async">'
+      : '<span class="soc-avatar soc-avatar-initial" aria-hidden="true">' +
+        esc(name.slice(0, 1).toUpperCase()) + '</span>';
+    return '<span class="soc-frame' + (frame ? ' frame-' + esc(frame) : '') +
+      (cls ? ' ' + cls : '') + '">' + inner + '</span>';
+  }
+  function discordBadge(p) {
+    if (!p || !p.discord) return '';
+    var who = p.discord.globalName || p.discord.username;
+    return '<p class="soc-discord-badge">🎮 Discord: <b>' + esc(who) + '</b>' +
+      (p.discord.username && p.discord.username !== who
+        ? ' <span class="muted">@' + esc(p.discord.username) + '</span>' : '') + '</p>';
   }
   function onlineDot(p) {
     return p && p.online ? '<span class="soc-online" title="Online agora"></span>' : '';
@@ -48,6 +70,7 @@
       '<p class="muted" style="margin:0">@' + esc(myProfile.username) + '</p>' +
       (myProfile.bio ? '<p style="margin:4px 0 0">' + esc(myProfile.bio) + '</p>'
         : '<p class="muted" style="margin:4px 0 0">Sem bio ainda. Conta quem você é na mesa.</p>') +
+      discordBadge(myProfile) +
       '</div></div>' +
       '<div class="row" style="margin-top:10px">' +
       '<button type="button" class="small" id="socEditProfileBtn">✏️ Editar perfil</button>' +
@@ -56,11 +79,81 @@
       '<input type="file" accept="image/*" class="hidden" id="socAvatarInput"></label>' +
       (myProfile.avatarUrl
         ? '<button type="button" class="small ghost" id="socAvatarRemove">Remover foto</button>' : '') +
-      '</div><div id="socProfileForm"></div>';
+      '</div><div id="socProfileForm"></div>' +
+      '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
+      '<p class="muted" style="margin:0 0 8px">Uma aura ao redor da sua foto, ' +
+      'pra diferenciar e brincar. Aparece no perfil, nas conversas, nos grupos e na busca.</p>' +
+      '<div class="soc-frame-grid">' + FRAMES.map(function (f) {
+        var preview = Object.assign({}, myProfile, { frame: f.id });
+        return '<button type="button" class="soc-frame-pick' +
+          ((myProfile.frame || '') === f.id ? ' on' : '') + '" data-soc-frame="' + f.id +
+          '" title="' + esc(f.label) + '">' + avatarHtml(preview) +
+          '<span>' + f.icon + ' ' + esc(f.label) + '</span></button>';
+      }).join('') + '</div></div>' +
+      '<div id="socDiscordBox" class="soc-discord-box">' +
+      '<p class="muted" style="margin:0">🎮 Conferindo o vínculo com o Discord...</p></div>';
     el('socEditProfileBtn').onclick = showProfileForm;
     el('socAvatarInput').onchange = function () { uploadAvatar(this); };
     var rm = el('socAvatarRemove');
     if (rm) rm.onclick = removeAvatar;
+    box.querySelectorAll('[data-soc-frame]').forEach(function (b) {
+      b.onclick = function () { pickFrame(b.dataset.socFrame); };
+    });
+    renderDiscordBox();
+  }
+  async function pickFrame(frame) {
+    if ((myProfile.frame || '') === frame) return;
+    try {
+      var r = await api('/api/social/profile', { frame: frame });
+      myProfile = r.profile;
+      renderMyProfile();
+      loadChats(false);
+    } catch (e) { alert(e.message); }
+  }
+  // Caixa do Discord no perfil: vincular (importa foto e nome),
+  // atualizar ou desvincular. Sem as variáveis no servidor, mostra
+  // exatamente o que falta — o site funciona normal sem o vínculo.
+  async function renderDiscordBox() {
+    var box = el('socDiscordBox');
+    if (!box) return;
+    try {
+      var st = await api('/api/social/discord');
+      if (!el('socDiscordBox')) return;
+      if (st.linked) {
+        var who = st.linked.globalName || st.linked.username;
+        box.innerHTML = '<h4>🎮 Discord vinculado</h4>' +
+          '<p style="margin:0">Sua conta está ligada ao Discord de <b>' + esc(who) + '</b>' +
+          (st.linked.username ? ' <span class="muted">@' + esc(st.linked.username) + '</span>' : '') +
+          '. A foto e o nome foram importados pro perfil (dá pra editar quando quiser).</p>' +
+          '<div class="row" style="margin-top:8px">' +
+          '<a class="btnlike small" href="/api/discord/start">🔄 Atualizar foto e nome</a>' +
+          '<button type="button" class="small ghost" id="socDiscordUnlink">Desvincular</button></div>';
+        el('socDiscordUnlink').onclick = async function () {
+          if (!confirm('Desvincular o Discord? A foto e o nome atuais ficam no perfil.')) return;
+          try {
+            var r = await api('/api/social/discord/unlink', {});
+            myProfile = r.profile;
+            renderMyProfile();
+            loadChats(false);
+          } catch (e) { alert(e.message); }
+        };
+      } else if (st.configured) {
+        box.innerHTML = '<h4>🎮 Vincular Discord</h4>' +
+          '<p style="margin:0">Ligue sua conta do Discord e a gente importa sua ' +
+          'foto de perfil e seu nome de lá pra cá. Dá pra desvincular depois.</p>' +
+          '<div class="row" style="margin-top:8px">' +
+          '<a class="btnlike small" href="/api/discord/start">🎮 Vincular Discord</a></div>';
+      } else {
+        box.innerHTML = '<h4>🎮 Vincular Discord</h4>' +
+          '<p style="margin:0">Quase lá: falta configurar o vínculo no servidor. ' +
+          'Quem cuida do site precisa criar um app no portal do Discord e definir ' +
+          'no Render as variáveis <b>' + st.missing.map(esc).join('</b> e <b>') + '</b>, ' +
+          'cadastrando esta URI de retorno no app: <code>' + esc(st.redirectUri) + '</code>. ' +
+          'Enquanto isso, o perfil funciona normal com foto enviada daqui mesmo.</p>';
+      }
+    } catch (e) {
+      box.innerHTML = '<p class="muted" style="margin:0">🎮 Não consegui conferir o vínculo com o Discord agora.</p>';
+    }
   }
   function showProfileForm() {
     var box = el('socProfileForm');
@@ -147,6 +240,7 @@
         '<p class="muted" style="margin:0">@' + esc(p.username) +
         (p.online ? ' · online agora' : '') + '</p>' +
         (p.bio ? '<p style="margin:4px 0 0">' + esc(p.bio) + '</p>' : '') +
+        discordBadge(p) +
         '</div></div><div class="row" style="margin-top:10px">' +
         (r.isMe ? '' : '<button type="button" class="small" id="socViewTalk">💬 Conversar</button>') +
         '<button type="button" class="small ghost" id="socViewClose">Fechar</button></div></div>';
@@ -253,7 +347,8 @@
     var mine = m.ownerId === me.id;
     var showAuthor = openChat && openChat.kind === 'group' && !mine;
     return '<div class="soc-msg' + (mine ? ' mine' : '') + '" data-msg-id="' + m.id + '">' +
-      (showAuthor ? '<div class="soc-msg-author">' + esc(m.author.displayName) + '</div>' : '') +
+      (showAuthor ? '<div class="soc-msg-author">' +
+        avatarHtml(m.author, 'soc-avatar-mini') + ' ' + esc(m.author.displayName) + '</div>' : '') +
       '<div class="soc-msg-text">' + esc(m.text) + '</div>' +
       '<div class="soc-msg-when">' + whenText(m.at) + '</div></div>';
   }
@@ -466,6 +561,8 @@
     });
   }
 
+  // Pra aba ADM mostrar o avatar com a mesma moldura.
+  window.avatarFrameHtml = avatarHtml;
   window.SocialPanel = {
     start: function () {
       build();
