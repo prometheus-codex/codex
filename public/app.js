@@ -536,24 +536,57 @@ async function loadFeed() {
     : '<p class="muted">Nenhuma rolagem ainda.</p>';
 }
 
-// ---------- Biblioteca ----------
-function renderLibrary(q) {
-  const cat = $('libCat').value;
-  const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const hits = LIB.filter(e => (!cat || e.cat === cat) && (!q || norm(e.pt).includes(norm(q)) || norm(e.en).includes(norm(q)))).slice(0, 80);
-  $('libResults').innerHTML = hits.length ? hits.map(e => `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)} · ${e.cat})</span><br><span class="muted">${esc(e.summary)}</span></span>
+// ---------- Biblioteca (abas: Raças, Classes c/ subclasses, Itens, Talentos...) ----------
+let libTab = ''; // '' = Tudo
+const LIB_TAB_LABEL = { '': 'Tudo', 'Espécie': 'Raças', 'Classe': 'Classes', 'Item': 'Itens', 'Talento': 'Talentos', 'Antecedente': 'Antecedentes', 'Magia': 'Magias', 'Monstro': 'Monstros' };
+function libRow(e, showCat) {
+  const canAdd = current && ['Magia', 'Item', 'Talento', 'Espécie', 'Classe', 'Subclasse', 'Antecedente'].includes(e.cat);
+  return `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)})</span>${showCat ? ` <span class="libcat">${esc(e.cat === 'Espécie' ? 'Raça' : e.cat)}</span>` : ''}<br><span class="muted">${esc(e.summary)}</span></span>
     <span class="row"><a href="${e.url}" target="_blank" rel="noopener">5etools</a>
-    ${current && (e.cat === 'Magia' || e.cat === 'Item' || e.cat === 'Talento') ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt)}','${e.cat}')">+ ficha</button>` : ''}</span></div>`).join('')
-    : '<p class="muted">Nada encontrado.</p>';
+    ${canAdd ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt)}','${e.cat}'${e.parent ? `,'${esc(e.parent)}'` : ''})">+ ficha</button>` : ''}</span></div>`;
 }
-window.addFromLib = async (name, cat) => {
+function renderLibrary(q) {
+  const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const match = e => !q || norm(e.pt).includes(norm(q)) || norm(e.en).includes(norm(q)) || norm(e.parent).includes(norm(q));
+  // contadores nas abas
+  document.querySelectorAll('#libTabs button').forEach(b => {
+    const t = b.dataset.libtab;
+    const n = t === '' ? LIB.length : t === 'Classe' ? LIB.filter(e => e.cat === 'Classe' || e.cat === 'Subclasse').length : LIB.filter(e => e.cat === t).length;
+    b.innerHTML = esc(LIB_TAB_LABEL[t] || t) + `<span class="count">${n}</span>`;
+    b.classList.toggle('on', t === libTab);
+  });
+  $('libHint').textContent = (libTab ? 'Buscando em ' + LIB_TAB_LABEL[libTab] + '. ' : 'Buscando em tudo. ')
+    + 'Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools.';
+  if (libTab === 'Classe') {
+    // 13 classes, subclasses agrupadas e expansíveis dentro de cada classe
+    const groups = LIB.filter(e => e.cat === 'Classe').map(cls => {
+      const subs = LIB.filter(e => e.cat === 'Subclasse' && e.parent === cls.pt);
+      const clsHit = match(cls), subHits = subs.filter(match);
+      if (q && !clsHit && !subHits.length) return '';
+      const shown = q && !clsHit ? subHits : subs;
+      return `<details class="libclass" ${q ? 'open' : ''}><summary>${esc(cls.pt)} <span class="muted" style="color:#ffe45e">(${esc(cls.en)})</span><span class="subcount">${subs.length} subclasses</span></summary>
+        <div class="libclass-body">${libRow(cls, false)}${shown.map(s => libRow(s, false)).join('')}</div></details>`;
+    }).join('');
+    $('libResults').innerHTML = groups || '<p class="muted">Nada encontrado nesta aba.</p>';
+    return;
+  }
+  const hits = LIB.filter(e => (!libTab || e.cat === libTab) && match(e)).slice(0, 120);
+  $('libResults').innerHTML = hits.length ? hits.map(e => libRow(e, !libTab)).join('')
+    : '<p class="muted">Nada encontrado nesta aba. Tente a aba Tudo.</p>';
+}
+window.addFromLib = async (name, cat, parent) => {
+  if (!current) return;
   if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: 1, prepared: false });
   else if (cat === 'Talento') { current.feats = current.feats || []; if (!current.feats.some(f => normName(f) === normName(name))) current.feats.push(name); }
+  else if (cat === 'Espécie') current.species = name;
+  else if (cat === 'Classe') current.className = name;
+  else if (cat === 'Subclasse') { if (parent) current.className = parent; current.subclass = name; }
+  else if (cat === 'Antecedente') current.background = name;
   else current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
-  await saveCurrent(); alert(name + ' adicionado à ficha de ' + current.name + '.');
+  await saveCurrent(); alert(name + ' aplicado à ficha de ' + current.name + '.');
 };
 $('libSearch').oninput = e => renderLibrary(e.target.value.trim());
-$('libCat').onchange = () => renderLibrary($('libSearch').value.trim());
+document.querySelectorAll('#libTabs button').forEach(b => b.onclick = () => { libTab = b.dataset.libtab; renderLibrary($('libSearch').value.trim()); });
 
 boot();
 
