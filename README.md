@@ -119,8 +119,14 @@ próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 
 ## Escudo do mestre
 
-Botão **🛡️ Escudo do mestre** em cada campanha do dono/admin, protegido
-por **senha que o mestre define** nas configurações do escudo (hash
+A aba **Campanhas mostra só as pastas** (cada campanha fechada como uma
+pasta); **Nova campanha** e **Novo personagem** abrem telas próprias,
+separadas das listas. Entrar numa pasta abre a sala da campanha
+(personagens ligados, mapa, feed, revelado) e, pro dono/admin, o
+**login do mestre**: colocar a senha libera os arquivos dele
+(anotações, preparos, NPCs, bestiário e o Escudo do mestre).
+O escudo é protegido por **senha que o mestre define** nas
+configurações do escudo (hash
 scrypt no servidor; abrir pede a senha e o desbloqueio vale 30 minutos,
 renovando a cada uso; trocar/remover nas configurações). Dentro: notas
 secretas em tópicos, NPCs/monstros secretos (PV, CA, ataque/dano,
