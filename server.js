@@ -315,9 +315,23 @@ function userFromReq(req) {
 }
 function send(res, code, obj, headers) {
   const body = JSON.stringify(obj);
-  res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers || {}));
+  const h = Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers || {});
+  // Resposta grande (admin, campanha, histórico) vai comprimida:
+  // no celular isso é a diferença entre abrir e esperar.
+  const accept = (res.req && res.req.headers['accept-encoding']) || '';
+  if (body.length > 4096 && /\bgzip\b/.test(accept)) {
+    const gz = zlib.gzipSync(body, { level: 6 });
+    if (gz.length < body.length) {
+      h['Content-Encoding'] = 'gzip'; h['Vary'] = 'Accept-Encoding';
+      res.writeHead(code, h); return res.end(gz);
+    }
+  }
+  res.writeHead(code, h);
   res.end(body);
 }
+// Cache dos estáticos comprimidos (arquivo -> {mtime,size,etag,gz}):
+// comprimir uma vez por versão, não a cada visita.
+const staticGzipCache = new Map();
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
@@ -545,8 +559,29 @@ async function handle(req, res) {
     // estáticos têm cache curto e o service worker versiona o resto.
     const base = path.basename(full);
     const noCache = base === 'index.html' || base === 'sw.js' || base === 'manifest.webmanifest';
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream',
-      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600' });
+    const type = MIME[path.extname(full)] || 'application/octet-stream';
+    const st = fs.statSync(full);
+    const etag = '"' + st.size + '-' + Math.floor(st.mtimeMs) + '"';
+    const headers = { 'Content-Type': type, ETag: etag, Vary: 'Accept-Encoding',
+      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600' };
+    // Revalidação barata: sem mudança, 304 sem corpo (o PWA e o
+    // navegador conferem versão nova sem baixar tudo de novo).
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    // Texto (HTML/JS/CSS/manifest) comprimido: a abertura inicial cai
+    // de ~850 KB pra ~230 KB no celular. Imagem já nasce comprimida.
+    const compressible = /^(text\/|application\/(javascript|json|manifest))/.test(type);
+    if (compressible && st.size > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      let hit = staticGzipCache.get(full);
+      if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
+        hit = { mtimeMs: st.mtimeMs, size: st.size,
+          gz: zlib.gzipSync(fs.readFileSync(full), { level: 6 }) };
+        staticGzipCache.set(full, hit);
+      }
+      headers['Content-Encoding'] = 'gzip';
+      res.writeHead(200, headers);
+      return res.end(hit.gz);
+    }
+    res.writeHead(200, headers);
     return fs.createReadStream(full).pipe(res);
   }
   const body = req.method === 'POST' ? await readBody(req) : {};
