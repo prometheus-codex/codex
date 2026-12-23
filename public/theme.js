@@ -63,6 +63,9 @@
     if (!overlay) return;
     apply(current); // garante o ✓ no tema certo ao abrir
     overlay.classList.remove('hidden');
+    // Avisa quem também mora nas Configurações (moldura do avatar,
+    // em social.js) pra desenhar com o perfil/estado atual.
+    document.dispatchEvent(new CustomEvent('codex-settings-open'));
     var selected = overlay.querySelector('[data-theme-option="' + current + '"]');
     if (selected) selected.focus();
   }
