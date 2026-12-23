@@ -34,28 +34,28 @@
       list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Iniciativa', 'Intimidação', 'Ofício', 'Percepção', 'Pontaria', 'Sobrevivência'],
       summary: 'Fúria e o maior PV do jogo: aguenta a linha de frente batendo forte.' },
     'Bardo': { hp: 12, hpLevel: 3, pm: 4, key: 'car', fixed: ['Atuação', 'Reflexos'], choose: 6,
-      list: ['Acrobacia', 'Cavalgar', 'Conhecimento', 'Diplomacia', 'Enganação', 'Furtividade', 'Iniciativa', 'Intuição', 'Investigação', 'Jogatina', 'Ladinagem', 'Luta', 'Misticismo', 'Nobreza', 'Percepção', 'Pontaria', 'Religião'],
+      list: ['Acrobacia', 'Cavalgar', 'Conhecimento', 'Diplomacia', 'Enganação', 'Furtividade', 'Iniciativa', 'Intuição', 'Investigação', 'Jogatina', 'Ladinagem', 'Luta', 'Misticismo', 'Nobreza', 'Percepção', 'Pontaria', 'Religião', 'Vontade'],
       summary: 'Artista e conjurador: inspira o grupo e conhece um pouco de tudo.' },
-    'Bucaneiro': { hp: 16, hpLevel: 4, pm: 3, key: '', fixed: ['Reflexos'], choose: 4,
-      list: ['Acrobacia', 'Atletismo', 'Atuação', 'Diplomacia', 'Enganação', 'Furtividade', 'Iniciativa', 'Intimidação', 'Jogatina', 'Ladinagem', 'Luta', 'Ofício', 'Percepção', 'Pilotagem', 'Pontaria'],
+    'Bucaneiro': { hp: 16, hpLevel: 4, pm: 3, key: '', fixed: ['Reflexos'], fixedChoice: ['Luta', 'Pontaria'], choose: 4,
+      list: ['Acrobacia', 'Atletismo', 'Atuação', 'Enganação', 'Fortitude', 'Furtividade', 'Iniciativa', 'Intimidação', 'Jogatina', 'Luta', 'Ofício', 'Percepção', 'Pilotagem', 'Pontaria'],
       summary: 'Espadachim audacioso: Carisma na Defesa e sorte nos momentos certos.' },
-    'Caçador': { hp: 16, hpLevel: 4, pm: 4, key: '', fixed: ['Sobrevivência'], choose: 6,
-      list: ['Acrobacia', 'Adestramento', 'Atletismo', 'Cavalgar', 'Cura', 'Fortitude', 'Furtividade', 'Iniciativa', 'Investigação', 'Luta', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos'],
+    'Caçador': { hp: 16, hpLevel: 4, pm: 4, key: '', fixed: ['Sobrevivência'], fixedChoice: ['Luta', 'Pontaria'], choose: 6,
+      list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Cura', 'Fortitude', 'Furtividade', 'Iniciativa', 'Investigação', 'Luta', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos'],
       summary: 'Rastreador e caçador de presas marcadas, mestre de armadilhas.' },
     'Cavaleiro': { hp: 20, hpLevel: 5, pm: 3, key: '', fixed: ['Fortitude', 'Luta'], choose: 2,
-      list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Diplomacia', 'Guerra', 'Iniciativa', 'Intimidação', 'Nobreza', 'Percepção'],
+      list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Diplomacia', 'Guerra', 'Iniciativa', 'Intimidação', 'Nobreza', 'Percepção', 'Vontade'],
       summary: 'Protetor de armadura pesada, código de honra e postura de baluarte.' },
     'Clérigo': { hp: 16, hpLevel: 4, pm: 5, key: 'sab', fixed: ['Religião', 'Vontade'], choose: 2,
       list: ['Conhecimento', 'Cura', 'Diplomacia', 'Fortitude', 'Iniciativa', 'Intuição', 'Luta', 'Misticismo', 'Nobreza', 'Ofício', 'Percepção'],
       summary: 'Devoto de uma divindade: magia divina, cura e presença em combate.' },
     'Druida': { hp: 16, hpLevel: 4, pm: 4, key: 'sab', fixed: ['Sobrevivência', 'Vontade'], choose: 4,
-      list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Conhecimento', 'Cura', 'Fortitude', 'Iniciativa', 'Intuição', 'Luta', 'Misticismo', 'Ofício', 'Percepção', 'Pontaria', 'Religião'],
+      list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Conhecimento', 'Cura', 'Fortitude', 'Iniciativa', 'Intuição', 'Luta', 'Misticismo', 'Ofício', 'Percepção', 'Religião'],
       summary: 'Devoto da natureza: empatia com animais e magias de fera e planta.' },
-    'Guerreiro': { hp: 20, hpLevel: 5, pm: 3, key: '', fixed: ['Fortitude'], choose: 2,
+    'Guerreiro': { hp: 20, hpLevel: 5, pm: 3, key: '', fixed: ['Fortitude'], fixedChoice: ['Luta', 'Pontaria'], choose: 2,
       list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Guerra', 'Iniciativa', 'Intimidação', 'Luta', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos'],
       summary: 'Especialista em armas: Ataque Especial gasta PM pra acertar e doer mais.' },
-    'Inventor': { hp: 12, hpLevel: 3, pm: 4, key: 'int', fixed: ['Ofício', 'Vontade'], choose: 4,
-      list: ['Conhecimento', 'Cura', 'Diplomacia', 'Furtividade', 'Iniciativa', 'Investigação', 'Luta', 'Misticismo', 'Ofício', 'Percepção', 'Pilotagem', 'Pontaria'],
+    'Inventor': { hp: 12, hpLevel: 3, pm: 4, key: '', fixed: ['Ofício', 'Vontade'], choose: 4,
+      list: ['Conhecimento', 'Cura', 'Diplomacia', 'Fortitude', 'Iniciativa', 'Investigação', 'Luta', 'Misticismo', 'Ofício', 'Percepção', 'Pilotagem', 'Pontaria'],
       summary: 'Engenhocas, alquimia e protótipos: Inteligência resolvendo o problema.' },
     'Ladino': { hp: 12, hpLevel: 3, pm: 4, key: '', fixed: ['Ladinagem', 'Reflexos'], choose: 8,
       list: ['Acrobacia', 'Atletismo', 'Atuação', 'Cavalgar', 'Conhecimento', 'Diplomacia', 'Enganação', 'Furtividade', 'Iniciativa', 'Intimidação', 'Intuição', 'Investigação', 'Jogatina', 'Luta', 'Nobreza', 'Ofício', 'Percepção', 'Pontaria'],
@@ -63,12 +63,21 @@
     'Lutador': { hp: 20, hpLevel: 5, pm: 3, key: '', fixed: ['Fortitude', 'Luta'], choose: 4,
       list: ['Acrobacia', 'Adestramento', 'Atletismo', 'Cavalgar', 'Enganação', 'Furtividade', 'Iniciativa', 'Intimidação', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos'],
       summary: 'Briga de mãos vazias: soco que vale por arma e golpe extra.' },
-    'Nobre': { hp: 16, hpLevel: 4, pm: 4, key: '', fixed: ['Vontade'], choose: 4,
+    'Nobre': { hp: 16, hpLevel: 4, pm: 4, key: '', fixed: ['Vontade'], fixedChoice: ['Diplomacia', 'Intimidação'], choose: 4,
       list: ['Cavalgar', 'Conhecimento', 'Diplomacia', 'Enganação', 'Guerra', 'Iniciativa', 'Intimidação', 'Intuição', 'Investigação', 'Jogatina', 'Luta', 'Nobreza', 'Ofício', 'Percepção', 'Pontaria'],
       summary: 'Líder e negociador: palavras que movem a mesa e o campo de batalha.' },
     'Paladino': { hp: 20, hpLevel: 5, pm: 3, key: 'car', fixed: ['Luta', 'Vontade'], choose: 2,
       list: ['Adestramento', 'Atletismo', 'Cavalgar', 'Cura', 'Diplomacia', 'Fortitude', 'Guerra', 'Iniciativa', 'Intuição', 'Nobreza', 'Percepção', 'Religião'],
-      summary: 'Guerreiro sagrado abençoado: golpe divino e cura pelas mãos.' }
+      summary: 'Guerreiro sagrado abençoado: golpe divino e cura pelas mãos.' },
+    'Frade': { hp: 12, hpLevel: 3, pm: 6, key: 'sab', fixed: ['Religião', 'Vontade'], choose: 4,
+      list: ['Adestramento', 'Atuação', 'Conhecimento', 'Cura', 'Diplomacia', 'Fortitude', 'Guerra', 'Iniciativa', 'Intimidação', 'Intuição', 'Investigação', 'Misticismo', 'Nobreza', 'Ofício', 'Percepção'],
+      summary: 'Devoto andarilho (Deuses de Arton): magias divinas e fé vivida na estrada.' },
+    'Treinador': { hp: 12, hpLevel: 3, pm: 4, key: '', fixed: ['Adestramento', 'Vontade'], choose: 4,
+      list: ['Atletismo', 'Cavalgar', 'Diplomacia', 'Guerra', 'Iniciativa', 'Intimidação', 'Intuição', 'Luta', 'Ofício', 'Percepção', 'Pontaria', 'Reflexos', 'Religião', 'Sobrevivência'],
+      summary: 'Herói e seu melhor amigo animal, que evolui e aprende truques.' },
+    'Ginete (variante do Treinador)': { hp: 16, hpLevel: 4, pm: 4, key: '', fixed: ['Cavalgar', 'Reflexos'], choose: 2,
+      list: ['Adestramento', 'Atletismo', 'Diplomacia', 'Fortitude', 'Guerra', 'Iniciativa', 'Luta', 'Ofício', 'Percepção', 'Sobrevivência'],
+      summary: 'Variante do treinador focada em montaria: cavaleiro e montaria como um só.' }
   };
   var RACES = [
     ['Humano', 'Versátil: +1 em três atributos à escolha e um poder ou perícia extra.'],
@@ -103,6 +112,7 @@
     var c = CLASSES[n];
     LIB.push({ cat: 'Classe', name: n, tag: 'PV ' + c.hp + ' · PM ' + c.pm + '/nível' + (c.source ? ' · ' + c.source : ''),
       summary: c.summary + ' Perícias fixas: ' + c.fixed.join(', ') +
+        (c.fixedChoice ? ' e 1 entre ' + c.fixedChoice.join(' ou ') : '') +
         ' + ' + c.choose + ' da lista da classe.' });
   });
   ORIGINS.forEach(function (o) {
@@ -110,7 +120,7 @@
       summary: 'O que o herói fazia antes de aventurar: escolha dois benefícios (perícias e/ou poderes gerais) da lista da origem e comece com os itens dela.' });
   });
   [
-    ['Poder: Ataque Poderoso', 'geral', 'Troca precisão por dano corpo a corpo gastando PM.'],
+    ['Poder: Ataque Poderoso', 'geral', 'Sem custo em PM: −2 no ataque corpo a corpo, +5 no dano (pré-requisito Força 1+).'],
     ['Poder: Arquearia', 'geral', 'Bônus em ataques e dano com armas de distância.'],
     ['Poder: Acuidade com Arma', 'geral', 'Usa Destreza no lugar de Força com armas leves.'],
     ['Poder: Combate Defensivo', 'geral', 'Sacrifica ataque pra aumentar a Defesa na rodada.'],
@@ -121,7 +131,7 @@
     ['Poder: Foco em Perícia', 'geral', 'Especialista: bônus alto numa perícia escolhida.'],
     ['Poder: Sortudo', 'geral', 'Gasta PM pra rolar de novo um teste recém-feito.'],
     ['Poder: Heroísmo', 'geral', 'PM temporários quando a situação aperta.'],
-    ['Poder: Magia Acelerada', 'geral', 'Lança magia mais rápido gastando PM extra.'],
+    ['Poder: Magia Acelerada', 'geral', '+4 PM para mudar a execução da magia para ação livre.'],
     ['Poder: Elevar Magia', 'geral', 'CD das suas magias aumenta gastando PM.'],
     ['Poder: Foco em Magia', 'geral', 'Uma magia escolhida custa menos PM.'],
     ['Poder: Parceiro', 'geral', 'Um aliado (animal, montaria ou ajudante) que age com você.'],
@@ -177,7 +187,7 @@
     ['Teste de perícia', 'regra', '1d20 + metade do nível + atributo; treinada soma +2 (1º–6º), +4 (7º–14º) ou +6 (15º+).'],
     ['Atributos', 'regra', 'O valor já é o modificador: 0 é a média humana. Criação com 10 pontos (1 custa 1, 2 custa 2, 3 custa 4, 4 custa 7; −1 devolve 1).'],
     ['PV e PM', 'regra', 'PV: inicial da classe + Constituição, depois PV/nível + Constituição. PM: PM/nível × nível (+ atributo-chave se conjura).'],
-    ['Defesa', 'regra', '10 + Destreza + armadura + escudo + outros bônus. Ataque iguala ou passa, acerta.'],
+    ['Defesa', 'regra', '10 + Destreza + armadura + escudo + outros. Armadura pesada não soma Destreza e reduz o deslocamento em 3m.'],
     ['CD de magia', 'regra', '10 + metade do nível + atributo-chave. Aprimoramentos custam PM extra, até seu nível na classe.'],
     ['Descanso', 'regra', 'Noite de sono recupera 1 PV e 1 PM por nível; condições ruins recuperam metade.'],
     ['Crítico', 'regra', 'Rolagem dentro da margem de ameaça confirma e multiplica os dados de dano pelo multiplicador da arma.'],
@@ -199,7 +209,7 @@
           hp: c.hp || (CLASSES[c.name] || {}).hp || 12,
           hpLevel: c.hpLevel || (CLASSES[c.name] || {}).hpLevel || 3,
           pm: c.pm != null ? c.pm : ((CLASSES[c.name] || {}).pm || 3),
-          key: c.key || (CLASSES[c.name] || {}).key || '',
+          key: c.key != null ? c.key : ((CLASSES[c.name] || {}).key || ''),
           fixed: c.fixed || (CLASSES[c.name] || {}).fixed || [],
           choose: c.choose != null ? c.choose : ((CLASSES[c.name] || {}).choose || 2),
           list: c.list || (CLASSES[c.name] || {}).list || [],
@@ -280,9 +290,16 @@
         }).join(', ') : r.attributes);
     line('Tamanho/deslocamento', [r.size, r.speed].filter(Boolean).join(' · '));
     line('Perícias fixas', r.fixed);
+    if (r.fixedChoice) line('Perícia fixa à escolha',
+      '1 entre ' + r.fixedChoice.join(' ou '));
+    line('Proficiências (além de simples/leves)', r.proficiencies);
+    if (r.catalog) line('Fonte',
+      'catálogo CODEX — definição da casa, confira no livro da sua mesa');
+    if (r.alias) line('Também catalogado como', r.alias);
     if (r.choose != null) line('Escolhe', r.choose + ' perícias da lista');
     line('Lista de perícias', r.list);
     line('Benefícios', r.benefits);
+    line('Poderes da origem', r.benefitNotes);
     line('Itens iniciais', r.items);
     line('Pré-requisito', r.prereq || r.prerequisite);
     line('Ação', r.action); line('Alcance/alvo', r.range || r.target);
@@ -298,6 +315,12 @@
           return k + ' ' + fmt(r.skills[k]);
         }).join(', ') : r.skills);
     line('Tesouro', r.treasure);
+    line('Deslocamento/sentidos', [r.speed, r.senses].filter(Boolean).join(' · '));
+    if (r.cd) line('CD das habilidades especiais', '≈ ' + r.cd);
+    line('Resistências', r.resistances);
+    line('Imunidades', r.immunities);
+    line('Vulnerabilidades', r.vulnerabilities);
+    line('Obrigações da fé', r.obligations);
     var lists = [
       ['Traços', r.traits], ['Poderes de classe', r.features || r.classFeatures],
       ['Habilidades', r.abilities], ['Ataques', r.attacks],
@@ -326,8 +349,13 @@
     if (entry.cat === 'Raça') {
       d.race = entry.name;
       d.raceTraits = (r.traits || r.abilities || []).map(function (x) {
-        return typeof x === 'string' ? { name: x, description: '' }
-          : { name: x.name || '', description: x.summary || x.description || '' };
+        if (typeof x !== 'string') {
+          return { name: x.name || '', description: x.summary || x.description || '' };
+        }
+        var i = x.indexOf(':');
+        return i > 0 ? { name: x.slice(0, i).trim(),
+          description: x.slice(i + 1).trim() }
+          : { name: x, description: '' };
       }).filter(function (x) { return x.name; });
       if (r.size) d.size = r.size;
       if (r.speed) d.speed = r.speed;
@@ -376,8 +404,15 @@
           bonus: 0, damage: r.damage, damageBonus: 0,
           crit: r.crit || '20/x2', range: r.range || '', notes: entry.summary });
       }
-      if (r.defense && /armadura/i.test(r.kind || '')) d.armorBonus = r.defense;
-      if (r.defense && /escudo/i.test(r.kind || '')) d.shieldBonus = r.defense;
+      var defNum = parseInt(r.defense, 10);
+      if (!isNaN(defNum) && /armadura/i.test(r.kind || '')) {
+        d.armorBonus = defNum;
+        d.armorHeavy = !!r.heavy || /pesada/i.test(r.kind || '');
+        d.armorPenalty = parseInt(r.penalty, 10) || 0;
+      }
+      if (!isNaN(defNum) && /escudo/i.test(r.kind || '')) {
+        d.shieldBonus = defNum;
+      }
     } else if (entry.cat === 'Deus') {
       d.deity = entry.name;
     }
@@ -404,26 +439,32 @@
   function derived(d) {
     var c = clsOf(d), con = d.attributes.con || 0;
     var key = d.keyAttr || c.key;
+    var load = (d.items || []).reduce(function (n, i) {
+      return n + (Number(i.weightKg) || 0) * (i.qty || 0);
+    }, 0);
+    // Carga em espaços: 10 +2 por Força positiva (−1 por negativa).
+    var loadCapacity = Math.max(0, 10 + ((d.attributes.for || 0) >= 0
+      ? (d.attributes.for || 0) * 2 : (d.attributes.for || 0)));
     var hpF = Math.max(1, c.hp + con + (d.level - 1) * Math.max(1, c.hpLevel + con));
     var pmF = Math.max(0, c.pm * d.level + (key ? (d.attributes[key] || 0) : 0) + (d.pmBonus || 0));
     return { hpMax: d.hpMaxManual != null ? d.hpMaxManual : hpF,
       pmMax: d.pmMaxManual != null ? d.pmMaxManual : pmF, hpFormula: hpF,
       pmFormula: pmF, keyAttr: key,
-      defense: 10 + (d.attributes.des || 0) + (d.armorBonus || 0) +
-        (d.shieldBonus || 0) + (d.defenseOther || 0),
+      defense: 10 + (d.armorHeavy ? 0 : (d.attributes.des || 0)) +
+        (Number(d.armorBonus) || 0) + (Number(d.shieldBonus) || 0) +
+        (d.defenseOther || 0),
       spellDc: 10 + Math.floor(d.level / 2) + (key ? (d.attributes[key] || 0) : 0),
       pmLimit: Math.max(1, d.level + (d.pmLimitBonus || 0)),
-      load: (d.items || []).reduce(function (n, i) {
-        return n + (Number(i.weightKg) || 0) * (i.qty || 0);
-      }, 0),
-      loadCapacity: Math.max(0, 10 + (d.attributes.for || 0) * 5) };
+      load: load, loadCapacity: loadCapacity,
+      overloaded: load > loadCapacity };
   }
   function blankDraft() {
     return { name: '', race: 'Humano', className: 'Guerreiro', origin: '',
       deity: '', level: 1, attributes: { for: 2, des: 1, con: 2, int: 0, sab: 1, car: 0 },
       trained: ['Fortitude', 'Luta'], skillOther: {}, hpCur: 22, pmCur: 3,
       hpMaxManual: null, pmMaxManual: null, pmBonus: 0, armorBonus: 0,
-      shieldBonus: 0, defenseOther: 0, size: 'Médio', speed: '9m', keyAttr: '',
+      shieldBonus: 0, defenseOther: 0, armorHeavy: false, armorPenalty: 0,
+      size: 'Médio', speed: '9m', keyAttr: '',
       attacks: [{ name: 'Espada longa', skill: 'Luta', bonus: 0, damage: '1d8',
         damageBonus: 2, crit: '19/x2', range: 'corpo a corpo', notes: '' }],
       powers: [], spells: [], items: [], tibares: 0, notes: '', campaignId: null,
@@ -814,7 +855,9 @@
       '<div class="grid g3">' + meterHtml('hpCur', '❤️ PV', d.hpCur, der.hpMax) +
       meterHtml('pmCur', '🔮 PM', d.pmCur, der.pmMax) +
       '<div class="t20-meter"><b>🛡️ Defesa ' + der.defense + '</b>' +
-      '<p class="muted" style="margin:4px 0">10 + Des ' + fmt(d.attributes.des) +
+      '<p class="muted" style="margin:4px 0">10 + ' +
+      (d.armorHeavy ? 'Des 0 (armadura pesada não soma Destreza; deslocamento −3m)'
+        : 'Des ' + fmt(d.attributes.des)) +
       ' + armadura ' + (d.armorBonus || 0) + ' + escudo ' + (d.shieldBonus || 0) +
       ' + outros ' + (d.defenseOther || 0) + '<br>CD de magia ' + der.spellDc +
       ' · Iniciativa ' + fmt(skillBonus(d, 'Iniciativa')) +
@@ -823,7 +866,9 @@
       '<div><label>Armadura</label><input type="number" data-t20f="armorBonus" value="' + (d.armorBonus || 0) + '"></div>' +
       '<div><label>Escudo</label><input type="number" data-t20f="shieldBonus" value="' + (d.shieldBonus || 0) + '"></div>' +
       '<div><label>Outros</label><input type="number" data-t20f="defenseOther" value="' + (d.defenseOther || 0) + '"></div>' +
-      '</div></div></div>' +
+      '</div><label style="display:block;margin-top:6px"><input type="checkbox" data-t20f="armorHeavy"' +
+      (d.armorHeavy ? ' checked' : '') +
+      '> Armadura pesada (não soma Destreza na Defesa)</label></div></div>' +
       '<h3>Atributos</h3><div class="t20-attrs">' + attrs + '</div>' +
       '<h3>Perícias <span class="muted">(toque pra rolar · metade do nível +' +
       Math.floor(d.level / 2) + ')</span></h3><div class="t20-skills">' + skills + '</div>' +
@@ -868,7 +913,10 @@
       '<h3>Condições e defesas especiais</h3>' +
       '<p class="muted">PV temporário ' + (d.tempHp || 0) +
       ' · limite de PM por uso ' + der.pmLimit +
-      ' · carga ' + der.load.toFixed(1) + '/' + der.loadCapacity + ' kg</p>' +
+      ' · carga ' + der.load.toFixed(1) + '/' + der.loadCapacity + ' espaços' +
+      (der.overloaded
+        ? ' <b>(sobrecarregado: penalidade de armadura −5 e deslocamento −3m)</b>'
+        : '') + '</p>' +
       '<div class="grid g3">' +
       '<div><label>PV temporário</label><input type="number" min="0" data-t20f="tempHp" value="' + (d.tempHp || 0) + '"></div>' +
       '<div><label>Condições (separadas por vírgula)</label><input data-t20f="conditionsText" value="' + E((d.conditions || []).join(', ')) + '"></div>' +
@@ -1041,19 +1089,27 @@
         der.pmMax + ' · Defesa ' + der.defense + '</p>';
     } else if (w.step === 2) {
       var extraInt = Math.max(0, d.attributes.int || 0);
-      body = '<p>Fixas da classe já marcadas. Escolha <b>' + c.choose +
+      body = '<p>Fixas da classe já marcadas.' +
+        (c.fixedChoice
+          ? ' Marque também <b>1 fixa à escolha</b> entre <b>' +
+            c.fixedChoice.join(' ou ') + '</b>.'
+          : '') +
+        ' Escolha <b>' + c.choose +
         '</b> da lista da classe' + (extraInt
           ? ' + <b>' + extraInt + '</b> extra(s) de Inteligência (qualquer uma)' : '') +
         '. Marcadas: <b>' + d.trained.length + '</b>.</p><div class="t20-skills">' +
         SKILLS.map(function (s) {
           var fixed = c.fixed.includes(s[0]);
-          var inList = fixed || c.list.includes(s[0]);
+          var fixedChoice = !fixed && c.fixedChoice &&
+            c.fixedChoice.includes(s[0]);
+          var inList = fixed || fixedChoice || c.list.includes(s[0]);
           var on = d.trained.includes(s[0]);
           return '<button type="button" class="t20-skill' + (on ? ' on' : '') +
             '" data-t20="wiz-skill" data-skill="' + E(s[0]) + '"' +
             (fixed ? ' disabled title="Fixa da classe"' : '') + '>' +
             (on ? '✓ ' : '') + E(s[0]) + ' <span class="muted">(' + s[1].toUpperCase() +
-            (fixed ? ' · fixa' : inList ? ' · da classe' : '') + ')</span> <b>' +
+            (fixed ? ' · fixa' : fixedChoice ? ' · fixa à escolha'
+              : inList ? ' · da classe' : '') + ')</span> <b>' +
             fmt(skillBonus(d, s[0])) + '</b></button>';
         }).join('') + '</div>';
     } else if (w.step === 3) {
@@ -1478,6 +1534,11 @@
     }
     if (!S.draft || !t.hasAttribute('data-t20f')) return;
     var k = t.getAttribute('data-t20f');
+    if (k === 'armorHeavy') {
+      S.draft.armorHeavy = !!t.checked;
+      queueSave(); render();
+      return;
+    }
     if (['level', 'armorBonus', 'shieldBonus', 'defenseOther', 'pmBonus',
         'tibares', 'tempHp'].includes(k)) {
       S.draft[k] = Number(t.value) || 0;
