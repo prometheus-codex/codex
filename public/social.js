@@ -21,6 +21,13 @@
     { id: 'natureza', label: 'Natureza', icon: '🌿' },
     { id: 'arcana', label: 'Arcana', icon: '🔮' }
   ];
+  // Exclusiva da conta ADM/Prometheus: só entra no seletor dele.
+  // O servidor também confere e recusa essa moldura para os outros.
+  var ADMIN_FRAME = { id: 'prometeu', label: 'Chamas de Prometeu', icon: '🔥', epic: true };
+  function framesForMe() {
+    return (typeof me !== 'undefined' && me && me.isAdmin)
+      ? FRAMES.concat([ADMIN_FRAME]) : FRAMES;
+  }
   function el(id) { return document.getElementById(id); }
   function loggedIn() { return typeof me !== 'undefined' && !!me; }
   // Avatar sempre dentro da moldura escolhida (sem moldura = anel
@@ -33,8 +40,17 @@
         '" alt="Foto de ' + esc(name) + '" loading="lazy" decoding="async">'
       : '<span class="soc-avatar soc-avatar-initial" aria-hidden="true">' +
         esc(name.slice(0, 1).toUpperCase()) + '</span>';
+    // A moldura épica ganha línguas de chama e faíscas de verdade
+    // (camadas animadas no CSS), além do anel girando das outras.
+    var epic = frame === 'prometeu'
+      ? '<span class="prometeu-flames" aria-hidden="true">' +
+        '<i></i><i></i><i></i><i></i><i></i><i></i>' +
+        '<i></i><i></i><i></i><i></i><i></i><i></i></span>' +
+        '<span class="prometeu-sparks" aria-hidden="true">' +
+        '<i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>'
+      : '';
     return '<span class="soc-frame' + (frame ? ' frame-' + esc(frame) : '') +
-      (cls ? ' ' + cls : '') + '">' + inner + '</span>';
+      (cls ? ' ' + cls : '') + '">' + epic + inner + '</span>';
   }
   function discordBadge(p) {
     if (!p || !p.discord) return '';
@@ -83,9 +99,10 @@
       '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
       '<p class="muted" style="margin:0 0 8px">Uma aura ao redor da sua foto, ' +
       'pra diferenciar e brincar. Aparece no perfil, nas conversas, nos grupos e na busca.</p>' +
-      '<div class="soc-frame-grid">' + FRAMES.map(function (f) {
+      '<div class="soc-frame-grid">' + framesForMe().map(function (f) {
         var preview = Object.assign({}, myProfile, { frame: f.id });
         return '<button type="button" class="soc-frame-pick' +
+          (f.epic ? ' soc-frame-pick-epic' : '') +
           ((myProfile.frame || '') === f.id ? ' on' : '') + '" data-soc-frame="' + f.id +
           '" title="' + esc(f.label) + '">' + avatarHtml(preview) +
           '<span>' + f.icon + ' ' + esc(f.label) + '</span></button>';
