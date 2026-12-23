@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" id="themeColorMeta" content="#ffd60a">
 <script>try{var __t=localStorage.getItem("codexTheme");if(["paper","parchment","comic","neon"].indexOf(__t)>=0)document.documentElement.dataset.theme=__t;else document.documentElement.dataset.theme="comic";}catch(e){document.documentElement.dataset.theme="comic";}</script>
 <meta name="mobile-web-app-capable" content="yes">
@@ -1472,6 +1472,55 @@ html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
   body{background:#fff!important;color:#111!important}
   #printSheet{color:#111!important}
 }
+
+/* ===== Praticidade (auditoria celular + PC) ===== */
+/* Toque sem atraso nem zoom duplo, sem flash cinza ao tocar. */
+button,a,.skill,.stat,summary,.acc-head,.tabs button,.libtabs button{
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+}
+/* Abas principais sempre à mão: fixas no topo e roláveis de lado
+   no celular (antes quebravam em 2-3 linhas e sumiam na rolagem). */
+.tabs{position:sticky;top:0;z-index:60;padding:8px 2px;
+  background:var(--paper);flex-wrap:nowrap;overflow-x:auto;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none}
+.libtabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;
+  -webkit-overflow-scrolling:touch;padding-bottom:4px}
+.libtabs::-webkit-scrollbar{display:none}
+.libtabs button{flex:none}
+/* Listas longas (biblioteca/feed) só desenham o que está na tela. */
+#libResults .skill,.feed>div,.admin-folder{
+  content-visibility:auto;contain-intrinsic-size:auto 76px;
+}
+/* Rolagem interna não vaza pra página atrás (gaveta, histórico,
+   ficha-janela, painéis do mapa e pop-ups). */
+.campaign-drawer-panel,#rollHistory .rh-list,.win-body,.map-panel,
+.settings-card,.wiz-box{overscroll-behavior:contain}
+/* Área segura do aparelho (notch/barra de gestos): bandeja, faixa
+   de rolagens, dock do mapa e gaveta não ficam embaixo dela. */
+#diceTray{padding-bottom:env(safe-area-inset-bottom,0px)}
+.map-dock{padding-bottom:calc(6px + env(safe-area-inset-bottom,0px))}
+.campaign-drawer-tab{margin-left:env(safe-area-inset-left,0px)}
+@media(max-width:1100px){
+  #rollHistory{padding-bottom:env(safe-area-inset-bottom,0px)}
+}
+/* Alvo de toque confortável no celular sem inchar a ficha. */
+@media(max-width:640px){
+  button.small,.btnlike.small{min-height:38px}
+  .skill{min-height:44px}
+  .win-btn{min-width:40px;min-height:36px}
+  .map-swatch{width:42px;height:42px}
+  .tabs button{min-height:44px}
+  header h1{font-size:38px}
+  header{gap:8px;padding-top:8px}
+}
+/* PC: rolagem fina e discreta nas áreas internas. */
+@media(min-width:1101px){
+  .win-body,.campaign-drawer-panel,#rollHistory .rh-list,.map-panel{
+    scrollbar-width:thin;
+  }
+}
 </style>
 </head>
 <body>
@@ -1482,8 +1531,8 @@ html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
 <section id="authCard" class="card">
   <h2>Entrar</h2>
   <div class="grid g2">
-    <div><label>Login</label><input id="authUser" autocomplete="username"></div>
-    <div><label>Senha</label><input id="authPass" type="password" autocomplete="current-password"></div>
+    <div><label>Login</label><input id="authUser" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next"></div>
+    <div><label>Senha</label><input id="authPass" type="password" autocomplete="current-password" enterkeyhint="go"></div>
   </div>
   <p class="err" id="authErr"></p>
   <div class="row"><button id="loginBtn">Entrar</button><button id="registerBtn" class="ghost">Criar conta</button></div>
@@ -1556,7 +1605,7 @@ html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
         <p class="muted">Você vira o mestre dela e recebe um código pros jogadores entrarem. Os jogadores nunca veem a senha de mestre nem o escudo.</p>
       </div>
       <div class="card"><h3>Entrar na campanha de outro mestre</h3>
-        <div class="row"><input id="campJoinCode" placeholder="Código da campanha do mestre" style="flex:1;text-transform:uppercase">
+        <div class="row"><input id="campJoinCode" placeholder="Código da campanha do mestre" style="flex:1;text-transform:uppercase" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go">
           <button id="campJoin" class="ghost">Entrar numa campanha</button></div>
         <p class="muted">Quem entra com o código vê o mapa e o feed da campanha e move os tokens. O mestre compartilha o código que aparece na campanha dele.</p>
       </div>
@@ -1578,7 +1627,7 @@ html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
         <button data-libtab="Regra">Regras</button>
       </div>
       <div class="row" style="align-items:flex-end">
-        <div style="flex:1"><label>Buscar nesta aba (português ou inglês)</label><input id="libSearch" placeholder="bola de fogo, fireball, paladino..."></div>
+        <div style="flex:1"><label>Buscar nesta aba (português ou inglês)</label><input id="libSearch" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="bola de fogo, fireball, paladino... (Ctrl+K)"></div>
         <select id="libFilter" class="hidden" aria-label="Filtro da biblioteca" style="max-width:220px"></select>
         <select id="libFilter2" class="hidden" aria-label="Segundo filtro da biblioteca" style="max-width:220px"></select>
       </div>
@@ -1612,7 +1661,7 @@ html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
     <div class="card"><h2>Rolador livre</h2>
       <div class="row" id="diceBtns"></div>
       <label>Expressão (ex.: 2d6+3, 1d20+5)</label>
-      <div class="row"><input id="expr" style="flex:1" placeholder="2d6+3"><button id="exprRoll">Rolar</button></div>
+      <div class="row"><input id="expr" style="flex:1" placeholder="2d6+3" autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go"><button id="exprRoll">Rolar</button></div>
       <div id="rollerMacros" style="margin-top:10px"></div>
       <div id="rollOut"></div>
     </div>
@@ -1630,7 +1679,7 @@ html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
       <button data-mode="adv" onclick="setRollMode('adv')">Vantagem</button>
       <button data-mode="dis" onclick="setRollMode('dis')">Desvantagem</button>
     </div>
-    <div class="free"><input id="trayExpr" placeholder="2d6+3" aria-label="Expressão de dados"><button id="trayRoll">Rolar</button></div>
+    <div class="free"><input id="trayExpr" placeholder="2d6+3" aria-label="Expressão de dados" autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go"><button id="trayRoll">Rolar</button></div>
     <div id="trayMacros" aria-label="Macros de rolagem favorita"></div>
   </div>
 </div>
@@ -1699,7 +1748,6 @@ html[data-theme="parchment"] :focus-visible{outline-color:var(--red)}
 <script src="spell-details.js"></script>
 <script src="rules.js"></script>
 <script src="progression.js"></script>
-<script src="class-details.js"></script>
 <script src="app.js"></script>
 <script src="macros-backup.js"></script>
 <script src="windows.js"></script>
