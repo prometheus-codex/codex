@@ -43,6 +43,7 @@
     toggleBtn = panel.querySelector('#rhToggle');
     toggleBtn.onclick = function () {
       var open = panel.classList.toggle('open');
+      document.body.classList.toggle('history-open', open);
       toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     };
     panel.querySelector('#rhClear').onclick = function (ev) {
@@ -81,7 +82,7 @@
 
   function refresh(force) {
     if (!panel) build();
-    if (!loggedIn()) { panel.classList.add('hidden'); document.body.classList.remove('has-history'); return; }
+    if (!loggedIn()) { panel.classList.add('hidden'); panel.classList.remove('open'); document.body.classList.remove('has-history','history-open'); return; }
     panel.classList.remove('hidden'); document.body.classList.add('has-history');
     if (fetching && !force) return;
     fetching = true;
