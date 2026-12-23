@@ -547,18 +547,20 @@ e só os handouts dele), e a importação saneia tudo de novo.
   Sem as variáveis o site funciona normal e o perfil mostra o que
   falta (nome das variáveis e a URI pra cadastrar), sem quebrar nada.
   Segredo nunca vai pro código/repositório — só variável de ambiente.
-- **Molduras/auras do avatar**: no perfil, escolha entre sem
-  moldura, **dourada 👑, neon 🌌, fogo 🔥, gelo ❄️, sombra 🌑,
-  natureza 🌿 e arcana 🔮** — anel animado com brilho ao redor da
-  foto, aparecendo no perfil, na busca, nas conversas, nos grupos
-  (inclusive ao lado do nome nas mensagens) e na aba ADM. Vale nos
-  4 temas e respeita `prefers-reduced-motion`.
+- **Molduras/auras do avatar**: no perfil **e nas Configurações
+  (⚙️)**, com a mesma prévia e salvando do mesmo jeito, escolha
+  entre sem moldura, **dourada 👑, neon 🌌, fogo 🔥, gelo ❄️,
+  sombra 🌑, natureza 🌿 e arcana 🔮** — anel animado com brilho
+  ao redor da foto, aparecendo no perfil, na busca, nas conversas,
+  nos grupos (inclusive ao lado do nome nas mensagens) e na aba
+  ADM. Vale nos 4 temas e respeita `prefers-reduced-motion`.
+  Sem login, as Configurações só avisam pra entrar na conta.
 - **Chamas de Prometeu 🔥**: moldura épica exclusiva da conta
   ADM/Prometheus — coroa de fogo em camadas, línguas de chama
   tremulando ao redor do avatar, faíscas e brilho intenso, com
-  movimento fluido e visível. Só aparece no seletor do ADM e o
-  servidor recusa essa moldura para qualquer outra conta. PWA
-  `codex-v17`.
+  movimento fluido e visível. Só aparece no seletor do ADM (no
+  perfil e nas Configurações) e o servidor recusa essa moldura
+  para qualquer outra conta. PWA `codex-v19`.
 
 ## Notificação de mensagem e chat melhorado
 
