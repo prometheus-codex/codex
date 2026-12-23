@@ -3,6 +3,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
 let adminUsers = []; // aba ADM (só a conta admin recebe do servidor)
 let openCampaignId = null; // pasta de campanha aberta (sala); null = só as pastas
+let campNotes = null, campNoteKind = 'private', campNoteDrafts = {}, campNoteTimer = null;
 let trueStrike = { armed: false, type: 'radiante', charId: null }; // Golpe Certeiro armado p/ próximo ataque+dano
 const mod = s => Math.floor((s - 10) / 2);
 const fmt = n => (n >= 0 ? '+' : '') + n;
@@ -914,6 +915,7 @@ window.showCampCreate = () => {
   $('campHome').classList.add('hidden');
   $('campRoom').classList.add('hidden');
   $('campCreate').classList.remove('hidden');
+  if ($('campMasterUser') && me) $('campMasterUser').textContent = me.username;
   window.scrollTo(0, 0);
 };
 window.exitCampCreate = () => {
@@ -924,11 +926,16 @@ window.exitCampCreate = () => {
 $('newCampBtn').onclick = () => showCampCreate();
 $('campCreateBack').onclick = () => exitCampCreate();
 $('campCreateBtn').onclick = async () => {
-  try { const r = await api('/api/campaigns', { name: $('campName').value.trim(), description: $('campDesc').value });
-    $('campName').value = ''; $('campDesc').value = '';
+  const err = $('campCreateErr');
+  const gmPassword = $('campGmPass').value;
+  if (gmPassword.length < 4) { err.textContent = 'Defina a senha de mestre da campanha (pelo menos 4 caracteres). É ela que libera o Escudo do mestre.'; return; }
+  if (gmPassword !== $('campGmPass2').value) { err.textContent = 'A confirmação não bate com a senha de mestre.'; return; }
+  err.textContent = '';
+  try { const r = await api('/api/campaigns', { name: $('campName').value.trim(), description: $('campDesc').value, gmPassword });
+    $('campName').value = ''; $('campDesc').value = ''; $('campGmPass').value = ''; $('campGmPass2').value = '';
     await refresh(); enterCampaign(r.id);
-    if (r.code) alert('Campanha criada! Código para os jogadores entrarem: ' + r.code); }
-  catch (e) { alert(e.message); }
+    if (r.code) alert('Campanha criada! Código para os jogadores entrarem: ' + r.code + '\nGuarde a senha de mestre: é ela que libera o Escudo do mestre dentro da campanha.'); }
+  catch (e) { err.textContent = e.message; }
 };
 $('campJoin').onclick = async () => {
   try { const r = await api('/api/campaigns/join', { code: $('campJoinCode').value.trim() });
@@ -948,6 +955,7 @@ function renderCampaigns() {
     : '<p class="muted">Nenhuma campanha ainda. Toque em “Nova campanha” pra criar a sua ou entrar com o código de um mestre.</p>';
 }
 window.enterCampaign = id => {
+  if (openCampaignId !== id) { campNotes = null; campNoteKind = 'private'; }
   openCampaignId = id; activeCampaign = id;
   if (window.GmPanel) GmPanel.onCampaignChange(id);
   $('campCreate').classList.add('hidden');
@@ -958,7 +966,8 @@ window.enterCampaign = id => {
   window.scrollTo(0, 0);
 };
 window.exitCampaign = () => {
-  openCampaignId = null;
+  openCampaignId = null; campNotes = null;
+  clearTimeout(campNoteTimer);
   if (window.GmPanel) GmPanel.close();
   $('campRoom').classList.add('hidden');
   $('campRoom').innerHTML = '';
@@ -1014,12 +1023,83 @@ function renderCampRoom() {
         : '<p class="muted">Você ainda não definiu uma senha: entre e defina uma nas configurações do escudo pra proteger seus arquivos.</p>'}
     </div>` : ''}
     <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
+    <div class="card" aria-label="Anotações da campanha">
+      <h2>📝 Anotações</h2>
+      <div class="notes-tabs" role="tablist" aria-label="Tipo de anotação">
+        <button type="button" id="noteTabPrivate" onclick="setCampNoteKind('private')">🔒 Minha anotação privada</button>
+        <button type="button" id="noteTabShared" onclick="setCampNoteKind('shared')">👥 Anotação em conjunto</button>
+      </div>
+      <p class="muted" id="campNoteHint"></p>
+      <textarea id="campNoteText" placeholder="Escreva aqui..." oninput="campNoteDraft(this.value)"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button onclick="saveCampNote()">Salvar anotação</button>
+        <button class="ghost" onclick="loadCampNotes(true)">Atualizar</button>
+        <span class="muted" id="campNoteMeta"></span>
+      </div>
+      <p class="err" id="campNoteErr"></p>
+    </div>
     <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>`;
   if (keepPanel) $('gmPanel').replaceWith(keepPanel);
   if (c.isOwner) loadCampSheets(c.id).catch(() => {});
   if (oldPass && $('masterPass')) $('masterPass').value = oldPass;
+  renderCampNote();
+  loadCampNotes().catch(() => {});
   loadFeed().catch(() => {});
 }
+// ---------- Anotações da campanha: privada + em conjunto ----------
+window.setCampNoteKind = kind => { campNoteKind = kind; renderCampNote(); };
+window.campNoteDraft = value => {
+  if (openCampaignId) campNoteDrafts[openCampaignId + ':' + campNoteKind] = value;
+};
+function renderCampNote() {
+  const ta = $('campNoteText'); if (!ta) return;
+  const priv = campNoteKind === 'private';
+  $('noteTabPrivate').classList.toggle('on', priv);
+  $('noteTabShared').classList.toggle('on', !priv);
+  $('campNoteHint').textContent = priv
+    ? 'Só você vê e edita esta anotação — nem o mestre nem os outros jogadores.'
+    : 'Todos da campanha veem e editam esta anotação.';
+  const saved = campNotes ? (priv ? campNotes.private : campNotes.shared) : null;
+  const draft = openCampaignId ? campNoteDrafts[openCampaignId + ':' + campNoteKind] : undefined;
+  ta.value = draft !== undefined ? draft : (saved ? saved.text || '' : '');
+  const meta = $('campNoteMeta');
+  if (meta) {
+    if (draft !== undefined && saved && draft !== (saved.text || '')) meta.textContent = 'Alterações não salvas.';
+    else if (saved && saved.updatedAt) meta.textContent = 'Última edição' +
+      (!priv && saved.updatedByName ? ' de ' + saved.updatedByName : '') +
+      ' em ' + new Date(saved.updatedAt).toLocaleString('pt-BR') + '.';
+    else meta.textContent = 'Nenhuma anotação salva ainda.';
+  }
+}
+async function loadCampNotes(force) {
+  const campId = openCampaignId;
+  if (!campId || !$('campNoteText')) return;
+  const d = await api('/api/campaign-notes?campaignId=' + campId);
+  if (openCampaignId !== campId) return; // saiu/trocou de campanha
+  campNotes = d;
+  if (force) delete campNoteDrafts[campId + ':' + campNoteKind];
+  renderCampNote();
+  // A conjunta atualiza sozinha enquanto a sala está aberta (sem apagar
+  // o que a pessoa está escrevendo: rascunho tem prioridade na tela).
+  clearTimeout(campNoteTimer);
+  campNoteTimer = setTimeout(() => {
+    if (openCampaignId === campId && document.visibilityState !== 'hidden') loadCampNotes().catch(() => {});
+    else if (openCampaignId === campId) { clearTimeout(campNoteTimer);
+      campNoteTimer = setTimeout(() => loadCampNotes().catch(() => {}), 15000); }
+  }, 8000);
+}
+window.loadCampNotes = loadCampNotes;
+window.saveCampNote = async () => {
+  const campId = openCampaignId, kind = campNoteKind;
+  const err = $('campNoteErr');
+  try {
+    const r = await api('/api/campaign-notes', { campaignId: campId, kind, text: $('campNoteText').value });
+    delete campNoteDrafts[campId + ':' + kind];
+    if (err) err.textContent = '';
+    await loadCampNotes();
+    if ($('campNoteMeta')) $('campNoteMeta').textContent = 'Salvo em ' + new Date(r.updatedAt).toLocaleString('pt-BR') + '.';
+  } catch (e) { if (err) err.textContent = e.message; else alert(e.message); }
+};
 // Login do mestre: mesma senha do escudo. Certa = arquivos liberados.
 window.masterLogin = async id => {
   const err = $('masterLoginErr');
