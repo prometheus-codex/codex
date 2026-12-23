@@ -76,19 +76,33 @@ const FEATS = [
  ['Telepatia','Telepathic','Geral','Talento geral (4º nível+). +1 em atributo mental, fala telepática com criaturas próximas e Detectar Pensamentos grátis 1×/descanso longo.'],
  ['Conjurador de Guerra','War Caster','Geral','Talento geral (4º nível+). +1 em atributo mental, vantagem para manter concentração, conjura com as mãos ocupadas e pode conjurar uma magia como ataque de oportunidade.'],
  ['Mestre em Armas','Weapon Master','Geral','Talento geral (4º nível+). +1 Força ou Destreza e a propriedade de maestria de um tipo de arma à escolha.'],
- // --- Estilos de Luta ---
- ['Arquearia','Archery','Estilo de Luta','Estilo de Luta. +2 nas jogadas de ataque com armas à distância.'],
- ['Defesa','Defense','Estilo de Luta','Estilo de Luta. +1 na CA enquanto usa armadura.'],
+ ['Treinamento com Armas Marciais','Martial Weapon Training','Geral','Talento geral (4º nível+). +1 Força ou Destreza e proficiência com armas marciais, abrindo o arsenal completo para classes que só dominam armas simples.'],
+ // --- Estilos de Luta (10) ---
+ ['Arquearia','Archery','Estilo de Luta','Estilo de Luta. +2 nas jogadas de ataque com armas à distância, do arco longo à besta de mão.'],
+ ['Combate Cego','Blind Fighting','Estilo de Luta','Estilo de Luta. Visão cega com alcance de 3 m: percebe criaturas e objetos ao redor mesmo sem enxergar, inclusive na escuridão total.'],
+ ['Defesa','Defense','Estilo de Luta','Estilo de Luta. +1 na CA enquanto usa qualquer armadura, somando com escudo e demais bônus.'],
  ['Duelo','Dueling','Estilo de Luta','Estilo de Luta. +2 no dano ao empunhar uma arma corpo a corpo em uma mão e nenhuma outra arma.'],
  ['Combate com Armas Grandes','Great Weapon Fighting','Estilo de Luta','Estilo de Luta. Com arma de duas mãos ou versátil, trata 1s e 2s nos dados de dano como 3.'],
  ['Protetivo','Protection','Estilo de Luta','Estilo de Luta. Com escudo, usa a reação para impor desvantagem num ataque contra um aliado a até 1,5 m de você.'],
+ ['Intercepção','Interception','Estilo de Luta','Estilo de Luta. Com escudo ou arma simples/marcial, usa a reação para reduzir em 1d10 + bônus de proficiência o dano de um acerto contra criatura a até 1,5 m de você.'],
+ ['Combate com Armas de Arremesso','Thrown Weapon Fighting','Estilo de Luta','Estilo de Luta. Saque rápido de armas de arremesso e +2 no dano ao acertar um ataque à distância com uma delas.'],
  ['Combate com Duas Armas','Two-Weapon Fighting','Estilo de Luta','Estilo de Luta. Soma o modificador de atributo ao dano do ataque extra com a segunda arma.'],
+ ['Combate Desarmado','Unarmed Fighting','Estilo de Luta','Estilo de Luta. Ataque desarmado causa 1d6 + Força (1d8 sem arma nem escudo nas mãos) e, no início do seu turno, 1d4 de dano numa criatura agarrada por você.'],
  // --- Dádivas Épicas (19º nível+) ---
  ['Dádiva da Recuperação','Boon of Recovery','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo, cura a si mesmo como ação bônus e, ao cair a 0 PV, volta com metade dos PV uma vez por descanso longo.'],
  ['Dádiva da Velocidade','Boon of Speed','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo, +9 m de deslocamento e escapa de agarrões e contenções como ação bônus.'],
  ['Dádiva do Espírito da Noite','Boon of the Night Spirit','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo, fica invisível na penumbra ou escuridão e resiste a dano necrótico.'],
+ ['Dádiva da Proeza em Combate','Boon of Combat Prowess','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo; uma vez por turno, ao errar um ataque, pode transformar o erro em acerto.'],
+ ['Dádiva da Viagem Dimensional','Boon of Dimensional Travel','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo; logo após a ação Atacar ou Magia, teletransporta até 9 m para um espaço visível desocupado.'],
+ ['Dádiva da Resistência a Energia','Boon of Energy Resistance','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo, resistência a dois tipos de energia escolhidos (trocáveis no descanso longo) e reação para redirecionar dano desse tipo a outra criatura próxima.'],
+ ['Dádiva do Destino','Boon of Fate','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo; quando você ou uma criatura a até 18 m passa ou falha num teste de d20, soma ou subtrai 2d4 do resultado (recarrega ao rolar iniciativa ou no descanso).'],
+ ['Dádiva da Fortitude','Boon of Fortitude','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo, PV máximo +40 e, uma vez por turno ao recuperar PV, recupera PV extras iguais ao modificador de Constituição.'],
+ ['Dádiva da Ofensa Irresistível','Boon of Irresistible Offense','Dádiva Épica','Dádiva Épica (19º nível+). +1 Força ou Destreza; seu dano de concussão, cortante e perfurante ignora resistência e, ao rolar 20 num ataque, causa dano extra igual ao atributo aumentado.'],
+ ['Dádiva da Habilidade','Boon of Skill','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo, proficiência em todas as perícias e expertise em uma perícia à escolha.'],
+ ['Dádiva da Recordação de Magia','Boon of Spell Recall','Dádiva Épica','Dádiva Épica (19º nível+, conjurador). +1 Inteligência, Sabedoria ou Carisma; ao conjurar com espaço de 1º a 4º nível, rola 1d4 e, se sair o nível do espaço, ele não é gasto.'],
+ ['Dádiva da Visão Verdadeira','Boon of Truesight','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo e visão verdadeira com alcance de 18 m, enxergando através de ilusões, escuridão mágica e invisibilidade.'],
 ];
-FEATS.forEach(([pt,en,cat,desc])=>add('Talento',pt,en,'feats','Talento de ' + cat + ' — ' + desc));
+FEATS.forEach(([pt,en,cat,desc])=>add('Talento',pt,en,'feats','Talento de ' + cat + ' — ' + desc, { tag: cat }));
 
 // ---------- Efeitos mecânicos dos talentos (extensível) ----------
 // Para ativar um talento novo: declare o efeito aqui com um `kind` que a
@@ -110,7 +124,9 @@ const FEAT_EFFECTS = {
 const FEAT_ALIASES = { 'robustez':'Tough', 'sortudo':'Lucky', 'habilidoso':'Skilled', 'alerta':'Alert',
   'iniciado em magia':'Magic Initiate', 'atirador de elite':'Sharpshooter',
   'mestre de armas pesadas':'Great Weapon Master', 'mestre em armas pesadas':'Great Weapon Master',
-  'conjurador de guerra':'War Caster', 'resiliente':'Resilient' };
+  'conjurador de guerra':'War Caster', 'resiliente':'Resilient',
+  'combate as cegas':'Blind Fighting', 'interceptacao':'Interception',
+  'arma de arremesso':'Thrown Weapon Fighting' };
 const featNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s*\(.*\)\s*$/, '').trim();
 const _mod = s => Math.floor((s - 10) / 2);
 // Resolve um nome de talento (PT, EN ou apelido) para {pt,en,cat,desc,effect}
