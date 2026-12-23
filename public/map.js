@@ -267,6 +267,7 @@
           <button class="small ghost" id="mapChannelDelete" title="Apagar canal">🗑</button>
         </span>
         <span class="map-top-btns">
+          <label class="btnlike small hidden" id="mapImageBtn" style="cursor:pointer;margin:0" title="Importar uma imagem do aparelho como fundo deste canal do mapa">🖼 Imagem<input id="mapImageFile" type="file" accept="image/*" class="hidden"></label>
           <button class="small ghost" data-mappanel="ai">✨ Mapa IA</button>
           <button class="small ghost" data-mappanel="add">+ Token</button>
           <button class="small ghost" data-mappanel="settings">Grade</button>
@@ -297,6 +298,8 @@
     overlay.querySelector('#mapZoomIn').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1.3);
     overlay.querySelector('#mapZoomOut').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1 / 1.3);
     overlay.querySelectorAll('[data-mappanel]').forEach(b => b.onclick = () => togglePanel(b.dataset.mappanel));
+    const mapFile = overlay.querySelector('#mapImageFile');
+    if (mapFile) mapFile.onchange = () => { if (mapFile.files[0]) uploadMapImage(mapFile.files[0]); mapFile.value = ''; };
     overlay.querySelector('#mapChannelSel').onchange = e => switchChannel(e.target.value);
     overlay.querySelector('#mapFollow').onclick = () => switchChannel(M.activeChannelId, true);
     overlay.querySelector('#mapChannelAdd').onclick = channelCreate;
@@ -443,7 +446,7 @@
     }
     const followBtn = overlay && overlay.querySelector('#mapFollow');
     if (followBtn) followBtn.classList.toggle('hidden', M.following || M.channelId === M.activeChannelId);
-    const ownerOnly = ['#mapChannelAdd', '#mapChannelRename', '#mapChannelDelete'];
+    const ownerOnly = ['#mapChannelAdd', '#mapChannelRename', '#mapChannelDelete', '#mapImageBtn'];
     ownerOnly.forEach(q => { const b = overlay && overlay.querySelector(q); if (b) b.classList.toggle('hidden', !M.isOwner); });
     titleEl.textContent = 'Mapa · ' + M.campaignName + (M.channelName ? ' · ' + M.channelName : '');
   }
@@ -682,7 +685,7 @@
           <label style="margin:0"><input type="checkbox" id="mgSnap" style="width:auto" ${M.snap ? 'checked' : ''}> encaixar na grade</label>
         </div>
         ${M.isOwner ? `<div class="row" style="margin-top:8px">
-          <label class="btnlike" style="cursor:pointer;margin:0">Enviar imagem do mapa<input id="mgFile" type="file" accept="image/*" class="hidden"></label>
+          <label class="btnlike" style="cursor:pointer;margin:0">🖼 ${M.image ? 'Trocar' : 'Importar'} imagem do mapa<input id="mgFile" type="file" accept="image/*" class="hidden"></label>
           ${M.image ? '<button class="small ghost" onclick="mapRemoveImage()">Remover imagem</button>' : ''}
           <span class="muted">a imagem é comprimida no celular (máx. 2048px) antes de enviar</span></div>`
         : '<p class="muted">Grade e imagem são do mestre; o encaixe é preferência sua.</p>'}`;
