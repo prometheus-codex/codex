@@ -193,9 +193,12 @@ function sanitizeToken(t, user, existing) {
     hp: t.hp == null && base.hp == null ? null : num(t.hp != null ? t.hp : base.hp, 0, -999, 9999),
     hpMax: t.hpMax == null && base.hpMax == null ? null : num(t.hpMax != null ? t.hpMax : base.hpMax, 0, 0, 9999),
     icon: str(t.icon != null ? t.icon : base.icon, 8),
+    imageId: /^img_[a-zA-Z0-9_-]{6,64}$/.test(String(t.imageId != null ? t.imageId : base.imageId || ''))
+      ? String(t.imageId != null ? t.imageId : base.imageId) : '',
     // Ligação com a ficha: monstro do bestiário / NPC do escudo / revelado.
     monsterEn: str(t.monsterEn != null ? t.monsterEn : base.monsterEn, 80),
     npcId: str(t.npcId != null ? t.npcId : base.npcId, 40),
+    npcSheetId: t.npcSheetId != null ? num(t.npcSheetId, 0, 0, 1e9) || null : (base.npcSheetId || null),
     revealed: t.revealed != null ? !!t.revealed : !!base.revealed,
     hidden: t.hidden != null ? !!t.hidden : !!base.hidden,
     locked: t.locked != null ? !!t.locked : !!base.locked
@@ -252,7 +255,7 @@ function applyOps(campaign, user, ops, characters, channelId) {
         const ownChar = !!linked && linked.ownerId === user.id;
         if (!owner && !ownChar) { rejected.push('só o mestre adiciona tokens livres'); break; }
         if (m.tokens.length >= LIMITS.tokens) { rejected.push('limite de tokens'); break; }
-        if (!owner) { t.hidden = false; t.locked = false; t.monsterEn = ''; t.npcId = ''; t.revealed = false; }
+        if (!owner) { t.hidden = false; t.locked = false; t.monsterEn = ''; t.npcId = ''; t.npcSheetId = null; t.revealed = false; t.imageId = ''; }
         m.tokens = m.tokens.filter(x => x.id !== t.id);
         m.tokens.push(t); ok = true; break;
       }
@@ -279,7 +282,8 @@ function applyOps(campaign, user, ops, characters, channelId) {
         }
         const merged = sanitizeToken(Object.assign({}, t, patch), user, t);
         if (!owner) { merged.hidden = t.hidden; merged.locked = t.locked;
-          merged.monsterEn = t.monsterEn; merged.npcId = t.npcId; merged.revealed = t.revealed; }
+          merged.monsterEn = t.monsterEn; merged.npcId = t.npcId; merged.npcSheetId = t.npcSheetId || null; merged.revealed = t.revealed;
+          merged.imageId = t.imageId || ''; }
         Object.assign(t, merged); ok = true; break;
       }
       case 'token.remove': {
@@ -394,7 +398,7 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
     tokens: ch.tokens.filter(t => owner || !t.hidden).map(t => {
       if (owner || t.revealed) return t;
       const copy = Object.assign({}, t);
-      delete copy.monsterEn; delete copy.npcId;
+      delete copy.monsterEn; delete copy.npcId; delete copy.npcSheetId;
       return copy;
     }),
     fog: ch.fog, strokes: ch.strokes, texts: ch.texts, pings: ch.pings,
