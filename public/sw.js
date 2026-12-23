@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v9';
+const CACHE_VERSION = 'codex-v10';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -14,6 +14,7 @@ const PRECACHE = [
   '/icon-512.png',
   '/icon-maskable-512.png',
   '/apple-touch-icon.png',
+  '/theme.js',
   '/image-ratio.js',
   '/library.js',
   '/spell-details.js',
