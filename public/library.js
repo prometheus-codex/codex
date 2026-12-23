@@ -80,6 +80,64 @@ const FEATS = [
  ['Dádiva do Espírito da Noite','Boon of the Night Spirit','Dádiva Épica','Dádiva Épica (19º nível+). +1 em um atributo, fica invisível na penumbra ou escuridão e resiste a dano necrótico.'],
 ];
 FEATS.forEach(([pt,en,cat,desc])=>add('Talento',pt,en,'feats','Talento de ' + cat + ' — ' + desc));
+
+// ---------- Efeitos mecânicos dos talentos (extensível) ----------
+// Para ativar um talento novo: declare o efeito aqui com um `kind` que a
+// ficha já sabe aplicar (initiative, hp, resource, spellcasting, skills,
+// saveProficiency, powerAttack, concentration) — ele ganha o selo "ativo"
+// e a linha do que está aplicando. Sem entrada aqui, o talento é "descritivo".
+const FEAT_EFFECTS = {
+  'Alert':            { kind:'initiative',      label:'Iniciativa soma a proficiência; troca de iniciativa anotável' },
+  'Magic Initiate':   { kind:'spellcasting',    label:'Magias do talento marcadas; 1 uso gratuito por descanso longo' },
+  'Tough':            { kind:'hp',              label:'+2 PV por nível, aplicado no PV máximo' },
+  'Lucky':            { kind:'resource',        label:'Pontos de sorte = proficiência, gastáveis e resetam no descanso longo' },
+  'Skilled':          { kind:'skills',          label:'3 perícias extras marcáveis viram proficiência' },
+  'Sharpshooter':     { kind:'powerAttack', mode:'ranged', label:'Tiro poderoso −5/+10 alternável nos ataques à distância' },
+  'Great Weapon Master': { kind:'powerAttack', mode:'melee', label:'Golpe poderoso −5/+10 alternável nos ataques corpo a corpo' },
+  'War Caster':       { kind:'concentration',   label:'Vantagem na resistência de concentração' },
+  'Resilient':        { kind:'saveProficiency', label:'Proficiência na resistência do atributo escolhido' },
+};
+// Apelidos aceitos na ficha (nome que o jogador pode ter digitado)
+const FEAT_ALIASES = { 'robustez':'Tough', 'sortudo':'Lucky', 'habilidoso':'Skilled', 'alerta':'Alert',
+  'iniciado em magia':'Magic Initiate', 'atirador de elite':'Sharpshooter',
+  'mestre de armas pesadas':'Great Weapon Master', 'mestre em armas pesadas':'Great Weapon Master',
+  'conjurador de guerra':'War Caster', 'resiliente':'Resilient' };
+const featNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s*\(.*\)\s*$/, '').trim();
+const _mod = s => Math.floor((s - 10) / 2);
+// Resolve um nome de talento (PT, EN ou apelido) para {pt,en,cat,desc,effect}
+function featEffectFor(name) {
+  const key = featNorm(name);
+  const aliasEn = FEAT_ALIASES[key];
+  const row = FEATS.find(([pt, en]) => featNorm(pt) === key || featNorm(en) === key || (aliasEn && en === aliasEn));
+  if (!row) return null;
+  return { pt: row[0], en: row[1], cat: row[2], desc: row[3], effect: FEAT_EFFECTS[row[1]] || null };
+}
+function hasFeat(c, en) {
+  return (c.feats || []).some(f => { const i = featEffectFor(f); return i && i.en === en; });
+}
+// Iniciativa derivada: Destreza + proficiência se tiver Alerta.
+function initiativeFor(c) {
+  const dex = _mod((c.abilities || {}).dex || 10);
+  const alert = hasFeat(c, 'Alert') ? (c.proficiencyBonus || 2) : 0;
+  return { total: dex + alert, dex, alert };
+}
+function toughBonusFor(c) { return hasFeat(c, 'Tough') ? 2 * (c.level || 1) : 0; }
+function luckyMaxFor(c) { return hasFeat(c, 'Lucky') ? (c.proficiencyBonus || 2) : 0; }
+// Ataque poderoso −5/+10 (Sharpshooter/GWM): devolve números ajustados.
+function powerAttackNumbers(a) {
+  let damage = String(a.damage || '1d6').trim();
+  const m = damage.match(/^(.+?)([+-]\d+)?$/);
+  if (m && /\d+d\d+/.test(m[1])) {
+    const flat = (m[2] ? parseInt(m[2], 10) : 0) + 10;
+    damage = m[1] + (flat > 0 ? '+' : '') + flat;
+  } else damage += '+10';
+  return { bonus: (a.bonus || 0) - 5, damage };
+}
+// Tipo do ataque: campo kind salvo, ou inferido pelo nome.
+function attackKind(a) {
+  if (a.kind === 'ranged' || a.kind === 'melee') return a.kind;
+  return /arco|besta|tiro|funda|zarabatana|pistola|rifle|longbow|shortbow|crossbow/i.test(a.name || '') ? 'ranged' : 'melee';
+}
 [['Bola de Fogo','Fireball','explosão de fogo em área, 3º nível'],['Mísseis Mágicos','Magic Missile','dardos de força que acertam sempre'],['Curar Ferimentos','Cure Wounds','cura por toque'],['Escudo Arcano','Shield','reação +5 CA'],['Golpe Certeiro','True Strike','truque de ataque com arma'],['Proteção contra Lâminas','Blade Ward','truque defensivo'],['Duelo Compelido','Compelled Duel','força duelo, concentração'],['Destruição Cauterizante','Searing Smite','dano de fogo contínuo'],['Favor Divino','Divine Favor','dano radiante extra nos ataques'],['Bênção','Bless','+1d4 em ataques e resistências'],['Sono','Sleep','derruba criaturas fracas'],['Detectar Magia','Detect Magic','sentir magia ao redor'],['Passo Nebuloso','Misty Step','teleporte curto'],['Invisibilidade','Invisibility'],['Relâmpago','Lightning Bolt'],['Contramágica','Counterspell'],['Dissipar Magia','Dispel Magic'],['Voo','Fly'],['Polimorfia','Polymorph'],['Revivificar','Revivify'],['Muralha de Fogo','Wall of Fire'],['Desintegrar','Disintegrate'],['Desejo','Wish'],['Raio Místico','Eldritch Blast','truque assinatura do bruxo'],['Danação','Hex','maldição do bruxo'],['Luz','Light'],['Mão Mágica','Mage Hand'],['Prestidigitação','Prestidigitation'],['Orientação','Guidance'],['Chama Sagrada','Sacred Flame'],['Espada Flamejante','Flame Blade'],['Armadura de Agathys','Armor of Agathys'],['Palavra Curativa','Healing Word'],['Restauração Menor','Lesser Restoration'],['Proteção contra o Mal e o Bem','Protection from Evil and Good'],['Escudo da Fé','Shield of Faith']]
  .forEach(([pt,en,s])=>add('Magia',pt,en,'spells',s||'Magia do D&D 2024.'));
 [['Espada Longa','Longsword'],['Arco Longo','Longbow'],['Armadura de Placas','Plate Armor'],['Escudo','Shield'],['Poção de Cura','Potion of Healing'],['Manto de Proteção','Cloak of Protection'],['Anel de Proteção','Ring of Protection'],['Botas Aladas','Winged Boots'],['Bolsa de Carga','Bag of Holding'],['Espada Flamejante (item)','Flame Tongue']]
