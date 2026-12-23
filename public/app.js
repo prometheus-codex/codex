@@ -721,9 +721,7 @@ function featAppliedText(c, info) {
     case 'saveProficiency': return st.resilientAbility
       ? `Proficiência em resistência de ${(ABILITIES.find(([k]) => k === st.resilientAbility) || [])[1] || st.resilientAbility}`
       : 'Escolha o atributo abaixo';
-    case 'powerAttack': return (info.effect.mode === 'ranged' ? st.sharpshooterOn : st.gwmOn)
-      ? '−5/+10 ATIVO nos ataques ' + (info.effect.mode === 'ranged' ? 'à distância' : 'corpo a corpo')
-      : '−5/+10 desligado (alterne na seção Combate)';
+    case 'powerAttack': return info.effect.label;
     case 'concentration': return `Concentração: resistência de Constituição ${fmt(mod(c.abilities.con) + (c.saveProficiencies.con ? c.proficiencyBonus : 0))} com vantagem`;
     default: return info.effect.label;
   }
@@ -834,18 +832,8 @@ window.rest = async kind => {
     : 'Descanso curto feito' + (r.diceSpent ? ': ' + r.diceSpent + ' dado(s) de vida, +' + r.healed + ' PV.' : '.'));
 };
 // Ataque poderoso −5/+10 (Atirador de Elite / Mestre em Armas Pesadas)
-function powerOn(c, a) {
-  const st = featState(c), kind = attackKind(a);
-  return (kind === 'ranged' && hasFeat(c, 'Sharpshooter') && st.sharpshooterOn)
-      || (kind === 'melee' && hasFeat(c, 'Great Weapon Master') && st.gwmOn);
-}
-function powerBar(c) {
-  const st = featState(c), parts = [];
-  if (hasFeat(c, 'Sharpshooter')) parts.push(`<button class="small${st.sharpshooterOn ? '' : ' ghost'}" aria-pressed="${!!st.sharpshooterOn}" onclick="togglePower('sharpshooterOn')">${st.sharpshooterOn ? '🎯 Atirador de Elite −5/+10 ativo' : 'Atirador de Elite −5/+10'}</button>`);
-  if (hasFeat(c, 'Great Weapon Master')) parts.push(`<button class="small${st.gwmOn ? '' : ' ghost'}" aria-pressed="${!!st.gwmOn}" onclick="togglePower('gwmOn')">${st.gwmOn ? '🪓 Mestre em Armas Pesadas −5/+10 ativo' : 'Mestre em Armas Pesadas −5/+10'}</button>`);
-  return parts.length ? `<div class="row" style="margin-bottom:8px">${parts.join('')}<span class="muted">vale nos ataques do tipo certo</span></div>` : '';
-}
-window.togglePower = async key => { const st = featState(current); st[key] = !st[key]; await saveCurrent(); renderSheet(); };
+function powerOn(c, a) { return false; } // 2024: sem −5/+10
+function powerBar(c) { return ''; }
 // Números finais de um ataque: base → Golpe Certeiro → −5/+10
 function attackNumbers(c, a) {
   let bonus = a.bonus, damage = a.damage, tags = [];
