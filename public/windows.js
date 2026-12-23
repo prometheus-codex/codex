@@ -34,6 +34,16 @@
     });
   }
 
+  // Espaço ocupado embaixo pela faixa de rolagens + bandeja de dados
+  // (medido em history.js): janela e caixinha nunca nascem nem são
+  // arrastadas pra trás delas.
+  function bottomReserve() {
+    const cs = getComputedStyle(document.documentElement);
+    const n = v => parseFloat(cs.getPropertyValue(v)) || 0;
+    return n('--history-h') + n('--tray-h') +
+      (document.body.classList.contains('map-open') ? 68 : 0);
+  }
+
   function makeDraggable(handle, target, opts) {
     opts = opts || {};
     handle.addEventListener('pointerdown', e => {
@@ -48,7 +58,7 @@
         if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
         if (!moved) return;
         const x = Math.max(-rect.width + 90, Math.min(window.innerWidth - 70, origX + dx));
-        const y = Math.max(0, Math.min(window.innerHeight - 46, origY + dy));
+        const y = Math.max(0, Math.min(Math.max(0, window.innerHeight - bottomReserve() - 46), origY + dy));
         target.style.left = x + 'px'; target.style.top = y + 'px';
         target.style.right = 'auto'; target.style.bottom = 'auto';
         if (opts.onMove) opts.onMove(x, y);
@@ -104,11 +114,14 @@
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Ficha de ' + c.name);
     const mobile = window.matchMedia('(max-width:640px)').matches;
-    const wdt = pos.w || Math.min(860, window.innerWidth - 24);
-    const hgt = pos.h || Math.min(760, window.innerHeight - 90);
+    const wdt = Math.min(pos.w || 860, window.innerWidth - 16);
+    const hgt = Math.min(pos.h || 760,
+      Math.max(300, window.innerHeight - bottomReserve() - 70));
     el.style.width = wdt + 'px'; el.style.height = hgt + 'px';
-    el.style.left = (pos.x != null ? pos.x : Math.max(8, (window.innerWidth - wdt) / 2)) + 'px';
-    el.style.top = (pos.y != null ? pos.y : 54) + 'px';
+    el.style.left = Math.max(0, Math.min(pos.x != null ? pos.x : (window.innerWidth - wdt) / 2,
+      Math.max(0, window.innerWidth - 90))) + 'px';
+    el.style.top = Math.max(0, Math.min(pos.y != null ? pos.y : 54,
+      Math.max(0, window.innerHeight - bottomReserve() - 60))) + 'px';
     el.innerHTML = `
       <div class="win-title">
         <span class="win-grip" aria-hidden="true">⠿</span>
@@ -162,7 +175,9 @@
     chip.innerHTML = `<span class="chip-grip" aria-hidden="true">⠿</span><span class="chip-body">${c ? chipLabel(c) : ''}</span>`;
     const idx = [...wins.values()].filter(x => x.minimized).length - 1;
     chip.style.left = (w.cx != null ? w.cx : 12 + idx * 16) + 'px';
-    chip.style.top = (w.cy != null ? w.cy : window.innerHeight - 210 - idx * 58) + 'px';
+    chip.style.top = Math.max(8, Math.min(
+      w.cy != null ? w.cy : window.innerHeight - bottomReserve() - 64 - idx * 58,
+      Math.max(8, window.innerHeight - bottomReserve() - 56))) + 'px';
     chip.style.zIndex = ++zTop;
     layer.appendChild(chip);
     w.chip = chip;
