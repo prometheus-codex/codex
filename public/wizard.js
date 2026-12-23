@@ -3,7 +3,7 @@
   const R = RULES;
   const STANDARD = [15, 14, 13, 12, 10, 8];
   const POINT_COST = { 8:0, 9:1, 10:2, 11:3, 12:4, 13:5, 14:7, 15:9 };
-  let d = null, step = 0;
+  let d = null, step = 0, npcCampaignId = null;
 
   function fresh() {
     return { name:'', species:'Humano', lineage:'', background:'Guarda', className:'Guerreiro', subclass:'',
@@ -289,7 +289,7 @@
     let ov = document.getElementById('wizardOverlay');
     if (!ov) { ov = document.createElement('div'); ov.id = 'wizardOverlay'; document.body.appendChild(ov); }
     ov.innerHTML = `<div class="wiz-box" role="dialog" aria-label="Criação guiada de personagem">
-      <div class="wiz-head"><h2 style="margin:0">Criação guiada</h2>
+      <div class="wiz-head"><h2 style="margin:0">Criação guiada${npcCampaignId ? ' — ficha de NPC' : ''}</h2>
         <ol class="wiz-steps">${STEPS.map((s,i)=>`<li class="${i===step?'on':i<step?'done':''}" onclick="Wizard.go(${i})">${s}</li>`).join('')}</ol>
         <button class="small ghost" onclick="Wizard.close()">✕</button></div>
       <div class="wiz-main"><div class="wiz-body">${stepHtml()}</div><aside>${previewHtml()}</aside></div>
@@ -297,11 +297,11 @@
         <button class="ghost" ${step===0?'disabled':''} onclick="Wizard.go(${step-1})">← Voltar</button>
         <span class="muted">${problems().length?('Falta: '+problems()[0]):'Tudo certo até aqui ✓'}</span>
         ${step<STEPS.length-1?`<button onclick="Wizard.go(${step+1})">Avançar →</button>`
-          :`<button onclick="Wizard.create()" ${problems().length?'disabled':''}>Criar personagem</button>`}
+          :`<button onclick="Wizard.create()" ${problems().length?'disabled':''}>${npcCampaignId ? 'Criar ficha de NPC' : 'Criar personagem'}</button>`}
       </div></div>`;
   }
   window.Wizard = {
-    open() { d = fresh(); step = 0; render(); },
+    open(opts) { d = fresh(); step = 0; npcCampaignId = opts && opts.npcCampaignId || null; render(); },
     close() { const ov = document.getElementById('wizardOverlay'); if (ov) ov.remove(); },
     go(i) { step = Math.max(0, Math.min(STEPS.length-1, i)); render(); },
     pick(key, value, silent) {
@@ -391,6 +391,14 @@
     async create() {
       const c = draftChar();
       try {
+        if (npcCampaignId && window.GmPanel) {
+          // Mesma criação guiada, mas a ficha nasce na pasta de NPCs da
+          // campanha (sem contar no limite da conta do mestre).
+          const r = await GmPanel.createNpcSheet(npcCampaignId, c);
+          Wizard.close();
+          if (r.character && window.SheetWindows) SheetWindows.openData(r.character, { readonly: false });
+          return;
+        }
         const r = await api('/api/characters', { data: c, campaignId: activeCampaign });
         Wizard.close(); if (window.exitCharCreate) exitCharCreate();
         await refresh(); openSheet(r.id);
