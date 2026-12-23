@@ -942,8 +942,13 @@
   }
   function schedulePoll() {
     clearTimeout(pollTimer);
-    pollTimer = setTimeout(poll, document.hidden ? 15000 : 4000);
+    // Com SSE vivo, mensagem nova avisa na hora (listener abaixo) e o
+    // poll vira reserva; sem SSE, ritmo antigo.
+    var rt = window.CodexRealtime && CodexRealtime.connected();
+    pollTimer = setTimeout(poll, rt ? (document.hidden ? 30000 : 20000)
+      : (document.hidden ? 15000 : 4000));
   }
+  window.addEventListener('codex-rt-social', function () { poll(); });
 
   function build() {
     var root = el('socialRoot');

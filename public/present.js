@@ -76,7 +76,14 @@
   function start() {
     if (timer) return;
     // Aba escondida não gasta rede/bateria; ao voltar, confere na hora.
-    timer = setInterval(function () { if (!document.hidden) poll(); }, 4000);
+    window.addEventListener('codex-rt-present', function () { poll(); });
+    var tick = 0;
+    timer = setInterval(function () {
+      if (document.hidden) return;
+      tick++;
+      if (window.CodexRealtime && CodexRealtime.connected() && tick % 8) return;
+      poll();
+    }, 4000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
     poll();
   }

@@ -136,21 +136,64 @@
     return (conditions || []).filter(c => CONDITION_ICONS[c]).map(c => CONDITION_ICONS[c]);
   }
 
+  // ---------- iluminação dinâmica + dano (helpers puros) ----------
+  // Tipos de dano em português minúsculo (contrato com o servidor).
+  const DAMAGE_TYPES = ['cortante', 'perfurante', 'contundente', 'fogo', 'frio',
+    'elétrico', 'ácido', 'veneno', 'necrótico', 'radiante', 'psíquico',
+    'trovejante', 'força'];
+  // "fogo, Frio" ou ['fogo'] -> ['fogo', 'frio'] (sem repetir/vazio).
+  function parseDamageTypes(v) {
+    const parts = Array.isArray(v) ? v : String(v == null ? '' : v).split(',');
+    const out = [];
+    for (const p of parts) {
+      const s = String(p || '').trim().toLowerCase().slice(0, 30);
+      if (s && !out.includes(s)) out.push(s);
+      if (out.length >= 20) break;
+    }
+    return out;
+  }
+  // Círculos que furam a escuridão (px de mundo): visão dos tokens do
+  // jogador (mestre: visão de todos os tokens de personagem, pra ver o
+  // que o grupo enxerga) + luz de qualquer token visível. Raio do token
+  // é em quadrados; 0 = sem visão/luz própria.
+  function lightCircles(tokens, cell, opts) {
+    opts = opts || {};
+    const myChars = new Set((opts.myCharIds || []).map(String));
+    const out = [];
+    for (const t of tokens || []) {
+      const mine = (t.ownerId != null && opts.myUserId != null &&
+          String(t.ownerId) === String(opts.myUserId)) ||
+        (t.charId != null && myChars.has(String(t.charId)));
+      const seesVision = opts.isOwner ? (t.charId != null || mine) : mine;
+      if (seesVision && +t.vision > 0) {
+        out.push({ x: t.x, y: t.y, r: +t.vision * cell, kind: 'vision', tokenId: t.id });
+      }
+      if (!t.hidden && +t.light > 0) {
+        out.push({ x: t.x, y: t.y, r: +t.light * cell, kind: 'light', tokenId: t.id });
+      }
+    }
+    return out;
+  }
+
   // Paleta do canvas por tema (Configurações): só fundo/tabuleiro/
   // grade/rótulos mudam — cor de token, desenho e área é do jogador.
   const MAP_THEMES = {
     comic: { outside: '#2b2b3a', board: '#fff6d8', border: '#141414',
       gridImg: 'rgba(20,20,20,.35)', grid: 'rgba(20,20,20,.22)',
-      labelBg: 'rgba(255,246,216,.94)', labelInk: '#141414', accent: '#ffd60a' },
+      labelBg: 'rgba(255,246,216,.94)', labelInk: '#141414', accent: '#ffd60a',
+      dark: '18,16,42' },
     paper: { outside: '#dfe7ee', board: '#ffffff', border: '#263238',
       gridImg: 'rgba(38,50,56,.32)', grid: 'rgba(36,90,143,.2)',
-      labelBg: 'rgba(255,255,255,.95)', labelInk: '#263238', accent: '#245a8f' },
+      labelBg: 'rgba(255,255,255,.95)', labelInk: '#263238', accent: '#245a8f',
+      dark: '28,40,62' },
     parchment: { outside: '#4a3018', board: '#ecd3a0', border: '#3b2414',
       gridImg: 'rgba(59,36,20,.34)', grid: 'rgba(96,58,24,.3)',
-      labelBg: 'rgba(243,226,187,.95)', labelInk: '#3b2414', accent: '#c99a3c' },
+      labelBg: 'rgba(243,226,187,.95)', labelInk: '#3b2414', accent: '#c99a3c',
+      dark: '34,20,8' },
     neon: { outside: '#02040d', board: '#07122e', border: '#00f5ff',
       gridImg: 'rgba(0,245,255,.34)', grid: 'rgba(0,245,255,.24)',
-      labelBg: 'rgba(7,18,46,.94)', labelInk: '#e9fbff', accent: '#00f5ff' }
+      labelBg: 'rgba(7,18,46,.94)', labelInk: '#e9fbff', accent: '#00f5ff',
+      dark: '2,4,18' }
   };
   function mapTheme(opts) {
     const name = (opts && opts.theme) ||
@@ -385,6 +428,47 @@
       ctx.strokeRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
     }
 
+    // Iluminação dinâmica: escurece tudo fora da união visão+ luz.
+    // Um path só com evenodd (retângulo furado pelos círculos), em 3
+    // passadas pra penumbra suave — barato no celular, sem offscreen.
+    // Mestre vê tudo com véu leve; jogador, escuro de verdade.
+    if (opts.dynamicLight) {
+      const circles = lightCircles(scene.tokens, cell, opts)
+        .filter(c => inView(c.x, c.y, c.r + cell));
+      // Brilho quente dentro do raio de luz (tocha/lanterna/magia).
+      for (const c of circles) {
+        if (c.kind !== 'light') continue;
+        const cx = sx(c.x), cy = sy(c.y), r = c.r * s;
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        g.addColorStop(0, 'rgba(255,190,80,.20)');
+        g.addColorStop(1, 'rgba(255,190,80,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      }
+      const steps = opts.isOwner
+        ? [[0.6, 0.10], [0.3, 0.20], [0, 0.34]]
+        : [[0.6, 0.32], [0.3, 0.58], [0, 0.94]];
+      for (const [pad, alpha] of steps) {
+        ctx.beginPath();
+        ctx.rect(0, 0, W, H);
+        for (const c of circles) {
+          const r = (c.r + pad * cell) * s;
+          ctx.moveTo(sx(c.x) + r, sy(c.y));
+          ctx.arc(sx(c.x), sy(c.y), r, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = 'rgba(' + (theme.dark || '10,10,30') + ',' + alpha + ')';
+        ctx.fill('evenodd');
+      }
+      // Contorno tracejado discreto: ajuda a ajustar visão/luz.
+      ctx.save();
+      ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.globalAlpha = 0.45;
+      for (const c of circles) {
+        ctx.strokeStyle = c.kind === 'light' ? 'rgba(255,170,60,.8)' : theme.accent;
+        ctx.beginPath(); ctx.arc(sx(c.x), sy(c.y), c.r * s, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Alvos: mira colorida + nome de quem está mirando, sobre a névoa
     // (o servidor só manda alvo de token visível pra este usuário).
     for (const tg of scene.targets || []) {
@@ -467,7 +551,8 @@
   }
 
   const api_ = { clamp, planCompression, simplifyPoints, subtractRect, measureInfo, measurePathInfo, strokeBBox, renderScene,
-    TEMPLATE_DEFS, CONDITION_ICONS, templateLabel, pointInTemplate, templateHandlePos, conditionIcons };
+    TEMPLATE_DEFS, CONDITION_ICONS, templateLabel, pointInTemplate, templateHandlePos, conditionIcons,
+    DAMAGE_TYPES, parseDamageTypes, lightCircles };
   if (typeof module !== 'undefined' && module.exports) module.exports = api_;
   if (typeof document === 'undefined') return;
   window.CodexMap = api_;
@@ -489,7 +574,10 @@
     pollTimer: null, dirty: true, raf: 0, pointers: new Map(),
     gesture: null, measure: null, measureDifficult: false, measureSpeed: 9, fogPreview: null, draftStroke: null,
     pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null,
-    topOpen: false
+    topOpen: false, dynamicLight: false, pollTick: 0, realtimeBound: false,
+    // Ataque mirado: estado do formulário sobrevive ao re-render do painel.
+    atk: { attackerId: '', weaponIdx: '', mode: 'normal', label: '', bonus: '',
+      damage: '', damageType: '', busy: false, result: null, error: '' }
   };
   let overlay, canvas, ctx, statusEl, panelEl, titleEl, sheetEl;
   // No celular a barra de cima do mapa vira gaveta recolhível (só a
@@ -561,6 +649,7 @@
           <button class="small ghost" data-mappanel="ai">✨ Mapa IA</button>
           <button class="small ghost" data-mappanel="add">+ Token</button>
           <button class="small ghost" data-mappanel="settings">Grade</button>
+          <button class="small ghost hidden" id="mapLightBtn" aria-pressed="false" title="Iluminação dinâmica: jogador só enxerga na visão do token dele e nas luzes">💡 Luz: desligada</button>
           <button class="small ghost" id="mapFit">Ajustar</button>
           <button class="small ghost" id="mapZoomOut">−</button>
           <button class="small ghost" id="mapZoomIn">+</button>
@@ -639,6 +728,9 @@
     overlay.querySelectorAll('[data-mappanel]').forEach(b => b.onclick = () => {
       setMapTop(false); togglePanel(b.dataset.mappanel);
     });
+    overlay.querySelector('#mapLightBtn').onclick = () => {
+      setMapTop(false); window.mapToggleDynamicLight();
+    };
     const mapFile = overlay.querySelector('#mapImageFile');
     if (mapFile) mapFile.onchange = () => { if (mapFile.files[0]) uploadMapImage(mapFile.files[0]); mapFile.value = ''; };
     overlay.querySelector('#mapImageBtn').addEventListener('click', () => setMapTop(false));
@@ -679,8 +771,17 @@
     return {
       grid: M.grid, tokens: M.tokens, fog: M.fog, strokes: M.strokes,
       texts: M.texts, pings: M.pings, templates: M.templates, targets: M.targets,
+      dynamicLight: M.dynamicLight,
       image: M.image ? { w: M.image.w, h: M.image.h, el: M.imageEl } : null
     };
+  }
+  // Personagens meus: os da campanha marcados mine + os da minha conta
+  // (global characters do app.js). Serve pra visão e pro ataque mirado.
+  function myCharIds() {
+    const ids = new Set();
+    for (const c of M.characters || []) if (c.mine) ids.add(c.id);
+    if (typeof characters !== 'undefined') for (const c of characters || []) ids.add(c.id);
+    return [...ids];
   }
   function requestDraw() {
     M.dirty = true;
@@ -697,6 +798,7 @@
       ensureTokenImages();
       renderScene(ctx, scene(), M.view, {
         isOwner: M.isOwner, selectedId: M.selectedId, selectedTemplateId: M.selectedTemplateId,
+        dynamicLight: M.dynamicLight, myUserId: myId(), myCharIds: myCharIds(),
         measure: M.measure,
         tokenImages: tokenImageCache,
         fogPreview: M.fogPreview, fogMode: M.fogMode, draftStroke: M.draftStroke, now
@@ -777,8 +879,22 @@
       else if (M.pendingRemote && !M.gesture) { const d = M.pendingRemote; M.pendingRemote = null; if (d.version !== M.version) applyRemote(d); else poll(true); }
     }
   }
+  // Tempo real (SSE do app.js, quando existir): evento 'map' puxa o
+  // poll na hora; o poll periódico vira só rede de segurança.
+  function realtimeConnected() {
+    try {
+      return !!(window.CodexRealtime && window.CodexRealtime.connected &&
+        window.CodexRealtime.connected());
+    } catch (e) { return false; }
+  }
+  function bindRealtime() {
+    if (M.realtimeBound || !window.CodexRealtime || !window.CodexRealtime.on) return;
+    M.realtimeBound = true;
+    window.CodexRealtime.on('map', () => { if (M.open) poll(false); });
+  }
   async function poll(force) {
     if (!M.open || document.hidden) return;
+    bindRealtime();
     try {
       const q = '/api/campaign-map?campaignId=' + M.campaignId +
         '&channelId=' + encodeURIComponent(M.channelId || '') +
@@ -818,6 +934,13 @@
     ownerOnly.forEach(q => { const b = overlay && overlay.querySelector(q); if (b) b.classList.toggle('hidden', !M.isOwner); });
     const presentBtn = overlay && overlay.querySelector('#mapPresentImage');
     if (presentBtn) presentBtn.classList.toggle('hidden', !(M.isOwner && M.image && M.image.id));
+    const lightBtn = overlay && overlay.querySelector('#mapLightBtn');
+    if (lightBtn) {
+      lightBtn.classList.toggle('hidden', !M.isOwner);
+      lightBtn.classList.toggle('ghost', !M.dynamicLight);
+      lightBtn.setAttribute('aria-pressed', M.dynamicLight ? 'true' : 'false');
+      lightBtn.textContent = M.dynamicLight ? '💡 Luz: ligada' : '💡 Luz: desligada';
+    }
     titleEl.textContent = 'Mapa · ' + M.campaignName + (M.channelName ? ' · ' + M.channelName : '');
   }
   function maybeFollowMaster(d) {
@@ -827,6 +950,7 @@
   }
   function applyRemote(d) {
     M.version = d.version; M.isOwner = d.isOwner;
+    M.dynamicLight = !!d.dynamicLight;
     M.channelId = d.channelId; M.channelName = d.channelName || ''; M.channelHidden = !!d.channelHidden;
     updateChannels(d);
     M.grid = d.grid; M.tokens = d.tokens; M.fog = d.fog;
@@ -849,7 +973,12 @@
     if (M.selectedTemplateId && !M.templates.find(t => t.id === M.selectedTemplateId)) M.selectedTemplateId = null;
     setStatus('sincronizado');
     updateChannels({}); // botão 📣 acompanha a imagem atual do canal
-    renderPanel();
+    // Não puxa o tapete de quem está digitando no painel (visão, ataque
+    // manual…): o canvas atualiza, o formulário fica até sair do campo.
+    const ae = document.activeElement;
+    const typing = ae && panelEl && panelEl.contains(ae) &&
+      /INPUT|SELECT|TEXTAREA/.test(ae.tagName);
+    if (!typing) renderPanel();
     requestDraw();
   }
 
@@ -863,6 +992,7 @@
     M.channelId = null; M.channelName = ''; M.channels = []; M.activeChannelId = null;
     M.channelsVersion = 0; M.following = true; M.ai.preview = null; M.ai.error = ''; M.ai.busy = false;
     M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = []; M.image = null; M.imageEl = null;
+    M.dynamicLight = false; M.atk.result = null; M.atk.error = ''; M.atk.busy = false;
     titleEl.textContent = 'Mapa · ' + M.campaignName;
     setMapTop(false); // entra no mapa limpo: gaveta de cima recolhida
     overlay.classList.remove('hidden');
@@ -876,8 +1006,16 @@
       applyRemote(d);
       fitView(); requestDraw();
     } catch (e) { setStatus(e.message); }
+    bindRealtime();
     clearInterval(M.pollTimer);
-    M.pollTimer = setInterval(() => { if (!document.hidden) poll(false); }, 2500);
+    // Sem realtime: poll a cada 2,5s. Com realtime conectado: só 1 em
+    // cada 6 ciclos (~15s), como rede de segurança.
+    M.pollTimer = setInterval(() => {
+      if (document.hidden) return;
+      M.pollTick++;
+      if (realtimeConnected() && M.pollTick % 6 !== 0) return;
+      poll(false);
+    }, 2500);
   }
   function closeMap() {
     if (!overlay) return;
@@ -923,6 +1061,7 @@
     M.version = 0; M.imageVersion = -1; M.selectedId = null; M.selectedTemplateId = null; M.panel = '';
     M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = [];
     M.image = null; M.imageEl = null; M.ai.preview = null; M.ai.error = '';
+    M.dynamicLight = false; M.atk.result = null; M.atk.error = '';
     setStatus('carregando canal…');
     try {
       const d = await api('/api/campaign-map?campaignId=' + M.campaignId +
@@ -1098,6 +1237,141 @@
     return `<div style="margin-top:8px"><span class="muted">Condições${editable ? '' : ' (só o mestre ou o dono do token marca)'}</span>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${chips}</div></div>`;
   }
+  // ---------- visão/luz/defesa + ataque mirado (painel do token) ----------
+  function isMyToken(t) {
+    if (!t) return false;
+    if (t.ownerId != null && myId() != null && String(t.ownerId) === String(myId())) return true;
+    if (t.charId != null && myCharIds().map(String).includes(String(t.charId))) return true;
+    const ch = t.charId != null && M.characters.find(c => c.id === t.charId);
+    return !!(ch && ch.mine);
+  }
+  // Ataques da ficha ligada ao token, quando a ficha está na minha conta
+  // (personagem meu ou NPC do mestre). Token de outro jogador/monstro:
+  // sem ficha aqui, o ataque vai no manual.
+  function sheetAttacks(t) {
+    const sheetId = t && (t.charId != null ? t.charId : t.npcSheetId);
+    if (sheetId == null || typeof characters === 'undefined') return [];
+    const ch = (characters || []).find(c => c.id === sheetId);
+    return (ch && ch.attacks) || [];
+  }
+  function visionDefenseHtml(t) {
+    // CA/resistência de monstro não vaza: só quem pode editar o token vê.
+    if (!canEditConditions(t)) return '';
+    const list = a => esc((a || []).join(', '));
+    const typeField = (id, label, val, ph) =>
+      `<label style="margin:0;flex:1;min-width:150px">${label}
+        <input id="${id}" value="${list(val)}" placeholder="${ph}" style="width:100%"></label>`;
+    return `<div style="margin-top:10px;border-top:2px dashed var(--ink);padding-top:8px">
+      <div class="map-panel-title">👁 Visão, luz e defesa</div>
+      <div class="row" style="flex-wrap:wrap">
+        <label style="margin:0">Visão <input id="mtVision" type="number" min="0" max="60" step="1"
+          value="${+t.vision || 0}" style="width:64px"> quad.</label>
+        <label style="margin:0">Luz <input id="mtLight" type="number" min="0" max="60" step="1"
+          value="${+t.light || 0}" style="width:64px"> quad.</label>
+        <label style="margin:0">CA <input id="mtAc" type="number" min="0" max="40" step="1"
+          value="${t.ac == null ? '' : t.ac}" placeholder="—" style="width:64px"></label>
+      </div>
+      <div class="row" style="margin-top:6px;flex-wrap:wrap">
+        ${typeField('mtRes', 'Resistências', t.resistances, 'ex.: fogo, frio')}
+        ${typeField('mtVul', 'Vulnerabilidades', t.vulnerabilities, 'ex.: radiante')}
+        ${typeField('mtImm', 'Imunidades', t.immunities, 'ex.: veneno')}
+      </div>
+      <p class="muted" style="margin:6px 0 0">Visão/luz em quadrados (0 = nenhuma; ex.: visão no escuro 12, tocha luz 6).
+        Tipos de dano separados por vírgula. Toque em <b>Salvar</b> pra aplicar.</p>
+    </div>`;
+  }
+  // Alvo do ataque: o alvo marcado 🎯 meu, senão o token selecionado.
+  function attackTarget(sel) {
+    const mine = M.targets.find(tg => tg.userId === myId());
+    const marked = mine && M.tokens.find(t => t.id === mine.tokenId);
+    return marked || sel || null;
+  }
+  function attackResultHtml() {
+    const r = M.atk.result;
+    if (!r) return M.atk.error
+      ? `<p style="margin:8px 0 0"><b>⚠ ${esc(M.atk.error)}</b></p>` : '';
+    const head = r.crit ? '💥 CRÍTICO!' : r.fumble ? '💀 Falha crítica!'
+      : r.hit ? '✅ Acertou!' : '❌ Errou';
+    let lines = `<b>${head}</b> ${esc(r.attackerName || '')} · ${esc(r.label || 'Ataque')} → ${esc(r.targetName || '')}` +
+      `<br>Ataque <b>${r.attackTotal}</b> vs CA <b>${r.targetAc == null ? '—' : r.targetAc}</b>`;
+    if (r.hit) {
+      lines += `<br>Dano aplicado: <b>${r.damage}</b>` +
+        (r.damageRaw != null && r.damageRaw !== r.damage
+          ? ` (rolado ${r.damageRaw}${r.mitigation ? ', ' + esc(r.mitigation) : ''})`
+          : (r.mitigation ? ` (${esc(r.mitigation)})` : '')) +
+        (r.targetHp != null
+          ? ` · PV do alvo: <b>${r.targetHp}${r.targetHpMax != null ? '/' + r.targetHpMax : ''}</b>` : '');
+    }
+    if (r.concentrationDc != null) {
+      lines += `<br>🧠 CD de concentração: <b>${r.concentrationDc}</b>`;
+    }
+    if (r.detail) lines += `<br><span class="muted">${esc(r.detail)}</span>`;
+    return `<div role="status" style="margin-top:8px;border:3px solid var(--ink);border-radius:8px;
+      background:var(--yellow-soft);color:var(--ink);padding:8px 10px">${lines}</div>`;
+  }
+  function attackHtml(sel) {
+    const target = attackTarget(sel);
+    if (!target) return '';
+    const attackers = M.tokens.filter(t => t.id !== target.id && (M.isOwner || isMyToken(t)));
+    const head = `<div style="margin-top:10px;border-top:2px dashed var(--ink);padding-top:8px">
+      <div class="map-panel-title">⚔ Ataque mirado</div>`;
+    if (!attackers.length) {
+      return head + `<p class="muted" style="margin:0">Sem token seu pra atacar com ele.
+        Adicione seu personagem ao mapa (ou marque outro token como alvo 🎯).</p></div>`;
+    }
+    const attacker = attackers.find(t => t.id === M.atk.attackerId) ||
+      attackers.find(isMyToken) || attackers[0];
+    M.atk.attackerId = attacker.id;
+    const attacks = sheetAttacks(attacker);
+    let weaponIdx = M.atk.weaponIdx;
+    if (weaponIdx !== 'manual' && !attacks[+weaponIdx]) {
+      weaponIdx = attacks.length ? '0' : 'manual';
+    }
+    M.atk.weaponIdx = weaponIdx;
+    const weapon = weaponIdx === 'manual' ? null : attacks[+weaponIdx];
+    const modes = [['normal', 'Normal'], ['adv', 'Vantagem'], ['dis', 'Desvantagem']]
+      .map(([m, label]) => `<button class="small${M.atk.mode === m ? '' : ' ghost'}"
+        aria-pressed="${M.atk.mode === m}" onclick="mapAtkMode('${m}')">${label}</button>`).join(' ');
+    const manual = weapon ? '' : `
+      <div class="row" style="margin-top:6px;flex-wrap:wrap">
+        <label style="margin:0;flex:2;min-width:130px">Nome
+          <input value="${esc(M.atk.label)}" placeholder="ex.: Espada longa" style="width:100%"
+            oninput="mapAtkField('label',this.value)"></label>
+        <label style="margin:0">Bônus
+          <input type="number" value="${esc(M.atk.bonus)}" placeholder="+5" style="width:70px"
+            oninput="mapAtkField('bonus',this.value)"></label>
+        <label style="margin:0;flex:1;min-width:100px">Dano
+          <input value="${esc(M.atk.damage)}" placeholder="ex.: 1d8+3" style="width:100%"
+            oninput="mapAtkField('damage',this.value)"></label>
+        <label style="margin:0;flex:1;min-width:110px">Tipo
+          <input value="${esc(M.atk.damageType)}" placeholder="ex.: cortante" list="mtDamageTypes" style="width:100%"
+            oninput="mapAtkField('damageType',this.value)"></label>
+        <datalist id="mtDamageTypes">${DAMAGE_TYPES.map(d => `<option value="${d}">`).join('')}</datalist>
+      </div>`;
+    return head + `
+      <p class="muted" style="margin:0">Alvo: <b>${esc(target.name)}</b>${target.id === sel.id ? '' : ' (seu alvo marcado 🎯)'}.
+        O servidor rola, aplica o PV e posta no feed.</p>
+      <div class="row" style="margin-top:6px;flex-wrap:wrap">
+        <label style="margin:0;flex:1;min-width:140px">Atacante
+          <select style="width:100%" onchange="mapAtkAttacker(this.value)">
+            ${attackers.map(t => `<option value="${esc(t.id)}" ${t.id === attacker.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+          </select></label>
+        <label style="margin:0;flex:1;min-width:160px">Arma/ataque
+          <select style="width:100%" onchange="mapAtkWeapon(this.value)">
+            ${attacks.map((a, i) => `<option value="${i}" ${weaponIdx === String(i) ? 'selected' : ''}>${esc(a.name)} ${(+a.bonus || 0) >= 0 ? '+' : ''}${+a.bonus || 0} · ${esc(a.damage || '')}${a.damageType ? ' ' + esc(a.damageType) : ''}</option>`).join('')}
+            <option value="manual" ${weaponIdx === 'manual' ? 'selected' : ''}>✏️ Manual…</option>
+          </select></label>
+      </div>
+      ${weapon ? '' : (attacks.length ? '' :
+        '<p class="muted" style="margin:6px 0 0">Sem ataques da ficha deste token aqui — preencha no manual.</p>')}
+      ${manual}
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">${modes}
+        <button class="small" onclick="mapAttack()" ${M.atk.busy ? 'disabled' : ''}>
+          ${M.atk.busy ? 'Rolando…' : '⚔ Atacar ' + esc(target.name)}</button>
+      </div>
+      ${attackResultHtml()}
+    </div>`;
+  }
   function templateAt(w) {
     for (let i = M.templates.length - 1; i >= 0; i--) {
       if (pointInTemplate(M.templates[i], w, M.grid.cell, 12 / M.view.scale)) return M.templates[i];
@@ -1168,6 +1442,16 @@
           <label style="margin:0"><input type="checkbox" id="mgOn" style="width:auto" ${M.grid.on ? 'checked' : ''} ${M.isOwner ? '' : 'disabled'}> grade</label>
           <label style="margin:0"><input type="checkbox" id="mgSnap" style="width:auto" ${M.snap ? 'checked' : ''}> encaixar na grade</label>
         </div>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap">
+          ${M.isOwner
+            ? `<button class="small${M.dynamicLight ? '' : ' ghost'}" aria-pressed="${M.dynamicLight}"
+                onclick="mapToggleDynamicLight()">💡 Iluminação dinâmica: ${M.dynamicLight ? 'ligada' : 'desligada'}</button>
+               <span class="muted">jogador só enxerga na visão do token dele + luzes do mapa; você vê tudo com véu leve.
+               Defina visão/luz no painel de cada token (ex.: visão 12, tocha luz 6) antes de ligar.</span>`
+            : `<span class="muted">💡 Iluminação dinâmica ${M.dynamicLight
+                ? 'ligada — você enxerga na visão do seu token e nas luzes do mapa'
+                : 'desligada'} (quem liga é o mestre).</span>`}
+        </div>
         ${M.isOwner ? `<div class="row" style="margin-top:8px">
           <label class="btnlike" style="cursor:pointer;margin:0">🖼 ${M.image ? 'Trocar' : 'Importar'} imagem do mapa<input id="mgFile" type="file" accept="image/*" class="hidden"></label>
           ${M.image ? '<button class="small ghost" onclick="mapRemoveImage()">Remover imagem</button>' : ''}
@@ -1223,6 +1507,7 @@
           <label style="margin:0">PV <input id="mtEditHp" type="number" value="${sel.hp == null ? '' : sel.hp}" style="width:64px"> /
           <input id="mtEditHpMax" type="number" value="${sel.hpMax == null ? '' : sel.hpMax}" style="width:64px"></label>
         </div>
+        ${visionDefenseHtml(sel)}
         <div class="row" style="margin-top:8px">${colorSwatches(sel.color, 'mapTokenColor')}
           <button class="small" onclick="mapOpenTokenSheet('${sel.id}')">📋 Abrir ficha</button>
           ${window.presentButtonHtml && sel.charId &&
@@ -1240,6 +1525,7 @@
           <button class="small ghost" onclick="mapToggleTokenFlag('hidden')">${sel.hidden ? 'Mostrar' : 'Esconder'}</button>` : ''}
           <button class="small ghost" onclick="mapDeleteToken()">Apagar</button></div>
         ${conditionChipsHtml(sel)}
+        ${attackHtml(sel)}
         ${M.isOwner && sel.monsterEn ? `<div class="row" style="margin-top:8px">
           <label class="btnlike small" style="cursor:pointer;margin:0">🖼 ${sel.imageId ? 'Trocar imagem do monstro' : 'Enviar imagem do monstro'}<input type="file" accept="image/*" class="hidden" onchange="mapMonsterImage('${sel.id}', this)"></label>
           ${sel.imageId ? `<button class="small ghost" onclick="mapMonsterImageRemove('${sel.id}')">Remover imagem</button>` : ''}
@@ -1324,7 +1610,11 @@
     const token = {
       id: uid('t'), name: ch.name, x: p.x, y: p.y, size: 1,
       color: COLORS[Math.abs(charId) % COLORS.length], charId,
-      hp: ch.hpCurrent, hpMax: ch.hpMax, hidden: false, locked: false
+      hp: ch.hpCurrent, hpMax: ch.hpMax, hidden: false, locked: false,
+      // Visão padrão generosa pra iluminação dinâmica não nascer cega;
+      // ajusta no painel do token (0 = sem visão própria).
+      vision: 12, light: 0, ac: null,
+      resistances: [], vulnerabilities: [], immunities: []
     };
     M.tokens.push(token); M.selectedId = token.id; M.panel = '';
     queueOp({ type: 'token.add', token });
@@ -1337,7 +1627,9 @@
     const p = snapPos(centerWorld(), size);
     const token = {
       id: uid('t'), name, x: p.x, y: p.y, size, color: M.color, charId: null,
-      hp: hp === '' ? null : +hp, hpMax: hp === '' ? null : +hp, hidden: false, locked: false
+      hp: hp === '' ? null : +hp, hpMax: hp === '' ? null : +hp, hidden: false, locked: false,
+      vision: 0, light: 0, ac: null,
+      resistances: [], vulnerabilities: [], immunities: []
     };
     M.tokens.push(token); M.selectedId = token.id; M.panel = '';
     queueOp({ type: 'token.add', token });
@@ -1360,9 +1652,92 @@
       size: +document.getElementById('mtEditSize').value || 1,
       hp: hp === '' ? null : +hp, hpMax: hpMax === '' ? null : +hpMax
     };
+    // Visão/luz/defesa (só existem no painel de quem pode editar).
+    const visionEl = document.getElementById('mtVision');
+    if (visionEl) {
+      const ac = document.getElementById('mtAc').value;
+      patch.vision = clamp(parseFloat(visionEl.value) || 0, 0, 60);
+      patch.light = clamp(parseFloat(document.getElementById('mtLight').value) || 0, 0, 60);
+      patch.ac = ac === '' ? null : clamp(Math.round(+ac) || 0, 0, 40);
+      patch.resistances = parseDamageTypes(document.getElementById('mtRes').value);
+      patch.vulnerabilities = parseDamageTypes(document.getElementById('mtVul').value);
+      patch.immunities = parseDamageTypes(document.getElementById('mtImm').value);
+    }
     Object.assign(t, patch);
     queueOp({ type: 'token.update', id: t.id, patch });
     renderPanel(); requestDraw();
+  };
+  // ---------- iluminação dinâmica: liga/desliga (só mestre) ----------
+  window.mapToggleDynamicLight = () => {
+    if (!M.isOwner) return;
+    M.dynamicLight = !M.dynamicLight;
+    queueOp({ type: 'light.set', on: M.dynamicLight });
+    setStatus(M.dynamicLight
+      ? '💡 iluminação dinâmica ligada — jogador só vê visão + luzes'
+      : '💡 iluminação dinâmica desligada');
+    updateChannels({});
+    renderPanel(); requestDraw();
+  };
+  // ---------- ataque mirado ----------
+  window.mapAtkAttacker = id => {
+    M.atk.attackerId = id; M.atk.weaponIdx = ''; M.atk.result = null; M.atk.error = '';
+    renderPanel();
+  };
+  window.mapAtkWeapon = v => { M.atk.weaponIdx = v; renderPanel(); };
+  window.mapAtkMode = m => {
+    if (['normal', 'adv', 'dis'].includes(m)) M.atk.mode = m;
+    renderPanel();
+  };
+  window.mapAtkField = (field, value) => {
+    if (['label', 'bonus', 'damage', 'damageType'].includes(field)) M.atk[field] = value;
+  };
+  window.mapAttack = async () => {
+    if (M.atk.busy) return;
+    const sel = M.tokens.find(t => t.id === M.selectedId);
+    const target = attackTarget(sel);
+    const attacker = M.tokens.find(t => t.id === M.atk.attackerId);
+    if (!target || !attacker || attacker.id === target.id) {
+      M.atk.error = 'Escolha um atacante diferente do alvo.';
+      renderPanel(); return;
+    }
+    const attacks = sheetAttacks(attacker);
+    const weapon = M.atk.weaponIdx === 'manual' ? null : attacks[+M.atk.weaponIdx];
+    const label = (weapon ? weapon.name : M.atk.label || '').trim() || 'Ataque';
+    const attackBonus = weapon ? (+weapon.bonus || 0)
+      : (parseInt(M.atk.bonus, 10) || 0);
+    const damageExpr = (weapon ? weapon.damage : M.atk.damage || '').trim();
+    const damageType = (weapon ? weapon.damageType : M.atk.damageType || '')
+      .trim().toLowerCase();
+    if (!damageExpr) {
+      M.atk.error = 'Preencha o dano (ex.: 1d8+3) antes de atacar.';
+      renderPanel(); return;
+    }
+    M.atk.busy = true; M.atk.error = ''; M.atk.result = null;
+    renderPanel();
+    try {
+      const r = await api('/api/combat/attack', {
+        campaignId: M.campaignId, channelId: M.channelId,
+        attackerTokenId: attacker.id, targetTokenId: target.id,
+        label, attackBonus, damageExpr, damageType, mode: M.atk.mode
+      });
+      M.atk.result = Object.assign({}, r, {
+        attackerName: attacker.name, targetName: target.name, label });
+      const tt = M.tokens.find(t => t.id === target.id);
+      if (tt && r.targetHp != null) {
+        tt.hp = r.targetHp;
+        if (r.targetHpMax != null) tt.hpMax = r.targetHpMax;
+      }
+      setStatus(r.crit ? '💥 crítico em ' + target.name
+        : r.hit ? '✅ acertou ' + target.name + ' (' + r.damage + ' de dano)'
+        : '❌ errou ' + target.name);
+      if (window.RollHistory && window.RollHistory.refresh) window.RollHistory.refresh();
+      poll(true); // realinha PV/versão com o servidor (resultado fica no painel)
+    } catch (e) {
+      M.atk.error = e.message || 'Não consegui rolar o ataque.';
+    } finally {
+      M.atk.busy = false;
+      renderPanel(); requestDraw();
+    }
   };
   window.mapToggleTokenFlag = flag => {
     const t = M.tokens.find(x => x.id === M.selectedId);

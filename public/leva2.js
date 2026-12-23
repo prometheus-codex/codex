@@ -577,7 +577,14 @@
       }
     } catch (e) { /* tenta no próximo ciclo */ }
   }
-  setInterval(function () { if (!document.hidden) pollLive(); }, 4000);
+  window.addEventListener('codex-rt-campaign', function () { pollLive(); });
+  var liveTick = 0;
+  setInterval(function () {
+    if (document.hidden) return;
+    liveTick++;
+    if (window.CodexRealtime && CodexRealtime.connected() && liveTick % 8) return;
+    pollLive();
+  }, 4000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) pollLive(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pollLive);
   else pollLive();

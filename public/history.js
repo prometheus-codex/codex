@@ -329,5 +329,15 @@
   };
   build();
   refresh(true);
-  setInterval(function () { if (!document.hidden) refresh(false); }, 2500);
+  // Tempo real (Leva 3): rolagem/chat novo chega por SSE e atualiza na
+  // hora; o poll vira reserva lenta (~30s) enquanto o SSE está vivo.
+  window.addEventListener('codex-rt-roll', function () { refresh(false); });
+  window.addEventListener('codex-rt-chat', function () { refresh(false); });
+  var pollTick = 0;
+  setInterval(function () {
+    if (document.hidden) return;
+    pollTick++;
+    if (window.CodexRealtime && CodexRealtime.connected() && pollTick % 12) return;
+    refresh(false);
+  }, 2500);
 })();
