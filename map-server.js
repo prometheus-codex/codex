@@ -30,6 +30,7 @@ function defaultChannel(name) {
   return {
     id: 'ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     name: str(name, 60) || 'Mapa principal',
+    hidden: false, // canal oculto: cenário em preparo, só o mestre vê
     version: 1, imageVersion: 0, updatedAt: Date.now(),
     grid: { cell: 70, on: true },
     tokens: [], fog: [], strokes: [], texts: [], pings: [],
@@ -39,6 +40,7 @@ function defaultChannel(name) {
 function normalizeChannel(ch) {
   ch.id = id(ch.id) || defaultChannel().id;
   ch.name = str(ch.name, 60) || 'Mapa';
+  ch.hidden = !!ch.hidden;
   ch.version = num(ch.version, 1, 1, 1e9);
   ch.imageVersion = num(ch.imageVersion, 0, 0, 1e9);
   ch.grid = ch.grid && typeof ch.grid === 'object' ? ch.grid : { cell: 70, on: true };
@@ -94,21 +96,38 @@ function getChannel(campaign, channelId) {
   return channels.find(c => c.id === id(channelId)) ||
     channels.find(c => c.id === campaign.activeChannelId) || channels[0];
 }
-function channelList(campaign) {
-  return ensureChannels(campaign).map(c => ({ id: c.id, name: c.name, hasImage: !!(c.image || c.legacyImageDataUrl) }));
+// Lista de canais: jogador só vê canal liberado (não oculto); o mestre
+// vê todos, com a marca de oculto pra preparar cenário com antecedência.
+function channelList(campaign, user) {
+  const owner = user ? isOwner(campaign, user) : true;
+  return ensureChannels(campaign)
+    .filter(c => owner || !c.hidden)
+    .map(c => ({ id: c.id, name: c.name, hidden: !!c.hidden,
+      hasImage: !!(c.image || c.legacyImageDataUrl) }));
+}
+// Canal que um usuário pode abrir: jogador nunca abre canal oculto —
+// cai no canal ativo liberado.
+function visibleChannel(campaign, user, channelId) {
+  const channels = ensureChannels(campaign);
+  const owner = isOwner(campaign, user);
+  const wanted = channels.find(c => c.id === id(channelId));
+  if (wanted && (owner || !wanted.hidden)) return wanted;
+  const active = channels.find(c => c.id === campaign.activeChannelId);
+  if (active && (owner || !active.hidden)) return active;
+  return channels.find(c => owner || !c.hidden) || channels[0];
 }
 // CRUD de canais (dono/admin). Retorna {channel?/removedImageId?} ou {error,code}.
 function channelAction(campaign, user, action, channelId, name) {
   ensureChannels(campaign);
-  if (!isOwner(campaign, user)) return { error: 'Só o mestre/admin mexe nos canais do mapa.', code: 403 };
+  if (!isOwner(campaign, user)) return { error: 'Só o mestre da mesa mexe nos canais do mapa.', code: 403 };
   const touch = () => { campaign.channelsVersion++; };
   if (action === 'create') {
     if (campaign.mapChannels.length >= LIMITS.channels) return { error: 'Limite de ' + LIMITS.channels + ' canais por campanha.', code: 400 };
     const ch = defaultChannel(str(name, 60).trim() || ('Canal ' + (campaign.mapChannels.length + 1)));
+    ch.hidden = true; // nasce oculto: mestre prepara e libera quando quiser
     campaign.mapChannels.push(ch);
-    campaign.activeChannelId = ch.id; // canal novo já vira o ativo (grupo segue)
     touch();
-    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign, user) };
   }
   const ch = campaign.mapChannels.find(c => c.id === id(channelId));
   if (!ch) return { error: 'Canal não encontrado.', code: 404 };
@@ -116,11 +135,20 @@ function channelAction(campaign, user, action, channelId, name) {
     const n = str(name, 60).trim();
     if (!n) return { error: 'Nome do canal obrigatório.', code: 400 };
     ch.name = n; touch();
-    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign, user) };
   }
   if (action === 'activate') {
-    campaign.activeChannelId = ch.id; touch();
-    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+    campaign.activeChannelId = ch.id;
+    ch.hidden = false; // ativar = liberar pro grupo
+    touch();
+    return { channel: { id: ch.id, name: ch.name }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign, user) };
+  }
+  if (action === 'hide' || action === 'show') {
+    if (action === 'hide' && campaign.activeChannelId === ch.id) {
+      return { error: 'Este é o canal ativo do grupo. Ative outro antes de ocultar.', code: 400 };
+    }
+    ch.hidden = action === 'hide'; touch();
+    return { channel: { id: ch.id, name: ch.name, hidden: ch.hidden }, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign, user) };
   }
   if (action === 'delete') {
     if (campaign.mapChannels.length <= 1) return { error: 'A campanha precisa de pelo menos um canal.', code: 400 };
@@ -128,7 +156,7 @@ function channelAction(campaign, user, action, channelId, name) {
     campaign.mapChannels = campaign.mapChannels.filter(c => c.id !== ch.id);
     if (campaign.activeChannelId === ch.id) campaign.activeChannelId = campaign.mapChannels[0].id;
     touch();
-    return { removedImageId, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+    return { removedImageId, activeChannelId: campaign.activeChannelId, channelsVersion: campaign.channelsVersion, channels: channelList(campaign, user) };
   }
   return { error: 'Ação de canal desconhecida.', code: 400 };
 }
@@ -164,6 +192,7 @@ function sanitizeToken(t, user, existing) {
     ownerId: base.ownerId || user.id,
     hp: t.hp == null && base.hp == null ? null : num(t.hp != null ? t.hp : base.hp, 0, -999, 9999),
     hpMax: t.hpMax == null && base.hpMax == null ? null : num(t.hpMax != null ? t.hpMax : base.hpMax, 0, 0, 9999),
+    icon: str(t.icon != null ? t.icon : base.icon, 8),
     hidden: t.hidden != null ? !!t.hidden : !!base.hidden,
     locked: t.locked != null ? !!t.locked : !!base.locked
   };
@@ -204,6 +233,9 @@ function sanitizeStroke(s, user) {
 function applyOps(campaign, user, ops, characters, channelId) {
   const m = getChannel(campaign, channelId);
   const owner = isOwner(campaign, user);
+  if (m.hidden && !owner) {
+    return { applied: 0, rejected: ['canal oculto do mestre'], version: m.version, channelId: m.id };
+  }
   let applied = 0;
   const rejected = [];
   for (const op of (Array.isArray(ops) ? ops : []).slice(0, LIMITS.opsPerRequest)) {
@@ -322,7 +354,7 @@ function applyOps(campaign, user, ops, characters, channelId) {
 // Retorna também a referência anterior para o servidor limpar o órfão.
 function setImageRef(campaign, user, channelId, imageRef) {
   const ch = getChannel(campaign, channelId);
-  if (!isOwner(campaign, user)) return { error: 'Só o mestre/admin troca a imagem do mapa.', code: 403 };
+  if (!isOwner(campaign, user)) return { error: 'Só o mestre da mesa troca a imagem do mapa.', code: 403 };
   const previousImageId = ch.image ? ch.image.id : null;
   ch.image = imageRef ? normalizeChannel({ image: imageRef }).image : null;
   delete ch.legacyImageDataUrl;
@@ -340,12 +372,12 @@ function setImageRef(campaign, user, channelId, imageRef) {
 // leve), mas canal ativo/lista sempre acompanham para o cliente seguir o
 // mestre quando ele troca de canal.
 function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
-  const ch = getChannel(campaign, channelId);
+  const ch = visibleChannel(campaign, user, channelId);
   const owner = isOwner(campaign, user);
   const base = { version: ch.version, imageVersion: ch.imageVersion, isOwner: owner,
-    channelId: ch.id, channelName: ch.name,
+    channelId: ch.id, channelName: ch.name, channelHidden: !!ch.hidden,
     activeChannelId: campaign.activeChannelId,
-    channelsVersion: campaign.channelsVersion, channels: channelList(campaign) };
+    channelsVersion: campaign.channelsVersion, channels: channelList(campaign, user) };
   if (since != null && Number(since) === ch.version &&
       Number(clientChannelsVersion) === campaign.channelsVersion) {
     return Object.assign(base, { unchanged: true });
@@ -359,4 +391,4 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
   });
 }
 
-module.exports = { LIMITS, ensureChannels, getChannel, channelList, channelAction, ensureCode, isOwner, canAccess, applyOps, setImageRef, publicMap };
+module.exports = { LIMITS, ensureChannels, getChannel, visibleChannel, channelList, channelAction, ensureCode, isOwner, canAccess, applyOps, setImageRef, publicMap };
