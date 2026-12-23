@@ -151,7 +151,9 @@
            </div>
            ${d.bgMode==='2-1' && bg ? `<div class="row"><label>+2 em <select onchange="Wizard.pick('bgPlus2',this.value)" style="width:auto">${bg.abs.map(k=>`<option value="${k}" ${d.bgPlus2===k?'selected':''}>${R.AB_PT[k]}</option>`).join('')}</select></label>
              <label>+1 em <select onchange="Wizard.pick('bgPlus1',this.value)" style="width:auto">${bg.abs.filter(k=>k!==d.bgPlus2).map(k=>`<option value="${k}" ${d.bgPlus1===k?'selected':''}>${R.AB_PT[k]}</option>`).join('')}</select></label></div>`:''}
-           ${sp && sp.extraFeat ? `<h3>Talento de origem extra (Humano)</h3><div class="row">${['Alerta','Sortudo','Habilidoso','Iniciado em Magia','Duro na Queda','Curandeiro'].map(f=>`<button class="small${(d.featChoice||'Alerta')===f?'':' ghost'}" onclick="Wizard.pick('featChoice','${f}')">${f}</button>`).join('')}</div>`:''}`;
+           ${bg ? (()=>{ const fi = (typeof featEffectFor==='function') ? featEffectFor(bg.feat) : null;
+             return fi ? `<p class="muted">Talento do antecedente — <b>${esc(fi.pt)}</b>: ${esc(fi.desc)}</p>` : ''; })() : ''}
+           ${sp && sp.extraFeat ? `<h3>Talento de origem extra (Humano)</h3><div class="feat-scroll">${(typeof FEATS!=='undefined'?FEATS:[]).filter(([pt,en,cat])=>cat==='Origem').map(([pt,en,cat,desc])=>`<button type="button" class="wiz-card wide lu-feat${(d.featChoice||'Alerta')===pt?' on':''}" onclick="Wizard.pick('featChoice','${esc(pt).replace(/'/g,"\\'")}')"><b>${esc(pt)}</b><span>${esc(desc)}</span></button>`).join('')}</div>`:''}`;
       case 2: return `<h3>Qual é a sua vocação?</h3>
         <div class="row"><label>Nível inicial <input type="number" min="1" max="20" value="${d.level}" style="width:80px" onchange="Wizard.pick('level',Math.max(1,Math.min(20,+this.value||1)))"></label></div>`
         + cardGrid(Object.keys(R.CLASSES), s=>s===d.className, s=>`Wizard.pick('className','${s}')`,
