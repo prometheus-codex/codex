@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v29';
+const CACHE_VERSION = 'codex-v30';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -33,7 +33,11 @@ const PRECACHE = [
   '/social.js',
   '/call.js',
   '/leva3.js',
+  '/t20-gm.js',
+  '/t20-homebrew.js',
   '/tormenta.js'
+  // t20-data.js (biblioteca T20) fora do precache, igual libdata-*:
+  // entra no cache quando o modo Tormenta 20 é usado.
   // libdata-*.js e class-details.js NÃO entram no precache: são
   // ~390 KB que só quem abre a Biblioteca/Escudo usa. Eles entram
   // no cache em tempo de uso (cache-first abaixo), então cada
