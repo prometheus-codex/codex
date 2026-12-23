@@ -788,7 +788,7 @@
       fitView(); requestDraw();
     } catch (e) { setStatus(e.message); }
     clearInterval(M.pollTimer);
-    M.pollTimer = setInterval(() => poll(false), 2500);
+    M.pollTimer = setInterval(() => { if (!document.hidden) poll(false); }, 2500);
   }
   function closeMap() {
     if (!overlay) return;
