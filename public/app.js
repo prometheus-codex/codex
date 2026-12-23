@@ -361,6 +361,25 @@ async function showApp() {
   await refresh();
   startMembershipPoll();
   if (window.SocialPanel) SocialPanel.start();
+  // Voltou do vínculo com o Discord (?discord=ok/erro/falta-config):
+  // avisa, abre a aba Conversas no perfil e limpa a URL.
+  const discordBack = new URLSearchParams(location.search).get('discord');
+  if (discordBack) {
+    const msg = new URLSearchParams(location.search).get('msg');
+    const semFoto = new URLSearchParams(location.search).get('foto') === '0';
+    history.replaceState(null, '', location.pathname);
+    const tabBtn = document.querySelector('.tabs button[data-tab="social"]');
+    if (tabBtn) tabBtn.click();
+    if (discordBack === 'ok') {
+      campToast('🎮 Discord vinculado! ' + (semFoto
+        ? 'O nome foi importado, mas a foto não veio — envie uma pelo perfil se quiser.'
+        : 'Foto e nome importados pro seu perfil.'));
+    } else if (discordBack === 'falta-config') {
+      campToast('🎮 O vínculo com o Discord ainda não está configurado no servidor. Veja no seu perfil o que falta.');
+    } else {
+      campToast('🎮 ' + (msg || 'Não consegui vincular o Discord. Tente de novo pelo perfil.'));
+    }
+  }
   const waiting = pendingTotal(campaigns);
   if (waiting) campToast('🔔 Você tem ' + waiting +
     ' pedido(s) de entrada aguardando na sua mesa. Abra a campanha e veja em Jogadores da mesa.');
@@ -1885,6 +1904,7 @@ window.renderAdminUsers = () => {
       <button type="button" class="admin-folder-head" aria-expanded="${open}"
         onclick="adminToggleFolder(${u.id})" title="Abrir/fechar a pasta desta conta">
         <span class="admin-folder-icon" aria-hidden="true">${open ? '📂' : '📁'}</span>
+        ${u.profile && window.avatarFrameHtml ? window.avatarFrameHtml(u.profile, 'soc-avatar-mini') : ''}
         <span class="admin-folder-name">${esc(u.username)}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</span>
         <span data-presence="${u.id}">${presenceHtml(u)}</span>
         <span class="admin-folder-counts">${u.characters.length} ficha(s) · ${campCount} campanha(s)</span>
