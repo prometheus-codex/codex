@@ -1,12 +1,21 @@
 // CODEX — criação guiada dinâmica: tudo escolhido passo a passo, prévia ao vivo.
+// Homebrews do próprio usuário (e os compartilhados com ele via
+// campanha, que /api/homebrew já filtra) aparecem como opções 🧪 nos
+// passos de espécie, classe, magias, equipamento e talentos.
 (function () {
   const R = RULES;
   const STANDARD = [15, 14, 13, 12, 10, 8];
   const POINT_COST = { 8:0, 9:1, 10:2, 11:3, 12:4, 13:5, 14:7, 15:9 };
+  const AB_BY_PT = { 'Força':'str', 'Destreza':'dex', 'Constituição':'con',
+    'Inteligência':'int', 'Sabedoria':'wis', 'Carisma':'cha' };
+  const CASTER_LABEL = { none:'não conjurador', full:'conjurador completo',
+    half:'meio conjurador', third:'terço conjurador', pact:'magia de pacto' };
   let d = null, step = 0, npcCampaignId = null;
+  let hbItems = [], hbLoaded = false, hbErr = '';
 
   function fresh() {
     return { name:'', species:'Humano', lineage:'', background:'Guarda', className:'Guerreiro', subclass:'',
+      speciesHbId:null, classHbId:null, hbSpellIds:[], hbItemIds:[],
       level:1, alignment:'Neutro e Bom', portrait:'',
       method:'padrao', base:{str:15,dex:14,con:13,int:12,wis:10,cha:8}, rolled:[],
       bgMode:'2-1', bgPlus2:'str', bgPlus1:'con',
@@ -14,6 +23,47 @@
       cantrips:[], spells:[], spellSearch:'',
       classEquip:0, bgEquip:'itens', armor:'', shield:false, weapons:[], gold:0,
       featChoice:'', choices:{}, asiPicks:{}, featSearch:'' };
+  }
+  // ---------- homebrew (Oficina) ----------
+  const hbOf = kind => hbItems.filter(i => i.kind === kind);
+  const hbById = id => hbItems.find(i => String(i.id) === String(id)) || null;
+  const hbSpecies = () => d && d.speciesHbId != null ? hbById(d.speciesHbId) : null;
+  const hbClass = () => d && d.classHbId != null ? hbById(d.classHbId) : null;
+  const hbOwner = it => it.mine ? 'meu homebrew' : 'homebrew de ' + (it.ownerName || 'outro jogador');
+  function speciesDef() {
+    const hb = hbSpecies();
+    if (!hb) return R.SPECIES[d.species];
+    const data = hb.data || {};
+    return { speed: data.speed || '9 m', lineages: [],
+      traits: String(data.traits || '').split('\n').map(s => s.trim()).filter(Boolean),
+      homebrew: hb };
+  }
+  function classDef() {
+    const hb = hbClass();
+    if (!hb) return R.CLASSES[d.className];
+    const data = hb.data || {};
+    const abKey = AB_BY_PT[data.ability] || 'cha';
+    const caster = ['full','half','third','pact'].includes(data.caster) ? data.caster : null;
+    return { die: [6,8,10,12].includes(+data.hitDie) ? +data.hitDie : 8,
+      saves: [...new Set([abKey, 'con'])], skills: 2, skillList: null,
+      armor: 'leve', weapons: 'simples',
+      cast: caster ? { ab: abKey, type: caster } : null,
+      cantrips: l => !caster ? 0 : (caster === 'half' || caster === 'third') ? (l >= 3 ? 2 : 0)
+        : (l >= 10 ? 4 : l >= 4 ? 3 : 2),
+      prepared: (l, c) => !caster ? 0
+        : caster === 'half' ? [2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12][l-1]
+        : caster === 'pact' ? [2,3,4,5,6,7,8,9,10,10,11,11,12,12,13,13,14,14,15,15][l-1]
+        : caster === 'third' ? (l < 3 ? 0 : Math.max(1, Math.floor((l + 2) / 3) + 1))
+        : Math.max(1, l + R.mod(c.abilities[abKey])),
+      features: ['Classe homebrew'], resources: () => [],
+      equip: [['Mochila de explorador'], ['50 PO']], homebrew: hb };
+  }
+  const hbSpellCount = level0 => d.hbSpellIds
+    .map(hbById).filter(it => it && ((+(it.data || {}).level || 0) === 0) === level0).length;
+  function hbSectionTitle(label) {
+    if (!hbLoaded) return `<h3>🧪 ${label} homebrew</h3><p class="muted">Carregando seus homebrews da Oficina...</p>`;
+    if (hbErr) return `<h3>🧪 ${label} homebrew</h3><p class="muted">Não consegui carregar os homebrews (${esc(hbErr)}).</p>`;
+    return '';
   }
   function finalAbilities() {
     const bg = R.BACKGROUNDS[d.background];
@@ -34,7 +84,8 @@
     const ab = finalAbilities(); d.asiPicks = keep; return ab;
   }
   function draftChar() {
-    const cls = R.CLASSES[d.className], bg = R.BACKGROUNDS[d.background], sp = R.SPECIES[d.species];
+    const cls = classDef(), bg = R.BACKGROUNDS[d.background], sp = speciesDef();
+    const hbSp = hbSpecies(), hbCls = hbClass();
     const abilities = baseAbilities();
     const skills = {};
     [...(bg ? bg.skills : []), ...d.classSkills, ...(d.extraSkill ? [d.extraSkill] : [])]
@@ -52,6 +103,30 @@
       spells: [...d.cantrips.map(n=>({name:n,level:0,prepared:true})),
                ...d.spells.map(n=>{const s=R.SPELLS.find(x=>x.name===n);return{name:n,level:s?s.level:1,prepared:true};})],
       attacks: [], inventory: [], conditions: [], resourceState: {}, featState: {} };
+    // Magias homebrew escolhidas entram igual ao ＋ ficha da Oficina.
+    d.hbSpellIds.map(hbById).filter(Boolean).forEach(it => {
+      if (c.spells.some(s => s.name.toLowerCase() === it.name.toLowerCase())) return;
+      const data = it.data || {};
+      c.spells.push({ id:'hb' + it.id, name: it.name,
+        level: Math.max(0, Math.min(9, +data.level || 0)), prepared: true, homebrew: true,
+        school: data.school || '', damage: data.damage || '', description: it.description || '' });
+    });
+    if (hbCls) {
+      // Classe homebrew mora em classes[0] com conjuração/dado/atributo
+      // pro servidor e pra ficha calcularem espaços, PV e ataque de magia.
+      const data = hbCls.data || {};
+      c.classes = [{ name: d.className, level: d.level,
+        subclass: d.level >= 3 ? d.subclass : '',
+        caster: ['full','half','third','pact'].includes(data.caster) ? data.caster : 'none',
+        hitDie: cls.die, ability: AB_BY_PT[data.ability] || 'cha' }];
+    }
+    if (hbSp) {
+      const data = hbSp.data || {};
+      c.speciesHomebrew = { name: hbSp.name, size: data.size || '',
+        speed: data.speed || c.speed || '', darkvision: data.darkvision || '',
+        lineage: data.lineage || '', traits: data.traits || '',
+        description: hbSp.description || '' };
+    }
     // Características automáticas de todos os níveis + escolhas (subclasse,
     // estilo, invocações, manobras, maestria, talentos/Aumentos de Atributo)
     for (let l = 1; l <= d.level; l++) {
@@ -74,26 +149,60 @@
     d.weapons.forEach(w => { if (!inv.some(i=>i.name===w)) inv.push({id:'i'+Math.random().toString(36).slice(2,8),name:w,qty:1}); });
     if (d.armor && d.armor !== 'Nenhuma' && !inv.some(i=>i.name.includes(d.armor))) inv.push({id:'i'+Math.random().toString(36).slice(2,8),name:'Armadura: '+d.armor,qty:1});
     if (d.shield && !inv.some(i=>i.name==='Escudo')) inv.push({id:'i'+Math.random().toString(36).slice(2,8),name:'Escudo',qty:1});
+    // Itens homebrew escolhidos entram igual ao ＋ ficha da Oficina.
+    d.hbItemIds.map(hbById).filter(Boolean).forEach(it => {
+      if (inv.some(i => i.name.toLowerCase() === it.name.toLowerCase())) return;
+      const data = it.data || {};
+      inv.push({ id:'hb' + it.id, name: it.name, qty: 1,
+        weightKg: Math.max(0, +data.weightKg || 0), price: data.price || '',
+        homebrew: true, description: it.description || '' });
+    });
     c.inventory = inv;
-    const det = PROGRESSION.SPECIES_DETAIL[d.species];
-    const speciesLines = det ? det.traits.map(([n, t]) => n + ': ' + t) : (sp ? sp.traits : []);
-    const linDet = det && d.lineage ? det.lineages[d.lineage] : null;
-    if (linDet) linDet.traits.forEach(([n, t]) => speciesLines.push(n + ' (' + d.lineage + '): ' + t));
-    c.features = [...speciesLines, c.features].filter(Boolean).join('\n');
+    let speciesLines;
+    if (hbSp) {
+      const data = hbSp.data || {};
+      speciesLines = ['[Espécie homebrew]\n🧝 ' + hbSp.name +
+        (data.lineage ? ' (' + data.lineage + ')' : '') +
+        (data.size ? ' · tamanho ' + data.size : '') +
+        (data.speed ? ' · deslocamento ' + data.speed : '') +
+        (data.darkvision ? ' · visão no escuro ' + data.darkvision : '') +
+        (data.traits ? '\nTraços: ' + data.traits : '') +
+        (hbSp.description ? '\n' + hbSp.description : '') +
+        '\n[/Espécie homebrew]'];
+    } else {
+      const det = PROGRESSION.SPECIES_DETAIL[d.species];
+      speciesLines = det ? det.traits.map(([n, t]) => n + ': ' + t) : (sp ? sp.traits : []);
+      const linDet = det && d.lineage ? det.lineages[d.lineage] : null;
+      if (linDet) linDet.traits.forEach(([n, t]) => speciesLines.push(n + ' (' + d.lineage + '): ' + t));
+    }
+    const hbLines = [];
+    if (hbCls) hbLines.push('🧬 Classe homebrew — ' + hbCls.name +
+      (hbCls.description ? ': ' + hbCls.description : ''));
+    hbOf('feat').forEach(it => {
+      if ((c.feats || []).includes(it.name)) {
+        const data = it.data || {};
+        hbLines.push('🧪 Talento homebrew — ' + it.name +
+          (data.prerequisite ? ' (pré-requisito: ' + data.prerequisite + ')' : '') +
+          (it.description ? ': ' + it.description : ''));
+      }
+    });
+    c.features = [...speciesLines, ...hbLines, c.features].filter(Boolean).join('\n');
     c.notes = [d.lineage?('Linhagem: '+d.lineage):'', bg?('Ferramenta do antecedente: '+bg.tool):''].filter(Boolean).join('\n');
     return c;
   }
   function problems() {
-    const p = [], cls = R.CLASSES[d.className], sp = R.SPECIES[d.species];
+    const p = [], cls = classDef(), sp = speciesDef();
     if (!d.name.trim()) p.push('dê um nome ao personagem');
     if (sp && sp.lineages.length && !d.lineage) p.push('escolha a linhagem da espécie');
     if (cls && d.classSkills.length < cls.skills) p.push(`escolha ${cls.skills} perícias da classe (${d.classSkills.length}/${cls.skills})`);
     if (sp && sp.extraSkill && !d.extraSkill) p.push('escolha a perícia extra do Humano');
-    if (d.level >= 3 && !d.subclass) p.push('escolha a subclasse (3º nível)');
+    if (d.level >= 3 && !d.subclass && !hbClass()) p.push('escolha a subclasse (3º nível)');
     if (cls && cls.cast) {
       const nc = cls.cantrips(d.level), np = cls.prepared(d.level, draftChar());
-      if (d.cantrips.length < nc) p.push(`escolha ${nc} truques (${d.cantrips.length}/${nc})`);
-      if (np > 0 && d.spells.length < Math.min(np, 1)) p.push('escolha ao menos uma magia preparada');
+      const haveCantrips = d.cantrips.length + hbSpellCount(true);
+      const haveSpells = d.spells.length + hbSpellCount(false);
+      if (haveCantrips < nc) p.push(`escolha ${nc} truques (${haveCantrips}/${nc})`);
+      if (np > 0 && haveSpells < Math.min(np, 1)) p.push('escolha ao menos uma magia preparada');
     }
     if (d.method === 'compra') {
       const spent = Object.values(d.base).reduce((a,v)=>a+(POINT_COST[v]??99),0);
@@ -119,22 +228,37 @@
       <button type="button" class="wiz-card${selected(it)?' on':''}" onclick="${onclick(it)}">${render(it)}</button>`).join('')}</div>`;
   }
   function stepHtml() {
-    const cls = R.CLASSES[d.className], bg = R.BACKGROUNDS[d.background], sp = R.SPECIES[d.species];
+    const cls = classDef(), bg = R.BACKGROUNDS[d.background], sp = speciesDef();
     switch (step) {
       case 0: {
+        const hbSp = hbSpecies();
         const det = PROGRESSION.SPECIES_DETAIL[d.species] || {};
         const linDet = det.lineages && d.lineage ? det.lineages[d.lineage] : null;
-        return `<h3>Quem você é?</h3>` + cardGrid(Object.keys(R.SPECIES), s=>s===d.species,
+        const hbList = hbOf('species');
+        return `<h3>Quem você é?</h3>` + cardGrid(Object.keys(R.SPECIES),
+          s=>s===d.species && !hbSp,
           s=>`Wizard.pick('species','${s}')`,
           s=>{ const dd = PROGRESSION.SPECIES_DETAIL[s] || {};
             return `<b>${s}</b><span>${esc(dd.size || '')} · deslocamento ${esc(dd.speed || R.SPECIES[s].speed)}${dd.darkvision && dd.darkvision !== '—' ? ' · visão no escuro ' + esc(dd.darkvision) : ''}</span><span>${esc((dd.desc || '').split('.')[0])}.</span>`; })
-          + `<div class="species-detail"><h3>${esc(d.species)} — o que ela faz</h3>
+          + (hbList.length ? `<h3>🧪 Raças/Espécies homebrew</h3><div class="wiz-grid">${hbList.map(it => {
+              const data = it.data || {};
+              return `<button type="button" class="wiz-card${hbSp && String(hbSp.id)===String(it.id)?' on':''}" onclick="Wizard.pickSpeciesHb(${+it.id})"><b>🧪 ${esc(it.name)}</b><span>${esc(data.size || '')} · deslocamento ${esc(data.speed || '9 m')}${data.darkvision ? ' · visão no escuro ' + esc(data.darkvision) : ''}${data.lineage ? ' · linhagem ' + esc(data.lineage) : ''}</span><span>${esc(hbOwner(it))}</span></button>`;
+            }).join('')}</div>` : hbSectionTitle('Raças/Espécies'))
+          + (hbSp ? (() => { const data = hbSp.data || {};
+              return `<div class="species-detail"><h3>🧪 ${esc(hbSp.name)} — o que ela faz</h3>
+                <p>${esc(hbSp.description || '')}</p>
+                <div class="species-meta"><span>Tamanho: ${esc(data.size || '—')}</span><span>Deslocamento: ${esc(data.speed || '9 m')}</span>
+                <span>Visão no escuro: ${esc(data.darkvision || '—')}</span>${data.lineage ? `<span>Linhagem: ${esc(data.lineage)}</span>` : ''}
+                <span>${esc(hbOwner(hbSp))}</span></div>
+                <ul class="trait-list">${String(data.traits || '').split('\n').map(s=>s.trim()).filter(Boolean).map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`;
+            })()
+          : `<div class="species-detail"><h3>${esc(d.species)} — o que ela faz</h3>
              <p>${esc(det.desc || '')}</p>
              <div class="species-meta"><span>Tamanho: ${esc(det.size || '—')}</span><span>Deslocamento: ${esc(det.speed || '')}</span>
              <span>Visão no escuro: ${esc(det.darkvision || '—')}</span><span>Longevidade: ${esc(det.lifespan || '—')}</span>
              <span>Idiomas: ${esc(det.languages || '—')}</span></div>
-             <ul class="trait-list">${(det.traits || []).map(([n, t]) => `<li><b>${esc(n)}:</b> ${esc(t)}</li>`).join('')}</ul></div>`
-          + (sp && sp.lineages.length ? `<h3>Linhagem</h3>` + cardGrid(sp.lineages, s=>s===d.lineage,
+             <ul class="trait-list">${(det.traits || []).map(([n, t]) => `<li><b>${esc(n)}:</b> ${esc(t)}</li>`).join('')}</ul></div>`)
+          + (!hbSp && sp && sp.lineages.length ? `<h3>Linhagem</h3>` + cardGrid(sp.lineages, s=>s===d.lineage,
               s=>`Wizard.pick('lineage','${s}')`,
               s=>`<b>${s}</b><span>${esc(((det.lineages || {})[s] || {}).desc || '')}</span>`)
             + (linDet ? `<div class="species-detail"><h3>${esc(d.lineage)}</h3><p>${esc(linDet.desc)}</p>
@@ -153,16 +277,33 @@
              <label>+1 em <select onchange="Wizard.pick('bgPlus1',this.value)" style="width:auto">${bg.abs.filter(k=>k!==d.bgPlus2).map(k=>`<option value="${k}" ${d.bgPlus1===k?'selected':''}>${R.AB_PT[k]}</option>`).join('')}</select></label></div>`:''}
            ${bg ? (()=>{ const fi = (typeof featEffectFor==='function') ? featEffectFor(bg.feat) : null;
              return fi ? `<p class="muted">Talento do antecedente — <b>${esc(fi.pt)}</b>: ${esc(fi.desc)}</p>` : ''; })() : ''}
-           ${sp && sp.extraFeat ? `<h3>Talento de origem extra (Humano)</h3><div class="feat-scroll">${(typeof FEATS!=='undefined'?FEATS:[]).filter(([pt,en,cat])=>cat==='Origem').map(([pt,en,cat,desc])=>`<button type="button" class="wiz-card wide lu-feat${(d.featChoice||'Alerta')===pt?' on':''}" onclick="Wizard.pick('featChoice','${esc(pt).replace(/'/g,"\\'")}')"><b>${esc(pt)}</b><span>${esc(desc)}</span></button>`).join('')}</div>`:''}`;
-      case 2: return `<h3>Qual é a sua vocação?</h3>
+           ${sp && sp.extraFeat ? `<h3>Talento de origem extra (Humano)</h3><div class="feat-scroll">${(typeof FEATS!=='undefined'?FEATS:[]).filter(([pt,en,cat])=>cat==='Origem').map(([pt,en,cat,desc])=>`<button type="button" class="wiz-card wide lu-feat${(d.featChoice||'Alerta')===pt?' on':''}" onclick="Wizard.pick('featChoice','${esc(pt).replace(/'/g,"\\'")}')"><b>${esc(pt)}</b><span>${esc(desc)}</span></button>`).join('')}${hbOf('feat').map(it=>`<button type="button" class="wiz-card wide lu-feat${d.featChoice===it.name?' on':''}" onclick="Wizard.pickFeatHb(${+it.id})"><b>🧪 ${esc(it.name)}</b><span>${esc(hbOwner(it))}${it.description ? ' · ' + esc(it.description) : ''}</span></button>`).join('')}</div>`:''}`;
+      case 2: {
+        const hbCls = hbClass(), hbList = hbOf('class');
+        return `<h3>Qual é a sua vocação?</h3>
         <div class="row"><label>Nível inicial <input type="number" min="1" max="20" value="${d.level}" style="width:80px" onchange="Wizard.pick('level',Math.max(1,Math.min(20,+this.value||1)))"></label></div>`
-        + cardGrid(Object.keys(R.CLASSES), s=>s===d.className, s=>`Wizard.pick('className','${s}')`,
+        + cardGrid(Object.keys(R.CLASSES), s=>s===d.className && !hbCls, s=>`Wizard.pick('className','${s}')`,
           s=>{const c=R.CLASSES[s];return `<b>${s}</b><span>d${c.die} · resist. ${c.saves.map(k=>R.AB_PT[k]).join('/')} · ${c.features.join(' · ')}</span>`;})
-        + (d.level >= 3 ? `<h3>Subclasse (3º nível)</h3>` + cardGrid((typeof SUBCLASSES!=='undefined'?SUBCLASSES[d.className]||[]:[]),
+        + (hbList.length ? `<h3>🧪 Classes homebrew</h3><div class="wiz-grid">${hbList.map(it => {
+            const data = it.data || {};
+            return `<button type="button" class="wiz-card${hbCls && String(hbCls.id)===String(it.id)?' on':''}" onclick="Wizard.pickClassHb(${+it.id})"><b>🧪 ${esc(it.name)}</b><span>d${[6,8,10,12].includes(+data.hitDie)?+data.hitDie:8} · atributo ${esc(data.ability || 'Carisma')} · ${esc(CASTER_LABEL[data.caster] || CASTER_LABEL.none)}</span><span>${esc(hbOwner(it))}</span></button>`;
+          }).join('')}</div>` : hbSectionTitle('Classes'))
+        + (hbCls ? `<div class="species-detail"><h3>🧪 ${esc(hbCls.name)}</h3>
+            <p>${esc(hbCls.description || 'Classe homebrew da Oficina.')}</p>
+            <div class="species-meta"><span>Dado de vida: d${cls.die}</span>
+            <span>Resistências: ${cls.saves.map(k=>R.AB_PT[k]).join('/')}</span>
+            <span>Perícias: escolha ${cls.skills}</span>
+            <span>Conjuração: ${esc(CASTER_LABEL[(hbCls.data||{}).caster] || CASTER_LABEL.none)}${cls.cast ? ' (' + R.AB_PT[cls.cast.ab] + ')' : ''}</span>
+            <span>${esc(hbOwner(hbCls))}</span></div></div>`
+            + (d.level >= 3 ? `<h3>Subclasse (opcional, 3º nível)</h3>
+              <input placeholder="Nome da subclasse homebrew (pode deixar vazio)" value="${esc(d.subclass)}" onchange="Wizard.pick('subclass',this.value)">`
+              : '<p class="muted">Subclasse homebrew é opcional a partir do 3º nível.</p>')
+          : d.level >= 3 ? `<h3>Subclasse (3º nível)</h3>` + cardGrid((typeof SUBCLASSES!=='undefined'?SUBCLASSES[d.className]||[]:[]),
             s=>s===d.subclass, s=>`Wizard.pick('subclass','${s}')`,
             s=>{ const info = (typeof SUBCLASS_INFO!=='undefined'?SUBCLASS_INFO:[]).find(([c,pt])=>c===d.className&&pt===s);
               return `<b>${s}</b><span>${esc(info ? info[3] : '')}</span>`; })
           : '<p class="muted">Subclasse entra no 3º nível — ao subir de nível, a ficha pede a escolha com descrição de cada uma.</p>');
+      }
       case 3: {
         const feats = PROGRESSION.featuresUpTo(d.className, d.level);
         const chs = PROGRESSION.choicesUpTo(d.className, d.level, { subclass: d.subclass })
@@ -187,10 +328,14 @@
                    <label>+1 em <select style="width:auto" onchange="Wizard.asiPick(${lvl},'plus1b',this.value)"><option value="">escolha…</option>${abOpts(pick.plus1b)}</select></label></div>`)
               : `<input placeholder="Buscar talento..." value="${esc(d.featSearch || '')}" oninput="Wizard.featSearch(this.value)">
                  <div class="feat-scroll">${list.map(([pt,en,cat,desc]) =>
-                   `<button type="button" class="wiz-card wide lu-feat${pick.feat===pt?' on':''}" onclick="Wizard.asiPick(${lvl},'feat','${esc(pt).replace(/'/g,"\\'")}')"><b>${esc(pt)}</b><span>${esc(cat)} · ${esc(desc)}</span></button>`).join('') || '<p class="muted">Nenhum talento encontrado.</p>'}</div>`);
+                   `<button type="button" class="wiz-card wide lu-feat${pick.feat===pt?' on':''}" onclick="Wizard.asiPick(${lvl},'feat','${esc(pt).replace(/'/g,"\\'")}')"><b>${esc(pt)}</b><span>${esc(cat)} · ${esc(desc)}</span></button>`).join('')}${hbOf('feat')
+                   .filter(it => !q || it.name.toLowerCase().includes(q))
+                   .map(it => `<button type="button" class="wiz-card wide lu-feat${pick.feat===it.name?' on':''}" onclick="Wizard.asiPickFeatHb(${lvl},${+it.id})"><b>🧪 ${esc(it.name)}</b><span>${esc(hbOwner(it))}${(it.data||{}).prerequisite ? ' · pré-requisito: ' + esc(it.data.prerequisite) : ''}${it.description ? ' · ' + esc(it.description) : ''}</span></button>`).join('') || (list.length ? '' : '<p class="muted">Nenhum talento encontrado.</p>')}</div>`);
         };
-        return `<h3>Características de ${d.className} até o ${d.level}º nível</h3>
+        const hbCls = hbClass();
+        return `<h3>Características de ${esc(d.className)}${hbCls ? ' 🧪' : ''} até o ${d.level}º nível</h3>
           <p class="muted">Entram na ficha automaticamente. As escolhas da classe aparecem abaixo, com descrição.</p>
+          ${hbCls ? `<p>${esc(hbCls.description || 'Classe homebrew da Oficina — a descrição dela entra nas características da ficha.')}</p>` : ''}
           <ul class="trait-list">${feats.map(f => `<li><b>${f.level}º — ${esc(f.name)}:</b> ${esc(f.desc)}</li>`).join('')}</ul>`
           + chs.map(ch => ch.kind === 'asi'
               ? `<h3>${esc(ch.title)}</h3>` + asiHtml(ch)
@@ -224,20 +369,30 @@
           ${expCount ? `<h3>Especialização (expertise ×${expCount})</h3><div class="wiz-grid">${[...fixed,...d.classSkills].map(n=>`<button type="button" class="wiz-card${d.expertise.includes(n)?' on':''}" onclick="Wizard.toggleExpertise('${n}')"><b>${n}</b></button>`).join('')}</div>`:''}`;
       }
       case 6: {
-        if (!cls.cast) return `<h3>Magias</h3><p class="muted">${d.className} não conjura neste nível — pode avançar. Talentos como Iniciado em Magia adicionam magias depois, na ficha.</p>`;
-        const nc = cls.cantrips(d.level), np = cls.prepared(d.level, draftChar());
         const q = d.spellSearch.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+        const hbSpells = hbOf('spell').filter(it => !q ||
+          it.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(q));
+        const hbHtml = hbSpells.length
+          ? `<h3>🧪 Magias homebrew</h3><div class="wiz-grid">${hbSpells.map(it => {
+              const data = it.data || {}, lvl = Math.max(0, Math.min(9, +data.level || 0));
+              const sel = d.hbSpellIds.some(id => String(id) === String(it.id));
+              return `<button type="button" class="wiz-card wide${sel?' on':''}" onclick="Wizard.toggleHbSpell(${+it.id})"><b>🧪 ${esc(it.name)}</b><span>${lvl===0?'truque':lvl+'º nível'}${data.school ? ' · ' + esc(data.school) : ''}${data.damage ? ' · dano ' + esc(data.damage) : ''} · ${esc(hbOwner(it))}${it.description ? ' · ' + esc(it.description) : ''}</span></button>`;
+            }).join('')}</div>`
+          : hbSectionTitle('Magias');
+        if (!cls.cast) return `<h3>Magias</h3><p class="muted">${esc(d.className)} não conjura neste nível — pode avançar. Talentos como Iniciado em Magia adicionam magias depois, na ficha.${hbSpells.length ? ' Suas magias homebrew podem entrar mesmo assim:' : ''}</p>
+          <input placeholder="Buscar magia..." value="${esc(d.spellSearch)}" oninput="Wizard.spellSearch(this.value)">${hbHtml}`;
+        const nc = cls.cantrips(d.level), np = cls.prepared(d.level, draftChar());
         const disp = s => typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name;
         const avail = R.SPELLS.filter(s=>s.classes.includes(d.className) && (!q
           || disp(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(q)));
         const row = s => { const sel = s.level===0 ? d.cantrips.includes(s.name) : d.spells.includes(s.name);
           const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : '';
           return `<button type="button" class="wiz-card wide${sel?' on':''}" onclick="Wizard.toggleSpell('${s.name.replace(/'/g,"\\'")}',${s.level})"><b>${esc(disp(s))}</b><span>${s.level===0?'truque':s.level+'º nível'}${det ? ' · ' + esc(det) : ''}</span></button>`; };
-        return `<h3>Magias de ${d.className}</h3>
-          <p class="muted">Truques: ${d.cantrips.length}/${nc} · Preparadas: ${d.spells.length}/${np} (pode preparar menos e completar depois)</p>
+        return `<h3>Magias de ${esc(d.className)}${hbClass() ? ' 🧪' : ''}</h3>
+          <p class="muted">Truques: ${d.cantrips.length + hbSpellCount(true)}/${nc} · Preparadas: ${d.spells.length + hbSpellCount(false)}/${np} (pode preparar menos e completar depois; homebrew conta no limite)</p>
           <input placeholder="Buscar magia em português ou inglês..." value="${esc(d.spellSearch)}" oninput="Wizard.spellSearch(this.value)">
           <h3>Truques</h3><div class="wiz-grid">${avail.filter(s=>s.level===0).map(row).join('')||'<p class="muted">Nenhum.</p>'}</div>
-          <h3>Magias</h3><div class="wiz-grid">${avail.filter(s=>s.level>0).map(row).join('')||'<p class="muted">Nenhuma.</p>'}</div>`;
+          <h3>Magias</h3><div class="wiz-grid">${avail.filter(s=>s.level>0).map(row).join('')||'<p class="muted">Nenhuma.</p>'}</div>${hbHtml}`;
       }
       case 7: {
         const armorOpts = Object.keys(R.ARMORS);
@@ -250,7 +405,13 @@
           <div class="row"><select onchange="Wizard.pick('armor',this.value)" style="width:auto">${armorOpts.map(a=>`<option ${d.armor===a?'selected':''}>${a}</option>`).join('')}</select>
           <label style="display:inline"><input type="checkbox" style="width:auto" ${d.shield?'checked':''} onchange="Wizard.pick('shield',this.checked)"> Escudo (+2 CA)</label></div>
           <h3>Armas (viram ataques automáticos)</h3>
-          <div class="wiz-grid">${Object.entries(R.WEAPONS).map(([n,w])=>`<button type="button" class="wiz-card${d.weapons.includes(n)?' on':''}" onclick="Wizard.toggleWeapon('${n}')"><b>${n}</b><span>${w.dmg} ${w.type} · maestria ${w.mastery}</span></button>`).join('')}</div>`;
+          <div class="wiz-grid">${Object.entries(R.WEAPONS).map(([n,w])=>`<button type="button" class="wiz-card${d.weapons.includes(n)?' on':''}" onclick="Wizard.toggleWeapon('${n}')"><b>${n}</b><span>${w.dmg} ${w.type} · maestria ${w.mastery}</span></button>`).join('')}</div>
+          ${hbOf('item').length ? `<h3>🧪 Itens homebrew (entram no inventário)</h3>
+          <div class="wiz-grid">${hbOf('item').map(it => {
+            const data = it.data || {};
+            const sel = d.hbItemIds.some(id => String(id) === String(it.id));
+            return `<button type="button" class="wiz-card wide${sel?' on':''}" onclick="Wizard.toggleHbItem(${+it.id})"><b>🧪 ${esc(it.name)}</b><span>${+data.weightKg ? String(data.weightKg).replace('.', ',') + ' kg · ' : ''}${data.price ? esc(data.price) + ' · ' : ''}${data.rarity ? esc(data.rarity) + ' · ' : ''}${esc(hbOwner(it))}${it.description ? ' · ' + esc(it.description) : ''}</span></button>`;
+          }).join('')}</div>` : hbSectionTitle('Itens')}`;
       }
       case 8: return `<h3>Identidade</h3>
         <div class="grid g2">
@@ -267,7 +428,7 @@
           <p>CA ${der.ac.value} (${esc(der.ac.why)}) · PV ${c.hpMax} · Iniciativa ${der.initiative>=0?'+':''}${der.initiative} · Percepção passiva ${der.passivePerception}${der.spellAtk!=null?` · Magia +${der.spellAtk}/CD ${der.spellDc}`:''} · Ouro ${c.gold} PO</p>
           <p class="muted">Perícias: ${Object.keys(c.skills).join(', ')||'—'}<br>Talentos: ${c.feats.join(', ')||'—'}<br>
           Ataques: ${c.attacks.map(a=>a.name+' '+(a.bonus>=0?'+':'')+a.bonus+' ('+a.damage+')').join(' · ')||'—'}<br>
-          Magias: ${c.spells.map(s=>typeof spellDisplayName==='function'?spellDisplayName(s.name):s.name).join(', ')||'—'}<br>Itens: ${c.inventory.map(i=>i.name+(i.qty>1?' ×'+i.qty:'')).join(', ')||'—'}</p>
+          Magias: ${c.spells.map(s=>(typeof spellDisplayName==='function'?spellDisplayName(s.name):s.name)+(s.homebrew?' 🧪':'')).join(', ')||'—'}<br>Itens: ${c.inventory.map(i=>i.name+(i.qty>1?' ×'+i.qty:'')+(i.homebrew?' 🧪':'')).join(', ')||'—'}</p>
           ${p.length?`<p class="err">Falta: ${p.join('; ')}.</p>`:'<p><b>Tudo escolhido. Pode criar!</b></p>'}`;
       }
     }
@@ -303,18 +464,81 @@
       </div></div>`;
   }
   window.Wizard = {
-    open(opts) { if (window.loadClassDetails) loadClassDetails(); d = fresh(); step = 0; npcCampaignId = opts && opts.npcCampaignId || null; render(); },
+    open(opts) {
+      if (window.loadClassDetails) loadClassDetails();
+      d = fresh(); step = 0; npcCampaignId = opts && opts.npcCampaignId || null;
+      // Homebrews meus + compartilhados comigo via campanha (o
+      // servidor filtra); chegam async e a tela redesenha sem perder
+      // o que já foi escolhido.
+      hbLoaded = false; hbErr = '';
+      if (typeof api === 'function') {
+        api('/api/homebrew').then(r => {
+          hbItems = Array.isArray(r.items) ? r.items : [];
+          hbLoaded = true;
+          if (document.getElementById('wizardOverlay')) render();
+        }).catch(e => {
+          hbErr = e && e.message ? e.message : String(e);
+          hbLoaded = true;
+          if (document.getElementById('wizardOverlay')) render();
+        });
+      } else hbLoaded = true;
+      render();
+    },
     close() { const ov = document.getElementById('wizardOverlay'); if (ov) ov.remove(); },
     go(i) { step = Math.max(0, Math.min(STEPS.length-1, i)); render(); },
     pick(key, value, silent) {
       d[key] = value;
-      if (key === 'species') { d.lineage = ''; }
+      if (key === 'species') { d.lineage = ''; d.speciesHbId = null; }
       if (key === 'background') { const bg = R.BACKGROUNDS[value]; if (bg) { d.bgPlus2 = bg.abs[0]; d.bgPlus1 = bg.abs[1]; } }
       if (key === 'bgPlus2' && d.bgPlus1 === value) { const bg = R.BACKGROUNDS[d.background]; d.bgPlus1 = bg.abs.find(k=>k!==value); }
-      if (key === 'className') { d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = ''; d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
+      if (key === 'className') { d.classHbId = null; d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = ''; d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
         const cls = R.CLASSES[value]; d.armor = cls.armor.includes('pesada')||cls.armor.includes('todas') ? 'Cota de Malha' : cls.armor.includes('média') ? 'Couro Batido' : cls.armor.includes('leve') ? 'Couro' : 'Nenhuma';
         d.shield = /escudos/.test(cls.armor); }
       if (!silent) render(); else { const p = document.querySelector('.wiz-preview'); if (p) p.outerHTML = previewHtml(); }
+    },
+    pickSpeciesHb(id) {
+      const it = hbById(id); if (!it) return;
+      d.species = it.name; d.speciesHbId = it.id;
+      d.lineage = (it.data || {}).lineage || '';
+      render();
+    },
+    pickClassHb(id) {
+      const it = hbById(id); if (!it) return;
+      d.className = it.name; d.classHbId = it.id;
+      d.classSkills = []; d.cantrips = []; d.spells = []; d.subclass = '';
+      d.classEquip = 0; d.choices = {}; d.asiPicks = {}; d.expertise = [];
+      d.armor = 'Couro'; d.shield = false;
+      render();
+    },
+    pickFeatHb(id) {
+      const it = hbById(id); if (!it) return;
+      d.featChoice = it.name; render();
+    },
+    asiPickFeatHb(level, id) {
+      const it = hbById(id); if (!it) return;
+      Wizard.asiPick(level, 'feat', it.name);
+    },
+    toggleHbSpell(id) {
+      const it = hbById(id); if (!it) return;
+      if (d.hbSpellIds.some(x => String(x) === String(id))) {
+        d.hbSpellIds = d.hbSpellIds.filter(x => String(x) !== String(id));
+      } else {
+        const cls = classDef();
+        const lvl = Math.max(0, Math.min(9, +(it.data || {}).level || 0));
+        if (cls.cast) {
+          if (lvl === 0 && d.cantrips.length + hbSpellCount(true) >= cls.cantrips(d.level)) { render(); return; }
+          if (lvl > 0 && d.spells.length + hbSpellCount(false) >= cls.prepared(d.level, draftChar())) { render(); return; }
+        }
+        d.hbSpellIds.push(it.id);
+      }
+      render();
+    },
+    toggleHbItem(id) {
+      const it = hbById(id); if (!it) return;
+      d.hbItemIds = d.hbItemIds.some(x => String(x) === String(id))
+        ? d.hbItemIds.filter(x => String(x) !== String(id))
+        : [...d.hbItemIds, it.id];
+      render();
     },
     method(m) { d.method = m; if (m==='compra') d.base = {str:8,dex:8,con:8,int:8,wis:8,cha:8}; render(); },
     assign(k, v) {
@@ -334,7 +558,7 @@
       render();
     },
     toggleSkill(n) {
-      const cls = R.CLASSES[d.className];
+      const cls = classDef();
       if (d.classSkills.includes(n)) d.classSkills = d.classSkills.filter(x=>x!==n);
       else if (d.classSkills.length < cls.skills) d.classSkills.push(n);
       render();
@@ -345,13 +569,13 @@
       render();
     },
     toggleSpell(name, level) {
-      const cls = R.CLASSES[d.className];
+      const cls = classDef();
       if (level === 0) {
         if (d.cantrips.includes(name)) d.cantrips = d.cantrips.filter(x=>x!==name);
-        else if (d.cantrips.length < cls.cantrips(d.level)) d.cantrips.push(name);
+        else if (d.cantrips.length + hbSpellCount(true) < cls.cantrips(d.level)) d.cantrips.push(name);
       } else {
         if (d.spells.includes(name)) d.spells = d.spells.filter(x=>x!==name);
-        else if (d.spells.length < cls.prepared(d.level, draftChar())) d.spells.push(name);
+        else if (d.spells.length + hbSpellCount(false) < cls.prepared(d.level, draftChar())) d.spells.push(name);
       }
       render();
     },

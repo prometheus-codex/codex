@@ -142,8 +142,28 @@ const RULES = (() => {
     if (c.acBonus) { extra += +c.acBonus; parts.push('bônus ' + (+c.acBonus > 0 ? '+' : '') + c.acBonus); }
     return { value: base + extra, why: why + (parts.length ? ' · ' + parts.join(' · ') : '') };
   }
+  // Classe fora do livro (homebrew): a ficha guarda dado de vida,
+  // tipo de conjuração e atributo em classes[0] (Oficina/criação
+  // guiada) — o motor usa isso em vez de fingir que não conjura.
+  function classDefOf(c) {
+    if (CLASSES[c.className]) return CLASSES[c.className];
+    const entry = (c.classes || []).find(e => e && e.name === c.className) || (c.classes || [])[0];
+    if (!entry) return {};
+    const caster = entry.caster && entry.caster !== 'none' ? entry.caster : null;
+    return { die: [6, 8, 10, 12].includes(+entry.hitDie) ? +entry.hitDie : 8,
+      cast: caster ? { ab: AB.includes(entry.ability) ? entry.ability : 'cha', type: caster } : null,
+      cantrips: l => !caster ? 0 : (caster === 'half' || caster === 'third') ? (l >= 3 ? 2 : 0)
+        : (l >= 10 ? 4 : l >= 4 ? 3 : 2),
+      prepared: (l, ch) => !caster ? 0
+        : caster === 'half' ? [2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12][l-1]
+        : caster === 'pact' ? [2,3,4,5,6,7,8,9,10,10,11,11,12,12,13,13,14,14,15,15][l-1]
+        : caster === 'third' ? (l < 3 ? 0 : Math.max(1, Math.floor((l + 2) / 3) + 1))
+        : Math.max(1, l + mod(ch.abilities[AB.includes(entry.ability) ? entry.ability : 'cha'])),
+      resources: () => [] };
+  }
   function hpMaxAuto(c) {
-    const cls = CLASSES[c.className]; if (!cls) return c.hpMax;
+    const cls = classDefOf(c);
+    if (!cls.die) return c.hpMax;
     const con = mod(c.abilities.con);
     const per = Math.max(1, Math.floor(cls.die/2) + 1 + con);
     let hp = Math.max(1, cls.die + con) + per * (c.level - 1);
@@ -153,7 +173,7 @@ const RULES = (() => {
   }
   function derive(c) {
     const prof = profForLevel(c.level || 1);
-    const cls = CLASSES[c.className] || {};
+    const cls = classDefOf(c);
     const saves = {}; AB.forEach(k => saves[k] = mod(c.abilities[k]) + ((c.saveProficiencies||{})[k] ? prof : 0));
     const skills = {};
     (typeof SKILLS !== 'undefined' ? SKILLS : []).forEach(([name, ab]) => {

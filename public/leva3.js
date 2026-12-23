@@ -44,6 +44,7 @@
     view: 'homebrew',           // homebrew | multi | ordem
     msg: '', msgKind: 'ok',
     hbItems: [], hbLoaded: false, hbErr: '', hbKind: '', hbSearch: '', hbMineOnly: false,
+    hbLimit: 10, hbCounts: null, // limite por categoria (servidor confirma)
     hbDraft: null,              // formulário homebrew aberto
     targetCharId: null,         // ficha alvo do "＋ ficha"
     mcCharId: null, mcDraft: null, mcDirty: false,
@@ -72,6 +73,10 @@
     '.l3-badge{display:inline-block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border:2px solid var(--ink);border-radius:999px;padding:0 8px;margin:0 4px 4px 0;background:var(--yellow-soft);color:var(--ink)}',
     '.l3-badge.mine{background:var(--green);color:#fff}',
     'html[data-theme="neon"] .l3-badge.mine{color:#03140a}',
+    '.l3-badge.full{background:var(--red);color:#fff}',
+    'html[data-theme="neon"] .l3-badge.full{color:#14001f}',
+    '.l3-counters{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:8px 0 0}',
+    '.l3-counters .l3-badge{margin-bottom:0;font-size:12px;padding:2px 10px}',
     '.l3-desc{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}',
     '.l3-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}',
     '.l3-row>*{min-width:0}',
@@ -124,6 +129,49 @@
 
   // ---------- constantes de regras ----------
   var HB_KINDS = { spell: '✨ Magia', item: '🎒 Item', feat: '⭐ Talento', 'class': '🧬 Classe', species: '🧝 Raça/Espécie' };
+  var HB_KIND_PLURAL = { spell: '✨ Magias', item: '🎒 Itens', feat: '⭐ Talentos', 'class': '🧬 Classes', species: '🧝 Raças/Espécies' };
+  var HB_KIND_SINGULAR = { spell: 'magia', item: 'item', feat: 'talento', 'class': 'classe', species: 'raça/espécie' };
+  function hbCounts() {
+    // Contadores do servidor (só os meus); sem eles, conta da lista.
+    var counts = {};
+    Object.keys(HB_KINDS).forEach(function (k) { counts[k] = 0; });
+    if (S.hbCounts) {
+      Object.keys(HB_KINDS).forEach(function (k) { counts[k] = num(S.hbCounts[k], 0); });
+      return counts;
+    }
+    S.hbItems.forEach(function (it) { if (it.mine && counts[it.kind] != null) counts[it.kind]++; });
+    return counts;
+  }
+  function hbCount(kind) { return hbCounts()[kind] || 0; }
+  function hbFull(kind) { return hbCount(kind) >= S.hbLimit; }
+  function hbLimitMsg(kind) {
+    var masc = kind === 'item' || kind === 'feat';
+    return 'Limite de ' + S.hbLimit + ' ' + HB_KIND_PLURAL[kind].replace(/^\S+\s/, '').toLowerCase() +
+      ' homebrew por conta atingido (você já tem ' + hbCount(kind) + '). Apague ' +
+      (masc ? 'um ' : 'uma ') + HB_KIND_SINGULAR[kind] + ' pra criar ' + (masc ? 'outro.' : 'outra.');
+  }
+  // Novo (ou mover de categoria) só entra abaixo do limite; editar
+  // mantendo a categoria é sempre permitido, mesmo acima dele.
+  function hbBlocked(draft) {
+    if (!draft) return false;
+    if (draft.id) {
+      var existing = S.hbItems.find(function (x) { return String(x.id) === String(draft.id); });
+      if (existing && existing.kind === draft.kind) return false;
+    }
+    return hbFull(draft.kind);
+  }
+  function hbCountersHtml() {
+    if (!S.hbLoaded) return '<p class="muted" style="margin:8px 0 0">Carregando seus contadores...</p>';
+    if (S.hbErr) return '';
+    var counts = hbCounts();
+    return '<div class="l3-counters" aria-label="Seus homebrews por categoria">' +
+      '<span class="muted"><b>Seus homebrews</b> (limite de ' + S.hbLimit + ' por categoria):</span>' +
+      Object.keys(HB_KINDS).map(function (k) {
+        var full = counts[k] >= S.hbLimit;
+        return '<span class="l3-badge' + (full ? ' full' : '') + '">' + HB_KIND_PLURAL[k] +
+          ' ' + counts[k] + '/' + S.hbLimit + (full ? ' · cheio' : '') + '</span>';
+      }).join('') + '</div>';
+  }
   var STD_CLASSES = ['Artífice', 'Bárbaro', 'Bardo', 'Bruxo', 'Clérigo', 'Druida', 'Feiticeiro',
     'Guerreiro', 'Ladino', 'Mago', 'Monge', 'Paladino', 'Patrulheiro'];
   var CASTER = { 'Bardo': 'full', 'Clérigo': 'full', 'Druida': 'full', 'Feiticeiro': 'full', 'Mago': 'full',
@@ -188,17 +236,18 @@
 
   // ---------- carregamento ----------
   function loadHomebrew() {
-    return apiCall('/api/homebrew').then(function (r) {
+    var apply = function (r) {
       S.hbItems = Array.isArray(r.items) ? r.items : [];
+      if (num(r.limit, 0) > 0) S.hbLimit = num(r.limit, S.hbLimit);
+      S.hbCounts = r.counts && typeof r.counts === 'object' ? r.counts : null;
       S.hbLoaded = true; S.hbErr = '';
-    }).catch(function (e) {
+    };
+    return apiCall('/api/homebrew').then(apply).catch(function (e) {
       // Alguns servidores podem exigir campaignId: tenta a ativa uma vez.
       var ac = gActiveCamp();
       if (!ac) { S.hbErr = e.message; S.hbLoaded = true; return; }
-      return apiCall('/api/homebrew?campaignId=' + encodeURIComponent(ac)).then(function (r) {
-        S.hbItems = Array.isArray(r.items) ? r.items : [];
-        S.hbLoaded = true; S.hbErr = '';
-      }).catch(function (e2) { S.hbErr = e2.message; S.hbLoaded = true; });
+      return apiCall('/api/homebrew?campaignId=' + encodeURIComponent(ac)).then(apply)
+        .catch(function (e2) { S.hbErr = e2.message; S.hbLoaded = true; });
     });
   }
   function loadOrdem() {
@@ -275,11 +324,15 @@
         return '<button type="button" class="small' + (S.hbKind === t[0] ? '' : ' ghost') +
           '" data-l3="hb-kind" data-kind="' + t[0] + '">' + t[1] + '</button>';
       }).join(' ');
-    var head = '<div class="l3-row">' + kindTabs + '</div>' +
+    var allFull = S.hbLoaded && !S.hbErr &&
+      Object.keys(HB_KINDS).every(function (k) { return hbFull(k); });
+    var head = '<div class="l3-row">' + kindTabs + '</div>' + hbCountersHtml() +
       '<div class="l3-row" style="margin:10px 0">' +
       '<input class="l3-grow" id="l3HbSearch" type="search" placeholder="Buscar homebrew..." value="' + E(S.hbSearch) + '" autocomplete="off">' +
       '<label class="l3-check"><input type="checkbox" id="l3HbMine" ' + (S.hbMineOnly ? 'checked' : '') + '> só meus</label>' +
-      '<button type="button" data-l3="hb-new">＋ Criar homebrew</button></div>' +
+      '<button type="button" data-l3="hb-new"' + (allFull ? ' disabled title="Todas as categorias estão no limite de ' + S.hbLimit + '"' : '') + '>＋ Criar homebrew</button></div>' +
+      (allFull ? '<p class="err">Todas as categorias estão no limite de ' + S.hbLimit +
+        ' por conta. Apague algum homebrew pra criar outro — os que você já tem continuam seus.</p>' : '') +
       '<div class="l3-row"><label style="margin:0">Ficha alvo do “＋ ficha”:</label>' +
       (chars.length
         ? '<select id="l3Target" style="max-width:280px">' + chars.map(function (c) {
@@ -370,7 +423,15 @@
           }).join('') + '</select>');
     }
     var camps = myCamps();
+    var blocked = hbBlocked(d);
     return '<div class="l3-form"><h3>' + (d.id ? 'Editar homebrew' : 'Novo homebrew') + '</h3>' +
+      '<div class="l3-counters"><span class="l3-badge' + (hbFull(d.kind) ? ' full' : '') + '">' +
+      HB_KIND_PLURAL[d.kind] + ' ' + hbCount(d.kind) + '/' + S.hbLimit +
+      (hbFull(d.kind) ? ' · cheio' : '') + '</span>' +
+      (blocked ? '<span class="err">' + E(hbLimitMsg(d.kind)) + '</span>'
+        : d.id && hbFull(d.kind)
+          ? '<span class="muted">Você já passou do limite nesta categoria, mas pode editar os que já tem.</span>'
+          : '') + '</div>' +
       '<div class="l3-cols">' +
       hbField('Tipo', '<select id="l3HbKind">' + Object.keys(HB_KINDS).map(function (k) {
         return '<option value="' + k + '"' + (d.kind === k ? ' selected' : '') + '>' + HB_KINDS[k] + '</option>';
@@ -384,7 +445,8 @@
           return '<label class="l3-check"><input type="checkbox" data-hb-camp="' + E(c.id) + '"' + (on ? ' checked' : '') + '> 📁 ' + E(c.name) + '</label>';
         }).join('')
         : '<p class="muted">Você ainda não está em nenhuma campanha.</p>') +
-      '<div class="l3-row" style="margin-top:10px"><button type="button" data-l3="hb-save">Salvar homebrew</button>' +
+      '<div class="l3-row" style="margin-top:10px"><button type="button" data-l3="hb-save"' +
+      (blocked ? ' disabled title="' + E(hbLimitMsg(d.kind)) + '"' : '') + '>Salvar homebrew</button>' +
       '<button type="button" class="ghost" data-l3="hb-cancel">Cancelar</button></div></div>';
   }
   function hbReadForm() {
@@ -411,12 +473,23 @@
     hbReadForm();
     var d = S.hbDraft;
     if (!d.name) { setMsg('Dê um nome pro homebrew antes de salvar.', 'err'); render(); return; }
+    if (hbBlocked(d)) { setMsg(hbLimitMsg(d.kind), 'err'); render(); return; }
     var body = { kind: d.kind, name: d.name, description: d.description, data: d.data, campaignIds: d.campaignIds };
     if (d.id) body.id = d.id;
-    await apiCall('/api/homebrew', body);
+    try {
+      await apiCall('/api/homebrew', body);
+    } catch (e) {
+      // Servidor é a verdade do limite: recarrega os contadores e
+      // mostra a mensagem dele, sem perder o que foi digitado.
+      await loadHomebrew();
+      setMsg(e && e.message ? e.message : String(e), 'err');
+      render();
+      return;
+    }
     S.hbDraft = null;
     await loadHomebrew();
-    setMsg('🧪 “' + d.name + '” salvo na Oficina' +
+    setMsg('🧪 “' + d.name + '” salvo na Oficina (' + HB_KIND_PLURAL[d.kind] + ' ' +
+      hbCount(d.kind) + '/' + S.hbLimit + ')' +
       (d.campaignIds.length ? ' e compartilhado com ' + d.campaignIds.map(campName).join(', ') + '.' : '.'));
     render();
   }
@@ -482,7 +555,8 @@
       : [{ name: ch.className || 'Guerreiro', level: clamp(num(ch.level, 1), 1, 20), subclass: ch.subclass || '' }];
     S.mcDraft = {
       classes: classes.map(function (c) {
-        return { name: c.name || 'Guerreiro', level: clamp(num(c.level, 1), 1, 20), subclass: c.subclass || '' };
+        return { name: c.name || 'Guerreiro', level: clamp(num(c.level, 1), 1, 20), subclass: c.subclass || '',
+          caster: c.caster, hitDie: c.hitDie, ability: c.ability };
       }),
       resistances: clone(ch.resistances || []),
       vulnerabilities: clone(ch.vulnerabilities || []),
@@ -576,8 +650,21 @@
   async function mcSave() {
     var ch = gChars().find(function (c) { return String(c.id) === String(S.mcCharId); });
     if (!ch || !S.mcDraft) return;
+    var AB_BY_PT = { 'Força': 'str', 'Destreza': 'dex', 'Constituição': 'con',
+      'Inteligência': 'int', 'Sabedoria': 'wis', 'Carisma': 'cha' };
     var classes = S.mcDraft.classes.map(function (c) {
-      return { name: c.name, level: clamp(num(c.level, 1), 1, 20), subclass: String(c.subclass || '').trim() };
+      var out = { name: c.name, level: clamp(num(c.level, 1), 1, 20), subclass: String(c.subclass || '').trim() };
+      // Classe homebrew: manda conjuração/dado/atributo pro servidor
+      // calcular espaços, PV e ataque de magia igual à criação guiada.
+      var hb = S.hbItems.find(function (i) { return i.kind === 'class' && i.name === c.name; });
+      if (hb && hb.data) {
+        out.caster = hb.data.caster || 'none';
+        out.hitDie = [6, 8, 10, 12].indexOf(num(hb.data.hitDie, 8)) >= 0 ? num(hb.data.hitDie, 8) : 8;
+        out.ability = AB_BY_PT[hb.data.ability] || 'cha';
+      } else if (c.caster || c.hitDie || c.ability) {
+        out.caster = c.caster; out.hitDie = c.hitDie; out.ability = c.ability;
+      }
+      return out;
     });
     var m = mcMath(classes);
     if (m.total < 1 || m.total > 20) { setMsg('A soma dos níveis precisa ficar entre 1 e 20 (agora está ' + m.total + ').', 'err'); render(); return; }
@@ -849,11 +936,24 @@
         break;
       case 'hb-kind': S.hbKind = btn.getAttribute('data-kind') || ''; render(); break;
       case 'hb-reload': S.hbLoaded = false; render(); loadHomebrew().then(render); break;
-      case 'hb-new':
-        S.hbDraft = { kind: S.hbKind || 'spell', name: '', description: '', data: {}, campaignIds: [] };
+      case 'hb-new': {
+        if (S.hbKind && hbFull(S.hbKind)) {
+          setMsg(hbLimitMsg(S.hbKind) + ' Ou escolha outra categoria acima.', 'err');
+          render();
+          break;
+        }
+        var firstFree = Object.keys(HB_KINDS).find(function (k) { return !hbFull(k); });
+        if (!firstFree) {
+          setMsg('Todas as categorias estão no limite de ' + S.hbLimit +
+            ' por conta. Apague algum homebrew pra criar outro.', 'err');
+          render();
+          break;
+        }
+        S.hbDraft = { kind: S.hbKind || firstFree, name: '', description: '', data: {}, campaignIds: [] };
         setMsg(''); render();
         if (el('l3HbName')) el('l3HbName').focus();
         break;
+      }
       case 'hb-edit': {
         var it = S.hbItems.find(function (x) { return String(x.id) === String(id); });
         if (it) { S.hbDraft = clone(it); render(); }
@@ -865,7 +965,8 @@
         var del = S.hbItems.find(function (x) { return String(x.id) === String(id); });
         if (del && confirm('Apagar o homebrew “' + del.name + '”? Quem já colocou na ficha mantém a cópia.')) {
           run(apiCall('/api/homebrew/delete', { id: del.id }).then(loadHomebrew).then(function () {
-            setMsg('Homebrew apagado.'); render();
+            setMsg('Homebrew apagado (' + HB_KIND_PLURAL[del.kind] + ' ' +
+              hbCount(del.kind) + '/' + S.hbLimit + ').'); render();
           }));
         }
         break;
