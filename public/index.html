@@ -1521,6 +1521,153 @@ button,a,.skill,.stat,summary,.acc-head,.tabs button,.libtabs button{
     scrollbar-width:thin;
   }
 }
+
+/* ===== Calibração dos 4 temas (print "MEUS PERSONAGENS") =====
+   Cada fonte de título tem largura própria: Bangers é estreita,
+   Arial/Cinzel/Orbitron são largas — o mesmo tamanho cortava palavra
+   de um jeito em cada tema. Aqui o tamanho acompanha a fonte, título
+   de seção ganha linha própria no celular, nada quebra no meio da
+   palavra (overflow-wrap:anywhere vira break-word: a caixa não é mais
+   espremida letra por letra) e os estados "ligado" ganham contraste
+   em cada tema. Só tipografia/espaço/cor — layout e toque iguais. */
+h2,h3,button,.btnlike,label,.acc-head>span,.camp-folder b,.create-opt b,
+.wiz-card b,.sheet-name,.char-card-body h3,.admin-folder-name{
+  overflow-wrap:break-word;word-break:normal;hyphens:none;
+}
+.card,.master-login,#gmPanel,.skill>span,.rh-body,.leva2-result,
+details.libclass>summary{overflow-wrap:break-word}
+h2,h3{text-wrap:balance}
+p,li,.muted{text-wrap:pretty}
+::placeholder{color:inherit;opacity:.55}
+
+/* Título de seção + ações: título respira, ações quebram embaixo */
+.card>.row:first-child{align-items:flex-start;column-gap:12px;row-gap:10px}
+.card>.row:first-child>h2{flex:1 1 260px;min-width:min(100%,260px);margin:0 auto 0 0}
+.card>.row:first-child>h2 .muted{
+  font-family:var(--font-body);font-size:14px;font-weight:700;
+  letter-spacing:0;text-transform:none;white-space:nowrap;
+}
+.card>.row:first-child>button,.card>.row:first-child>.btnlike{flex:0 1 auto;margin-top:2px}
+@media(max-width:640px){
+  .card>.row:first-child>h2{flex:1 1 100%;min-width:0}
+  .card>.row:first-child>button,.card>.row:first-child>.btnlike{
+    flex:1 1 calc(50% - 6px);text-align:center;justify-content:center;
+  }
+}
+
+/* Cartão do personagem: ações em grade de 2, sem coluna estreita */
+.char-card-body>.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.char-card-body>.row>button,.char-card-body>.row>.btnlike{
+  width:100%;min-width:0;text-align:center;justify-content:center;
+  display:inline-flex;align-items:center;gap:6px;
+}
+.char-card-body h3{font-size:clamp(21px,6vw,27px);line-height:1.08;margin-bottom:4px}
+@media(max-width:380px){.char-card-body>.row{grid-template-columns:minmax(0,1fr)}}
+
+/* Cabeçalho e abas acompanham a largura da fonte do tema */
+header .sub{flex:1 1 230px;min-width:min(100%,230px)}
+.tabs button,.libtabs button{white-space:nowrap}
+.map-dock button,#diceTray .modes button,.campaign-drawer-nav button{
+  font-family:var(--font-body);font-weight:700;letter-spacing:0;
+}
+.map-dock button{overflow:hidden}
+.map-dock button span{flex:none}
+.campaign-drawer-tab{letter-spacing:.02em;min-height:158px}
+.win-title-text{min-width:0}
+.rh-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.theme-option{background:var(--panel);color:var(--ink);font-family:var(--font-body)}
+.wiz-card{font-family:var(--font-body)}
+.skill>span{flex:1 1 auto}
+
+/* Comic (base): título grande, mas sem estourar o celular */
+h2{font-size:clamp(25px,7vw,32px);line-height:1.06}
+h3{font-size:clamp(20px,5.6vw,24px);line-height:1.1}
+
+/* Papel/documento: Arial é larga — título menor e firme, botão legível */
+html[data-theme="paper"] h2{font-size:clamp(21px,5.6vw,27px);font-weight:800;letter-spacing:.01em;padding-bottom:5px}
+html[data-theme="paper"] h3{font-size:clamp(17px,4.8vw,20px);font-weight:800;letter-spacing:0}
+html[data-theme="paper"] button,html[data-theme="paper"] .btnlike{font-size:15px}
+html[data-theme="paper"] button.small,html[data-theme="paper"] .btnlike.small{font-size:13.5px}
+html[data-theme="paper"] .tabs button{font-size:16px;padding:8px 14px}
+html[data-theme="paper"] .libtabs button{font-size:14.5px;padding:7px 12px}
+html[data-theme="paper"] .acc-head{font-size:17px;letter-spacing:.01em}
+html[data-theme="paper"] header h1{font-size:clamp(34px,10vw,52px)}
+html[data-theme="paper"] .camp-folder b,html[data-theme="paper"] .create-opt b{font-size:21px}
+html[data-theme="paper"] details.libclass>summary{font-size:20px}
+html[data-theme="paper"] .win-title-text,html[data-theme="paper"] .map-title{font-size:19px}
+html[data-theme="paper"] .rh-title{font-size:16.5px}
+html[data-theme="paper"] #trayLabel{font-size:15.5px}
+html[data-theme="paper"] .campaign-drawer-head strong{font-size:20px}
+html[data-theme="paper"] .wiz-foot{background:#e8f0f8}
+
+/* Pergaminho: Cinzel é larga e espaçada — respiro e tamanho contido */
+html[data-theme="parchment"] h2{font-size:clamp(20px,5.4vw,26px);letter-spacing:.03em;padding-bottom:5px}
+html[data-theme="parchment"] h3{font-size:clamp(16.5px,4.6vw,20px);letter-spacing:.03em}
+html[data-theme="parchment"] button,html[data-theme="parchment"] .btnlike{font-size:15px;letter-spacing:.04em}
+html[data-theme="parchment"] button.small,html[data-theme="parchment"] .btnlike.small{font-size:13.5px}
+html[data-theme="parchment"] .tabs button{font-size:15.5px;padding:8px 13px}
+html[data-theme="parchment"] .libtabs button{font-size:14px;padding:7px 11px}
+html[data-theme="parchment"] .acc-head{font-size:16.5px;letter-spacing:.03em}
+html[data-theme="parchment"] header h1{font-size:clamp(32px,9.5vw,50px)}
+html[data-theme="parchment"] .camp-folder b,html[data-theme="parchment"] .create-opt b{font-size:20px}
+html[data-theme="parchment"] details.libclass>summary{font-size:19px}
+html[data-theme="parchment"] .win-title-text,html[data-theme="parchment"] .map-title{font-size:18px}
+html[data-theme="parchment"] .rh-title{font-size:15.5px}
+html[data-theme="parchment"] #trayLabel{font-size:15px}
+html[data-theme="parchment"] .campaign-drawer-head strong{font-size:19px}
+html[data-theme="parchment"] .wiz-foot{background:#e4c887}
+html[data-theme="parchment"] .card{box-shadow:4px 5px 0 rgba(82,50,20,.35)}
+
+/* Neon: Orbitron é a mais larga — títulos e botões bem mais contidos */
+html[data-theme="neon"] h2{font-size:clamp(17px,4.8vw,23px);letter-spacing:.03em;line-height:1.18;padding:7px 12px}
+html[data-theme="neon"] h3{font-size:clamp(15px,4.2vw,18px);letter-spacing:.03em;line-height:1.2}
+html[data-theme="neon"] button,html[data-theme="neon"] .btnlike{font-size:13.5px;letter-spacing:.04em;line-height:1.25}
+html[data-theme="neon"] button.small,html[data-theme="neon"] .btnlike.small{font-size:12.5px}
+html[data-theme="neon"] .tabs button{font-size:14px;padding:9px 13px}
+html[data-theme="neon"] .libtabs button{font-size:12.5px;padding:8px 11px}
+html[data-theme="neon"] .acc-head{font-size:15px;letter-spacing:.03em}
+html[data-theme="neon"] header h1{font-size:clamp(30px,9vw,46px)}
+html[data-theme="neon"] .camp-folder b,html[data-theme="neon"] .create-opt b{font-size:18px;line-height:1.2}
+html[data-theme="neon"] details.libclass>summary{font-size:17px;line-height:1.25}
+html[data-theme="neon"] .win-title-text,html[data-theme="neon"] .map-title{font-size:16px}
+html[data-theme="neon"] .rh-title{font-size:14px}
+html[data-theme="neon"] #trayLabel{font-size:13.5px}
+html[data-theme="neon"] .campaign-drawer-head strong{font-size:17px}
+html[data-theme="neon"] .campaign-drawer-tab{font-size:14px}
+html[data-theme="neon"] .wiz-foot{background:#0b1230}
+html[data-theme="neon"] .wiz-card b{font-size:16px}
+html[data-theme="neon"] .sheet-stats .stat>b,html[data-theme="neon"] .ability-stat>b{font-size:21px}
+html[data-theme="neon"] .macro-title{font-size:12.5px}
+html[data-theme="neon"] .chip-name{font-size:15px}
+
+/* Contraste dos estados ligados e painéis escuros, tema a tema */
+html[data-theme="neon"] .tabs button.on,html[data-theme="neon"] .libtabs button.on,
+html[data-theme="neon"] .notes-tabs button.on,html[data-theme="neon"] .ratio-preset.on,
+html[data-theme="neon"] .acc[data-section="talentos"] .acc-head,
+html[data-theme="neon"] .acc[data-section="notas"] .acc-head,
+html[data-theme="neon"] .camp-folder .folder-active,
+html[data-theme="neon"] .feed .total,html[data-theme="neon"] .rh-total,
+html[data-theme="neon"] .big{color:#031018}
+html[data-theme="paper"] .master-login h3,html[data-theme="paper"] .master-login h4,
+html[data-theme="paper"] #gmPanel h3,html[data-theme="paper"] #gmPanel h4{color:#fde68a}
+html[data-theme="parchment"] .master-login h3,html[data-theme="parchment"] .master-login h4,
+html[data-theme="parchment"] #gmPanel h3,html[data-theme="parchment"] #gmPanel h4{color:#e4c887}
+html[data-theme="neon"] .master-login h3,html[data-theme="neon"] .master-login h4,
+html[data-theme="neon"] #gmPanel h3,html[data-theme="neon"] #gmPanel h4{color:#00f5ff}
+html[data-theme="paper"] #gmPanel .card h3,html[data-theme="paper"] #gmPanel .card h4,
+html[data-theme="parchment"] #gmPanel .card h3,html[data-theme="parchment"] #gmPanel .card h4,
+html[data-theme="neon"] #gmPanel .card h3,html[data-theme="neon"] #gmPanel .card h4{color:var(--ink)}
+html[data-theme="neon"] .wiz-steps li.done{color:#031018}
+html[data-theme="neon"] .theme-option{border-color:var(--yellow)}
+html[data-theme="neon"] .theme-option.on{outline-color:var(--pink)}
+@media(max-width:640px){
+  .card{margin:12px 0}
+  header{gap:8px}
+  #settingsBtn,#logoutBtn,#installBtn{flex:1 1 auto;text-align:center;justify-content:center}
+  .tabs{margin-top:10px}
+  .screen-head{gap:8px}
+  .screen-head h2{flex:1 1 180px;min-width:min(100%,180px)}
+}
 </style>
 </head>
 <body>
@@ -1550,7 +1697,7 @@ button,a,.skill,.stat,summary,.acc-head,.tabs button,.libtabs button{
 
   <section id="tab-chars">
     <div id="charsHome">
-      <div class="card"><div class="row"><h2 style="flex:1">Meus personagens <span class="muted" id="charCount"></span></h2>
+      <div class="card"><div class="row"><h2>Meus personagens <span class="muted" id="charCount"></span></h2>
         <label class="btnlike small" style="cursor:pointer;margin:0" title="Importar backup JSON de ficha (cria personagem novo)">⬆ Importar ficha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCharacterJson(this)"></label>
         <button id="newCharBtn">＋ Novo personagem</button>
       </div><div id="charList" class="grid g2"></div></div>
@@ -1574,7 +1721,7 @@ button,a,.skill,.stat,summary,.acc-head,.tabs button,.libtabs button{
 
   <section id="tab-campaigns" class="hidden">
     <div id="campHome">
-      <div class="card"><div class="row"><h2 style="flex:1">Campanhas</h2>
+      <div class="card"><div class="row"><h2>Campanhas</h2>
         <label class="btnlike small" style="cursor:pointer;margin:0" title="Importar backup JSON de campanha (cria campanha nova, você vira o mestre)">⬆ Importar campanha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCampaignJson(this)"></label>
         <button id="newCampBtn">＋ Nova campanha</button></div>
         <p class="muted">Cada campanha é uma pasta fechada. Toque numa pasta pra entrar direto no mapa; sala, anotações, mundo, escudo e o resto ficam na gaveta lateral, recolhida na abinha da esquerda.</p>
@@ -1637,7 +1784,7 @@ button,a,.skill,.stat,summary,.acc-head,.tabs button,.libtabs button{
   </section>
 
   <section id="tab-admin" class="hidden">
-    <div class="card"><div class="row"><h2 style="flex:1">👑 ADM — usuários e fichas</h2>
+    <div class="card"><div class="row"><h2>👑 ADM — usuários e fichas</h2>
       <button class="small ghost" onclick="loadAdminUsers()">Atualizar</button></div>
       <p class="muted">Só a sua conta vê esta aba. Cada conta é uma pasta: clique nela pra abrir e ver os personagens e as campanhas daquela conta, pra acompanhar em só leitura. A luzinha verde mostra quem está dentro do site agora e muda na hora em que a pessoa entra ou sai — sem recarregar a página, sem fechar pasta aberta e sem aviso nenhum, é só olhar; cinza é offline, com há quanto tempo foi visto.</p>
       <div class="row"><input id="adminSearch" placeholder="Buscar usuário ou personagem..." style="flex:1"
