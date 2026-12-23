@@ -488,9 +488,39 @@
     selectedId: null, selectedTemplateId: null, queue: [], flushing: false, flushTimer: null,
     pollTimer: null, dirty: true, raf: 0, pointers: new Map(),
     gesture: null, measure: null, measureDifficult: false, measureSpeed: 9, fogPreview: null, draftStroke: null,
-    pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null
+    pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null,
+    topOpen: false
   };
   let overlay, canvas, ctx, statusEl, panelEl, titleEl, sheetEl;
+  // No celular a barra de cima do mapa vira gaveta recolhível (só a
+  // abinha fica sobre o mapa limpo); no PC ela continua fixa no topo.
+  const mapTopMq = window.matchMedia('(max-width:760px)');
+  function syncMapTopInert() {
+    if (!overlay) return;
+    const panel = overlay.querySelector('#mapTop');
+    if (!panel) return;
+    const hiddenMobile = mapTopMq.matches && !M.topOpen;
+    panel.setAttribute('aria-hidden', hiddenMobile ? 'true' : 'false');
+    if ('inert' in panel) panel.inert = hiddenMobile;
+  }
+  function setMapTop(open) {
+    M.topOpen = !!open;
+    if (!overlay) return;
+    const bar = overlay.querySelector('#mapTopbar');
+    const tab = overlay.querySelector('#mapTopTab');
+    if (bar) bar.classList.toggle('open', M.topOpen);
+    if (tab) {
+      tab.setAttribute('aria-expanded', M.topOpen ? 'true' : 'false');
+      tab.title = M.topOpen ? 'Recolher as opções do mapa' : 'Puxar as opções do mapa';
+      const label = tab.querySelector('.map-top-label');
+      if (label) label.textContent = M.topOpen ? 'Recolher' : 'Mapa';
+      const chev = tab.querySelector('.map-top-chev');
+      if (chev) chev.textContent = M.topOpen ? '▴' : '▾';
+    }
+    syncMapTopInert();
+  }
+  if (mapTopMq.addEventListener) mapTopMq.addEventListener('change', syncMapTopInert);
+  else if (mapTopMq.addListener) mapTopMq.addListener(syncMapTopInert);
   const tokenImageCache = {};
   function ensureTokenImages() {
     for (const t of M.tokens) {
@@ -507,7 +537,13 @@
     overlay = document.createElement('div');
     overlay.id = 'mapOverlay'; overlay.className = 'hidden';
     overlay.innerHTML = `
-      <div class="map-top">
+      <div class="map-topbar" id="mapTopbar">
+      <button type="button" class="map-top-tab" id="mapTopTab" aria-controls="mapTop"
+        aria-expanded="false" title="Puxar as opções do mapa">
+        <span aria-hidden="true">🗺</span><span class="map-top-label">Mapa</span>
+        <span class="map-top-chev" aria-hidden="true">▾</span>
+      </button>
+      <div class="map-top" id="mapTop">
         <button class="small ghost" id="mapBack">← Voltar</button>
         <span class="map-title" id="mapTitle">Mapa</span>
         <span class="map-status" id="mapStatus"></span>
@@ -529,6 +565,7 @@
           <button class="small ghost" id="mapZoomOut">−</button>
           <button class="small ghost" id="mapZoomIn">+</button>
         </span>
+      </div>
       </div>
       <canvas id="mapCanvas"></canvas>
       <div class="map-panel hidden" id="mapPanel" role="dialog" aria-label="Configurações do mapa"></div>
@@ -552,25 +589,75 @@
     sheetEl = overlay.querySelector('#tokenSheet');
     titleEl = overlay.querySelector('#mapTitle');
     overlay.querySelector('#mapBack').onclick = closeMap;
-    overlay.querySelector('#mapFit').onclick = () => { fitView(); requestDraw(); };
+    // Abinha da gaveta de cima (celular): toque abre/recolhe, arrastar
+    // pra baixo abre e pra cima recolhe — igual à gaveta da campanha.
+    const topTab = overlay.querySelector('#mapTopTab');
+    const topPanel = overlay.querySelector('#mapTop');
+    let topDrag = null, topSuppressClickUntil = 0;
+    topTab.addEventListener('click', () => {
+      if (Date.now() < topSuppressClickUntil) return;
+      setMapTop(!M.topOpen);
+    });
+    topTab.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      topDrag = {
+        id: e.pointerId, startY: e.clientY, moved: false,
+        height: Math.max(80, topPanel.getBoundingClientRect().height || 220),
+        base: M.topOpen ? 1 : 0, progress: M.topOpen ? 1 : 0
+      };
+      try { topTab.setPointerCapture(e.pointerId); } catch (err) { /* clique ainda funciona */ }
+    });
+    topTab.addEventListener('pointermove', e => {
+      if (!topDrag || e.pointerId !== topDrag.id) return;
+      const dy = e.clientY - topDrag.startY;
+      if (Math.abs(dy) > 5) topDrag.moved = true;
+      if (!topDrag.moved) return;
+      topDrag.progress = Math.max(0, Math.min(1, topDrag.base + dy / topDrag.height));
+      overlay.querySelector('#mapTopbar').classList.add('dragging');
+      topPanel.style.visibility = 'visible';
+      topPanel.style.transform = 'translateY(' + (-(1 - topDrag.progress) * 105) + '%)';
+      e.preventDefault();
+    });
+    const finishTopDrag = e => {
+      if (!topDrag || e.pointerId !== topDrag.id) return;
+      const wasDrag = topDrag.moved, progress = topDrag.progress;
+      topDrag = null;
+      overlay.querySelector('#mapTopbar').classList.remove('dragging');
+      topPanel.style.transform = '';
+      topPanel.style.visibility = '';
+      if (wasDrag) {
+        topSuppressClickUntil = Date.now() + 350;
+        setMapTop(progress > 0.45);
+      }
+    };
+    topTab.addEventListener('pointerup', finishTopDrag);
+    topTab.addEventListener('pointercancel', finishTopDrag);
+    // Ação escolhida devolve o mapa limpo (zoom fica, pra repetir).
+    overlay.querySelector('#mapFit').onclick = () => { fitView(); requestDraw(); setMapTop(false); };
     overlay.querySelector('#mapZoomIn').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1.3);
     overlay.querySelector('#mapZoomOut').onclick = () => zoomAt(M.view.w / 2, M.view.h / 2, 1 / 1.3);
-    overlay.querySelectorAll('[data-mappanel]').forEach(b => b.onclick = () => togglePanel(b.dataset.mappanel));
+    overlay.querySelectorAll('[data-mappanel]').forEach(b => b.onclick = () => {
+      setMapTop(false); togglePanel(b.dataset.mappanel);
+    });
     const mapFile = overlay.querySelector('#mapImageFile');
     if (mapFile) mapFile.onchange = () => { if (mapFile.files[0]) uploadMapImage(mapFile.files[0]); mapFile.value = ''; };
+    overlay.querySelector('#mapImageBtn').addEventListener('click', () => setMapTop(false));
     overlay.querySelector('#mapPresentImage').onclick = () => {
+      setMapTop(false);
       if (M.image && M.image.id && window.PresentPanel) {
         PresentPanel.presentTopic(M.campaignId, M.image.id,
           M.channelName || 'Mapa', 'Imagem do canal ' + (M.channelName || '') + '.');
       }
     };
-    overlay.querySelector('#mapChannelSel').onchange = e => switchChannel(e.target.value);
-    overlay.querySelector('#mapFollow').onclick = () => switchChannel(M.activeChannelId, true);
-    overlay.querySelector('#mapChannelAdd').onclick = channelCreate;
-    overlay.querySelector('#mapChannelRename').onclick = channelRename;
-    overlay.querySelector('#mapChannelDelete').onclick = channelDelete;
-    overlay.querySelector('#mapChannelHide').onclick = channelToggleHidden;
+    overlay.querySelector('#mapChannelSel').onchange = e => { setMapTop(false); switchChannel(e.target.value); };
+    overlay.querySelector('#mapFollow').onclick = () => { setMapTop(false); switchChannel(M.activeChannelId, true); };
+    overlay.querySelector('#mapChannelAdd').onclick = () => { setMapTop(false); channelCreate(); };
+    overlay.querySelector('#mapChannelRename').onclick = () => { setMapTop(false); channelRename(); };
+    overlay.querySelector('#mapChannelDelete').onclick = () => { setMapTop(false); channelDelete(); };
+    overlay.querySelector('#mapChannelHide').onclick = () => { setMapTop(false); channelToggleHidden(); };
     overlay.querySelectorAll('#mapDock button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+    // Tocar no mapa recolhe a gaveta de cima (mapa limpo de novo).
+    canvas.addEventListener('pointerdown', () => { if (M.topOpen) setMapTop(false); });
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
@@ -582,6 +669,7 @@
       if (!M.open || e.key !== 'Escape') return;
       if (sheetEl && !sheetEl.classList.contains('hidden')) closeTokenSheet();
       else if (panelEl && !panelEl.classList.contains('hidden')) window.mapClosePanel();
+      else if (M.topOpen && mapTopMq.matches) setMapTop(false);
       else closeMap();
     });
   }
@@ -776,6 +864,7 @@
     M.channelsVersion = 0; M.following = true; M.ai.preview = null; M.ai.error = ''; M.ai.busy = false;
     M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = []; M.image = null; M.imageEl = null;
     titleEl.textContent = 'Mapa · ' + M.campaignName;
+    setMapTop(false); // entra no mapa limpo: gaveta de cima recolhida
     overlay.classList.remove('hidden');
     document.body.classList.add('map-open');
     document.body.style.overflow = 'hidden';
@@ -798,6 +887,7 @@
     M.open = false;
     clearInterval(M.pollTimer);
     closeTokenSheet();
+    setMapTop(false);
     overlay.classList.add('hidden');
     document.body.classList.remove('map-open');
     document.body.style.overflow = '';
@@ -938,7 +1028,15 @@
     M.panelDismissed = '';
     if (tool === 'fog' && !M.isOwner) { setStatus('névoa é só do mestre'); }
     M.tool = tool;
-    overlay.querySelectorAll('#mapDock button').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+    overlay.querySelectorAll('#mapDock button').forEach(b => {
+      const on = b.dataset.tool === tool;
+      b.classList.toggle('on', on);
+      // Dock rolável no celular: a ferramenta escolhida entra inteira
+      // na vista (rótulo sem corte), sem rolar a página junto.
+      if (on && mapTopMq.matches && b.scrollIntoView) {
+        b.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      }
+    });
     if (tool !== 'measure') M.measure = null;
     M.fogPreview = null;
     renderPanel(); requestDraw();
