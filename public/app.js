@@ -150,6 +150,8 @@ $('logoutBtn').onclick = async () => { await api('/api/logout', {}); location.re
 async function showApp() {
   $('authCard').classList.add('hidden'); $('app').classList.remove('hidden'); $('logoutBtn').classList.remove('hidden');
   $('who').textContent = me.username + (me.isAdmin ? ' (admin)' : '');
+  // Tema salvo pra esta conta neste aparelho (theme.js).
+  if (window.CodexTheme) CodexTheme.applyForAccount(me.username);
   // Aba ADM só existe na tela da conta admin.
   if ($('adminTabBtn')) $('adminTabBtn').classList.toggle('hidden', !me.isAdmin);
   startPresence();
@@ -989,9 +991,140 @@ window.doExpr = (expr, label) => postRoll({ label, expr }, null).catch(e => aler
 });
 $('exprRoll').onclick = () => postRoll({ label: 'Rolador livre', expr: $('expr').value.trim(), freeRoller: true }, $('rollOut')).catch(e => alert(e.message));
 
-// ---------- Campanhas: pastas fechadas + sala da campanha ----------
-// A aba mostra só as pastas. Entrar numa pasta abre a sala dela
-// (personagens ligados, mapa, feed, revelado e o login do mestre).
+// ---------- Gaveta da campanha sobre o mapa ----------
+// Entrar numa campanha abre o mapa limpo. A sala inteira (o mesmo
+// #campRoom de antes: personagens, anotações, World Building, escudo,
+// fichas do grupo, Mesa viva, apresentar e feed/chat) é movida pra
+// dentro da gaveta lateral; fechada, sobra só a abinha na parede
+// esquerda pra puxar. Nada é duplicado: é o mesmo DOM, com os mesmos
+// painéis e permissões de sempre.
+let campaignDrawerOpen = false;
+let campaignExiting = false;
+const campRoomHome = $('campRoom') ? $('campRoom').parentNode : null;
+function mountCampaignDrawer() {
+  const drawer = $('campaignDrawer'), body = $('campaignDrawerBody'), room = $('campRoom');
+  if (!drawer || !body || !room) return;
+  if (room.parentNode !== body) body.appendChild(room);
+  room.classList.remove('hidden');
+  drawer.classList.remove('hidden');
+}
+function unmountCampaignDrawer() {
+  const drawer = $('campaignDrawer'), room = $('campRoom');
+  setCampaignDrawer(false);
+  if (drawer) drawer.classList.add('hidden');
+  if (room && campRoomHome && room.parentNode !== campRoomHome) campRoomHome.appendChild(room);
+  if (room) room.classList.add('hidden');
+}
+window.setCampaignDrawer = open => {
+  campaignDrawerOpen = !!open;
+  const drawer = $('campaignDrawer'), panel = $('campaignDrawerPanel'), tab = $('campaignDrawerTab');
+  if (!drawer || !panel || !tab) return;
+  drawer.classList.toggle('open', campaignDrawerOpen);
+  panel.setAttribute('aria-hidden', campaignDrawerOpen ? 'false' : 'true');
+  if ('inert' in panel) panel.inert = !campaignDrawerOpen;
+  tab.setAttribute('aria-expanded', campaignDrawerOpen ? 'true' : 'false');
+  tab.title = campaignDrawerOpen
+    ? 'Recolher os arquivos da campanha'
+    : 'Puxar os arquivos da campanha';
+  const chev = $('campaignDrawerChev');
+  if (chev) chev.textContent = campaignDrawerOpen ? '‹' : '›';
+};
+window.toggleCampaignDrawer = () => setCampaignDrawer(!campaignDrawerOpen);
+// Atalhos da gaveta: abrem a gaveta e rolam até a seção pedida.
+// Loja/sessão/música moram nas abas da Mesa viva (leva2.js); escudo
+// do jogador é o "Revelado pelo mestre" (gm.js), como na sala antiga.
+window.campaignDrawerJump = section => {
+  if (!openCampaignId) return;
+  const c = campaigns.find(x => x.id === openCampaignId);
+  const owner = !!(c && c.isOwner);
+  let targetId = 'campRoomCard';
+  if (section === 'notes') targetId = 'campNotesCard';
+  else if (section === 'world') targetId = 'worldPanel';
+  else if (section === 'sheets') targetId = 'campSheetsCard';
+  else if (section === 'present') targetId = 'campPresentCard';
+  else if (section === 'chat') targetId = 'campChatCard';
+  else if (section === 'gm') {
+    if (!owner && window.openRevealed) openRevealed(openCampaignId);
+    const gm = $('gmPanel');
+    targetId = gm && gm.innerHTML && !gm.classList.contains('hidden')
+      ? 'gmPanel' : 'campMasterCard';
+  } else if (section === 'shop' || section === 'session' || section === 'music') {
+    if (window.Leva2) Leva2.setTab(
+      section === 'shop' ? 'loja' : section === 'session' ? 'sessoes' : 'musica');
+    targetId = 'leva2Panel';
+  }
+  setCampaignDrawer(true);
+  requestAnimationFrame(() => {
+    const body = $('campaignDrawerBody'), target = $(targetId) || $('campRoomCard');
+    if (!body || !target) return;
+    const top = body.scrollTop +
+      target.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+    body.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  });
+};
+// Puxar a abinha com o dedo/mouse também abre e fecha (clique simples
+// continua valendo). Arrastar mexe só no transform/left da gaveta.
+(function wireCampaignDrawerTab() {
+  const drawer = $('campaignDrawer'), panel = $('campaignDrawerPanel'), tab = $('campaignDrawerTab');
+  if (!drawer || !panel || !tab) return;
+  let drag = null, suppressClickUntil = 0;
+  tab.addEventListener('click', () => {
+    if (Date.now() < suppressClickUntil) return;
+    toggleCampaignDrawer();
+  });
+  tab.addEventListener('pointerdown', e => {
+    if (e.button !== undefined && e.button !== 0) return;
+    drag = {
+      id: e.pointerId, startX: e.clientX, moved: false,
+      width: panel.getBoundingClientRect().width || 320,
+      base: campaignDrawerOpen ? 0 : -(panel.getBoundingClientRect().width || 320),
+      x: campaignDrawerOpen ? 0 : -(panel.getBoundingClientRect().width || 320)
+    };
+    try { tab.setPointerCapture(e.pointerId); } catch (err) { /* clique ainda funciona */ }
+  });
+  tab.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.startX;
+    if (Math.abs(dx) > 5) drag.moved = true;
+    if (!drag.moved) return;
+    drag.x = Math.max(-drag.width, Math.min(0, drag.base + dx));
+    drawer.classList.add('dragging');
+    panel.style.visibility = 'visible';
+    panel.style.transform = 'translateX(' + drag.x + 'px)';
+    tab.style.left = (drag.width + drag.x) + 'px';
+    e.preventDefault();
+  });
+  const finish = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const wasDrag = drag.moved, x = drag.x, width = drag.width;
+    drag = null;
+    drawer.classList.remove('dragging');
+    panel.style.transform = '';
+    panel.style.visibility = '';
+    tab.style.left = '';
+    if (wasDrag) {
+      suppressClickUntil = Date.now() + 350;
+      setCampaignDrawer(x > -width / 2);
+    }
+  };
+  tab.addEventListener('pointerup', finish);
+  tab.addEventListener('pointercancel', finish);
+  // Esc recolhe a gaveta antes de o mapa interpretar como "voltar".
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !campaignDrawerOpen || !openCampaignId) return;
+    e.preventDefault(); e.stopPropagation();
+    setCampaignDrawer(false);
+  }, true);
+})();
+// Voltar/fechar o mapa (botão ou Esc no map.js) sai da campanha:
+// o mapa é a tela principal dela agora, não uma tela separada.
+window.__campaignMapClosed = id => {
+  if (!campaignExiting && openCampaignId === id) exitCampaign();
+};
+
+// ---------- Campanhas: pastas fechadas + mapa com gaveta ----------
+// A aba mostra só as pastas. Entrar numa pasta abre direto o mapa,
+// com a sala recolhida na gaveta lateral (abinha da esquerda).
 window.showCampCreate = () => {
   $('campHome').classList.add('hidden');
   $('campRoom').classList.add('hidden');
@@ -1031,7 +1164,7 @@ function renderCampaigns() {
       <b>${esc(c.name)}</b>
       <span class="folder-meta">${c.isOwner ? 'Você é o mestre' : 'Mestre: ' + esc(c.ownerName || '')}
         · ${c.memberCount || 0} jogador(es)${c.description ? '<br>' + esc(c.description) : ''}</span>
-      <span class="folder-open">Entrar na campanha →</span>
+      <span class="folder-open">Entrar direto no mapa →</span>
     </button>`).join('')
     : '<p class="muted">Nenhuma campanha ainda. Toque em “Nova campanha” pra criar a sua ou entrar com o código de um mestre.</p>';
 }
@@ -1041,27 +1174,44 @@ window.enterCampaign = id => {
   if (window.GmPanel) GmPanel.onCampaignChange(id);
   $('campCreate').classList.add('hidden');
   $('campHome').classList.add('hidden');
-  $('campRoom').classList.remove('hidden');
+  // A sala vai pra gaveta recolhida e o mapa abre limpo por cima.
+  mountCampaignDrawer();
+  setCampaignDrawer(false);
   renderCampaigns(); renderCampRoom(); loadFeed();
   if (current) renderSheet();
   window.scrollTo(0, 0);
+  if (window.openCampaignMap) openCampaignMap(id);
 };
 window.exitCampaign = () => {
-  openCampaignId = null; campNotes = null;
-  clearTimeout(campNoteTimer);
-  if (window.GmPanel) GmPanel.close();
-  if (window.WorldPanel) WorldPanel.close();
-  if (window.Leva2) Leva2.close();
-  $('campRoom').classList.add('hidden');
-  $('campRoom').innerHTML = '';
-  $('campHome').classList.remove('hidden');
-  renderCampaigns();
-  window.scrollTo(0, 0);
+  if (campaignExiting) return;
+  campaignExiting = true;
+  try {
+    openCampaignId = null; campNotes = null;
+    clearTimeout(campNoteTimer);
+    if (window.GmPanel) GmPanel.close();
+    if (window.WorldPanel) WorldPanel.close();
+    if (window.Leva2) Leva2.close();
+    unmountCampaignDrawer();
+    if (window.closeCampaignMap) closeCampaignMap();
+    $('campRoom').innerHTML = '';
+    $('campHome').classList.remove('hidden');
+    renderCampaigns();
+    window.scrollTo(0, 0);
+  } finally {
+    campaignExiting = false;
+  }
 };
-// Sala da campanha aberta: tudo dela fica aqui dentro.
+// Sala da campanha aberta: tudo dela fica aqui dentro (na gaveta
+// lateral sobre o mapa — ver mountCampaignDrawer).
 function renderCampRoom() {
   const c = campaigns.find(x => x.id === openCampaignId);
   if (!c) { exitCampaign(); return; }
+  const drawerBody = $('campaignDrawerBody');
+  const drawerScroll = drawerBody ? drawerBody.scrollTop : 0;
+  if ($('campaignDrawerTitle')) $('campaignDrawerTitle').textContent = c.name;
+  if ($('drawerSheetsBtn')) $('drawerSheetsBtn').classList.toggle('hidden', !c.isOwner);
+  if ($('drawerGmBtn')) $('drawerGmBtn').textContent =
+    c.isOwner ? '🛡️ Escudo' : '📜 Revelado';
   // Preserva o Escudo aberto e a senha digitada ao atualizar a sala.
   const oldPanel = $('gmPanel');
   const keepPanel = oldPanel && oldPanel.innerHTML ? oldPanel : null;
@@ -1071,7 +1221,7 @@ function renderCampRoom() {
   $('campRoom').innerHTML = `
     <div class="screen-head"><button class="ghost" onclick="exitCampaign()">← Campanhas</button>
       <h2>📁 ${esc(c.name)}</h2></div>
-    <div class="card">
+    <div class="card" id="campRoomCard">
       ${c.description ? `<p style="margin-top:0">${esc(c.description)}</p>` : ''}
       <p class="muted">${c.isOwner && c.mine === false
         ? 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro · 👑 você está acompanhando como ADM (só você vê isso)'
@@ -1079,7 +1229,7 @@ function renderCampRoom() {
         ? 'Você é o mestre desta campanha. Código dos jogadores: <b>' + esc(c.code || '') + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro'
         : 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro'}</p>
       <div class="row">
-        <button onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
+        <button onclick="setCampaignDrawer(false)">🗺 Voltar ao mapa</button>
         <button class="ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
         <button class="ghost" onclick="exportCampaignJson(${c.id})" title="Baixar backup JSON da campanha (sem senhas; jogador baixa só o que vê)">⬇ Backup JSON</button>
         ${c.isOwner && c.mine === false ? '' : `<button class="ghost" onclick="delCampaign(${c.id})">${c.mine ? 'Apagar campanha' : 'Sair da campanha'}</button>`}
@@ -1093,12 +1243,12 @@ function renderCampRoom() {
           label: '📣 Mostrar ' + ch.name + ' pra mesa' })).join('')}</div>` : ''}
     </div>
     ${c.isOwner ? `
-    <div class="card" aria-label="Fichas do grupo">
+    <div class="card" id="campSheetsCard" aria-label="Fichas do grupo">
       <h2>👁 Fichas do grupo — acompanhamento do mestre</h2>
       <p class="muted">Fichas dos personagens ligados, em só leitura, com PV e estado atualizados. Quem edita é o dono de cada ficha.</p>
       <div id="campSheets"><p class="muted">Carregando fichas do grupo...</p></div>
     </div>
-    <div class="master-login" aria-label="Login do mestre">
+    <div class="master-login" id="campMasterCard" aria-label="Login do mestre">
       <h2>🛡️ Login do mestre</h2>
       <p class="muted">Coloque a senha do mestre desta campanha pra liberar os seus arquivos: anotações, preparos, NPCs secretos, bestiário e o Escudo do mestre. Jogador não vê nada disso.</p>
       <div class="row">
@@ -1112,7 +1262,7 @@ function renderCampRoom() {
         : '<p class="muted">Você ainda não definiu uma senha: entre e defina uma nas configurações do escudo pra proteger seus arquivos.</p>'}
     </div>` : ''}
     <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
-    <div class="card" aria-label="Anotações da campanha">
+    <div class="card" id="campNotesCard" aria-label="Anotações da campanha">
       <h2>📝 Anotações</h2>
       <div class="notes-tabs" role="tablist" aria-label="Tipo de anotação">
         <button type="button" id="noteTabPrivate" onclick="setCampNoteKind('private')">🔒 Minha anotação privada</button>
@@ -1129,9 +1279,9 @@ function renderCampRoom() {
     </div>
     <div class="card" id="worldPanel" aria-label="World Building"></div>
     <div id="leva2Panel" aria-label="Mesa viva"></div>
-    ${window.PresentPanel ? PresentPanel.senderHtml(c.id,
-      { isOwner: c.isOwner, characters: linked }) : ''}
-    <div class="card"><h2>🎲 Rolagens e chat <span class="muted" id="feedTitle"></span></h2>
+    <div id="campPresentCard">${window.PresentPanel ? PresentPanel.senderHtml(c.id,
+      { isOwner: c.isOwner, characters: linked }) : ''}</div>
+    <div class="card" id="campChatCard"><h2>🎲 Rolagens e chat <span class="muted" id="feedTitle"></span></h2>
       <form class="row" onsubmit="return sendFeedChat(event)">
         <input id="feedChatInput" maxlength="1000" autocomplete="off" placeholder="Escrever pra mesa..." style="flex:1;min-width:180px">
         <button type="submit">Enviar</button>
@@ -1148,6 +1298,7 @@ function renderCampRoom() {
   if (window.syncFeedChatHint) syncFeedChatHint();
   loadCampNotes().catch(() => {});
   loadFeed().catch(() => {});
+  if (drawerBody) drawerBody.scrollTop = drawerScroll;
 }
 // ---------- Anotações da campanha: privada + em conjunto ----------
 window.setCampNoteKind = kind => { campNoteKind = kind; renderCampNote(); };
