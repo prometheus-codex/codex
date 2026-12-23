@@ -384,7 +384,7 @@ body.has-tray{padding-bottom:138px}
 .btnlike.small{font-size:14px;padding:5px 12px 3px;box-shadow:3px 3px 0 var(--ink)}
 @media(max-width:640px){.portrait-sheet{width:76px;height:76px}.portrait-list{width:60px;height:60px}}
 /* Criação guiada */
-#wizardOverlay{position:fixed;inset:0;z-index:400;background:rgba(20,20,20,.55);display:grid;place-items:center;padding:10px}
+#wizardOverlay,#levelUpOverlay{position:fixed;inset:0;z-index:400;background:rgba(20,20,20,.55);display:grid;place-items:center;padding:10px}
 .wiz-box{background:var(--paper);border:4px solid var(--ink);border-radius:10px;box-shadow:10px 10px 0 var(--ink);
   width:min(1060px,100%);height:min(92dvh,860px);display:flex;flex-direction:column;overflow:hidden}
 .wiz-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--yellow);border-bottom:4px solid var(--ink);padding:10px 14px}
@@ -416,6 +416,15 @@ body.has-tray{padding-bottom:138px}
 .cond-chip{display:inline-flex;gap:5px;align-items:center;border:2px solid var(--ink);border-radius:999px;
   padding:1px 9px;margin:2px;background:#e5e7eb;font-weight:700;font-size:13px;cursor:pointer}
 .cond-chip.on{background:#fca5a5}
+.species-detail{background:#fff;border:3px solid var(--ink);border-radius:8px;box-shadow:var(--shadow-sm);padding:12px 14px;margin:10px 0}
+.species-detail h3{margin:0 0 4px}
+.species-meta{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.species-meta span{background:var(--yellow-soft);border:2px solid var(--ink);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700}
+.trait-list{margin:8px 0;padding-left:18px}
+.trait-list li{margin:4px 0}
+.feat-scroll{max-height:46vh;overflow:auto;padding-right:4px}
+.lu-feat{display:block;width:100%;text-align:left;margin:6px 0}
+
 @media(max-width:760px){
   .wiz-main{grid-template-columns:1fr}
   .wiz-main aside{display:none}
@@ -469,7 +478,7 @@ body.has-tray{padding-bottom:138px}
   .rh-title{font-size:18px}
   .rh-camp{display:none}
 }
-/* Área do mestre: segredos em painel escuro, revelado em cartão claro */
+/* Escudo do mestre: painel escuro, revelado em cartão claro */
 #gmPanel{background:#2a1e4f;color:#fff;border:4px solid var(--ink);border-radius:6px;
   box-shadow:var(--shadow);padding:18px;margin:16px 0}
 #gmPanel h2{background:var(--purple);color:#fff}
@@ -482,9 +491,17 @@ body.has-tray{padding-bottom:138px}
 .gm-hpbar{height:14px;background:#e5e7eb;border:3px solid var(--ink);border-radius:999px;overflow:hidden;margin:4px 0 8px}
 .gm-hpbar span{display:block;height:100%;background:var(--green)}
 .gm-revealed-card{border-top:12px solid var(--purple)}
+.gm-ini-row{cursor:grab}
+.gm-ini-row.gm-acted{opacity:.55}
+.gm-ini-row input{width:64px}
+#encounterBanner{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:1200;
+  background:var(--yellow-soft,#fff3bf);color:var(--ink);border:4px solid var(--ink);
+  border-radius:8px;box-shadow:var(--shadow);padding:12px 16px;max-width:min(94vw,560px);
+  font-weight:bold;text-align:center}
 </style>
 </head>
 <body>
+<div id="encounterBanner" class="hidden" role="alert"></div>
 <div class="wrap">
 <header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="logoutBtn" class="ghost hidden">Sair</button></header>
 
@@ -524,7 +541,7 @@ body.has-tray{padding-bottom:138px}
       <p class="muted">Quem entra com o código vê o mapa e o feed da campanha e move os tokens. O mestre compartilha o código que aparece na campanha dele.</p>
       <div id="campList"></div>
     </div>
-    <div id="gmPanel" class="hidden" aria-label="Área do mestre"></div>
+    <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
     <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>
   </section>
 
@@ -577,6 +594,7 @@ body.has-tray{padding-bottom:138px}
 </div>
 <script src="library.js"></script>
 <script src="rules.js"></script>
+<script src="progression.js"></script>
 <script src="app.js"></script>
 <script src="windows.js"></script>
 <script src="wizard.js"></script>
@@ -585,3 +603,4 @@ body.has-tray{padding-bottom:138px}
 <script src="gm.js"></script>
 </body>
 </html>
+</style>
