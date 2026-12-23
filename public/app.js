@@ -598,30 +598,140 @@ window.autoSpellStats = async () => {
 };
 window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; current.feats = $('featsIn').value.split(',').map(s => s.trim()).filter(Boolean); await saveCurrent(); await refresh(); alert('Salvo.'); };
 window.editSheet = () => { const c = current; charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)'); };
-window.levelUp = async () => {
+// ---------- Subida de nível guiada: características automáticas + escolhas ----------
+let LU = null;
+function luPlan(c) {
+  const level = c.level + 1;
+  const ctx = { subclass: c.subclass, chosen: c.choices || {},
+    knownSpells: (c.spells || []).filter(x => x.level > 0).map(x => x.name),
+    knownCantrips: (c.spells || []).filter(x => x.level === 0).map(x => x.name) };
+  const steps = [{ kind:'features', title:'Novidades do ' + level + 'º nível' }];
+  PROGRESSION.choicesForLevel(c.className, level, ctx).forEach(ch => steps.push(ch));
+  steps.push({ kind:'review', title:'Confirmar' });
+  return { level, steps, picks:{}, step:0, featSearch:'' };
+}
+function luStepComplete(st) {
+  if (st.kind === 'features' || st.kind === 'review') return true;
+  const pick = LU.picks[st.key];
+  if (st.kind === 'asi') return !!pick && (pick.type === 'feat' ? !!pick.feat
+    : pick.mode === '2' ? !!pick.plus2 : !!pick.plus1a && !!pick.plus1b && pick.plus1a !== pick.plus1b);
+  if (st.kind === 'spells') return true; // pode completar depois na ficha
+  return Array.isArray(pick) && pick.length >= st.count;
+}
+function luOptionsHtml(st) {
+  const pick = LU.picks[st.key] || [];
+  if (st.kind === 'expertise') {
+    const opts = Object.entries(current.skills || {}).filter(([, v]) => v === 1).map(([n]) => n);
+    if (!opts.length) return '<p class="muted">Nenhuma perícia com proficiência para virar expertise — marque perícias na ficha antes.</p>';
+    return '<div class="wiz-grid">' + opts.map(n => `<button type="button" class="wiz-card${pick.includes(n)?' on':''}" onclick="luToggle('${st.key}','${esc(n)}',${st.count})"><b>${esc(n)}</b><span>proficiência dobrada</span></button>`).join('') + '</div>';
+  }
+  return '<div class="wiz-grid">' + (st.options || []).map(o =>
+    `<button type="button" class="wiz-card${pick.includes(o.name)?' on':''}" onclick="luToggle('${st.key}','${esc(o.name).replace(/'/g,"\\'")}',${st.count})"><b>${esc(o.name)}</b><span>${esc(o.desc || '')}</span></button>`).join('') + '</div>';
+}
+function luAsiHtml(st) {
+  const pick = LU.picks[st.key] || { type:'ability', mode:'2', plus2:'', plus1a:'', plus1b:'', feat:'' };
+  const cats = st.epic ? ['Dádiva Épica','Geral'] : ['Geral'];
+  const q = LU.featSearch.toLowerCase();
+  const feats = (typeof FEATS !== 'undefined' ? FEATS : []).filter(([pt, en, cat]) => cats.includes(cat)
+    && (!q || pt.toLowerCase().includes(q) || en.toLowerCase().includes(q)));
+  const abOpts = sel => RULES.AB.map(k => `<option value="${k}" ${sel===k?'selected':''}>${RULES.AB_PT[k]} (${current.abilities[k]})</option>`).join('');
+  return `<div class="row">
+      <button class="small${pick.type==='ability'?'':' ghost'}" onclick="luAsi('${st.key}','type','ability')">Aumento de Atributo</button>
+      <button class="small${pick.type==='feat'?'':' ghost'}" onclick="luAsi('${st.key}','type','feat')">Talento${st.epic?' / Dádiva Épica':''}</button>
+    </div>` + (pick.type === 'ability' ? `
+    <div class="row">
+      <button class="small${pick.mode==='2'?'':' ghost'}" onclick="luAsi('${st.key}','mode','2')">+2 em um</button>
+      <button class="small${pick.mode==='1-1'?'':' ghost'}" onclick="luAsi('${st.key}','mode','1-1')">+1 em dois</button>
+    </div>
+    ${pick.mode === '2'
+      ? `<label>+2 em <select style="width:auto" onchange="luAsi('${st.key}','plus2',this.value)"><option value="">escolha…</option>${abOpts(pick.plus2)}</select></label>`
+      : `<div class="row"><label>+1 em <select style="width:auto" onchange="luAsi('${st.key}','plus1a',this.value)"><option value="">escolha…</option>${abOpts(pick.plus1a)}</select></label>
+         <label>+1 em <select style="width:auto" onchange="luAsi('${st.key}','plus1b',this.value)"><option value="">escolha…</option>${abOpts(pick.plus1b)}</select></label></div>`}
+    <p class="muted">Máximo 20 em cada atributo.</p>`
+  : `<input placeholder="Buscar talento..." value="${esc(LU.featSearch)}" oninput="luFeatSearch(this.value)">
+     <div class="feat-scroll">${feats.map(([pt, en, cat, desc]) =>
+       `<button type="button" class="wiz-card wide lu-feat${pick.feat===pt?' on':''}" onclick="luAsi('${st.key}','feat','${esc(pt).replace(/'/g,"\\'")}')"><b>${esc(pt)}</b><span>${esc(cat)} · ${esc(desc)}</span></button>`).join('') || '<p class="muted">Nenhum talento encontrado.</p>'}</div>`);
+}
+function luRender() {
+  let ov = document.getElementById('levelUpOverlay');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'levelUpOverlay'; document.body.appendChild(ov); }
+  const st = LU.steps[LU.step];
+  let body = '';
+  if (st.kind === 'features') {
+    const feats = PROGRESSION.featuresForLevel(current.className, LU.level);
+    body = `<h3>${esc(current.name)} vai para o ${LU.level}º nível de ${esc(current.className)}</h3>
+      <p class="muted">PV, proficiência, espaços de magia e recursos sobem sozinhos. Características novas entram na ficha automaticamente:</p>
+      <ul class="trait-list">${feats.map(([n, d]) => `<li><b>${esc(n)}:</b> ${esc(d)}</li>`).join('') || '<li>Sem característica nova neste nível — só os números sobem.</li>'}</ul>
+      ${LU.steps.length > 2 ? '<p>Depois você escolhe: ' + LU.steps.slice(1, -1).map(x => esc(x.title)).join(' · ') + '.</p>' : ''}`;
+  } else if (st.kind === 'review') {
+    const lines = LU.steps.slice(1, -1).map(x => {
+      const pick = LU.picks[x.key];
+      const txt = x.kind === 'asi'
+        ? (pick && pick.type === 'feat' ? 'talento ' + pick.feat
+          : pick ? (pick.mode === '2' ? '+2 ' + RULES.AB_PT[pick.plus2] : '+1 ' + RULES.AB_PT[pick.plus1a] + ', +1 ' + RULES.AB_PT[pick.plus1b]) : '—')
+        : (Array.isArray(pick) && pick.length ? pick.join(', ') : 'decidir depois');
+      return `<li><b>${esc(x.title)}:</b> ${esc(txt)}</li>`;
+    }).join('');
+    body = `<h3>Confirmar subida para o ${LU.level}º nível?</h3><ul class="trait-list">${lines || '<li>Só números e características automáticas.</li>'}</ul>`;
+  } else if (st.kind === 'asi') {
+    body = `<h3>${esc(st.title)}</h3>` + luAsiHtml(st);
+  } else {
+    const pick = LU.picks[st.key] || [];
+    body = `<h3>${esc(st.title)} (${pick.length}/${st.count})</h3>` + luOptionsHtml(st)
+      + (st.kind === 'spells' ? '<p class="muted">Pode escolher menos agora e completar depois na ficha/biblioteca.</p>' : '');
+  }
+  ov.innerHTML = `<div class="wiz-box" role="dialog" aria-label="Subir de nível">
+    <div class="wiz-head"><h2 style="margin:0">Subir de nível</h2>
+      <ol class="wiz-steps">${LU.steps.map((x, i) => `<li class="${i===LU.step?'on':i<LU.step?'done':''}">${esc(x.title)}</li>`).join('')}</ol>
+      <button class="small ghost" onclick="luClose()">✕</button></div>
+    <div class="wiz-main" style="grid-template-columns:1fr"><div class="wiz-body">${body}</div></div>
+    <div class="wiz-foot">
+      <button class="ghost" ${LU.step===0?'disabled':''} onclick="luGo(${LU.step-1})">← Voltar</button>
+      <span class="muted">${luStepComplete(st) ? 'Tudo certo ✓' : 'Escolha para continuar'}</span>
+      ${LU.step < LU.steps.length - 1
+        ? `<button ${luStepComplete(st)?'':'disabled'} onclick="luGo(${LU.step+1})">Avançar →</button>`
+        : `<button onclick="luConfirm()">Subir para o ${LU.level}º nível</button>`}
+    </div></div>`;
+}
+window.luClose = () => { const ov = document.getElementById('levelUpOverlay'); if (ov) ov.remove(); LU = null; };
+window.luGo = i => { LU.step = Math.max(0, Math.min(LU.steps.length - 1, i)); luRender(); };
+window.luToggle = (key, name, count) => {
+  const pick = LU.picks[key] || [];
+  LU.picks[key] = pick.includes(name) ? pick.filter(x => x !== name)
+    : count === 1 ? [name] : pick.length < count ? [...pick, name] : pick;
+  // Mestre de Batalha escolhido agora abre a escolha de manobras no mesmo nível
+  if (key === 'subclass' && name === 'Mestre de Batalha' && !LU.steps.some(x => x.key === 'maneuvers')) {
+    const extra = PROGRESSION.choicesForLevel(current.className, LU.level,
+      { subclass:name, chosen: current.choices || {} }).find(x => x.key === 'maneuvers');
+    if (extra) LU.steps.splice(LU.steps.length - 1, 0, extra);
+  }
+  luRender();
+};
+window.luAsi = (key, field, value) => {
+  LU.picks[key] = Object.assign({ type:'ability', mode:'2', plus2:'', plus1a:'', plus1b:'', feat:'' }, LU.picks[key], { [field]: value });
+  luRender();
+};
+window.luFeatSearch = v => { LU.featSearch = v; luRender();
+  const inp = document.querySelector('#levelUpOverlay input[placeholder^="Buscar"]');
+  if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
+window.luConfirm = async () => {
   const mode = current.hpMode === 'auto' ? 'avg'
     : confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
-  const r = await api('/api/characters/levelup', { id: current.id, mode });
-  current = r.character;
-  const notes = [];
-  if (current.level === 3 && !current.subclass && SUBCLASSES[current.className]) {
-    const pick = prompt('3º nível: escolha a subclasse digitando o nome:\n' + SUBCLASSES[current.className].join(', '));
-    const found = SUBCLASSES[current.className].find(s => s.toLowerCase() === String(pick || '').trim().toLowerCase());
-    if (found) { current.subclass = found; notes.push('subclasse ' + found); }
-  }
-  if ([4, 8, 12, 16, 19].includes(current.level)) {
-    const pick = prompt(current.level + 'º nível: talento ou aumento de atributo. Digite o nome do talento, ou +2 num atributo (ex.: +2 Força), ou deixe vazio para decidir depois.');
-    const m = String(pick || '').match(/^\+2\s+(.+)$/i);
-    if (m) {
-      const ab = ABILITIES.find(([, n]) => n.toLowerCase().startsWith(m[1].trim().toLowerCase()));
-      if (ab) { current.abilities[ab[0]] = Math.min(20, current.abilities[ab[0]] + 2); notes.push('+2 ' + ab[1]); }
-    } else if (pick && pick.trim()) {
-      current.feats = current.feats || []; current.feats.push(pick.trim()); notes.push('talento ' + pick.trim());
-    }
-  }
-  RULES.refreshAutoAttacks(current);
-  await saveCurrent(); await refresh(); renderSheet();
-  alert(`Nível ${current.level}! PV +${r.hpGain}, proficiência ${fmt(current.proficiencyBonus)}, espaços e recursos atualizados.` + (notes.length ? ' ' + notes.join(', ') + '.' : ''));
+  const picks = LU.picks, level = LU.level;
+  try {
+    const r = await api('/api/characters/levelup', { id: current.id, mode });
+    current = r.character;
+    const notes = PROGRESSION.applyPicks(current, level, picks);
+    RULES.refreshAutoAttacks(current);
+    await saveCurrent(); await refresh(); renderSheet(); luClose();
+    alert(`Nível ${current.level}! PV +${r.hpGain}, proficiência ${fmt(current.proficiencyBonus)}, espaços e recursos atualizados.`
+      + (notes.length ? ' Entrou: ' + notes.join('; ') + '.' : ''));
+  } catch (e) { alert(e.message); }
+};
+window.levelUp = () => {
+  if (current.level >= 20) return alert('Nível máximo (20).');
+  LU = luPlan(current);
+  luRender();
 };
 window.toggleInspiration = async () => { current.inspiration = !current.inspiration; await saveCurrent(); renderSheet(); };
 window.hpApply = async sign => {
