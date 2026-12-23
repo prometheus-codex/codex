@@ -224,6 +224,38 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
+// ---------- Visões seguras (ADM acompanhando / mestre acompanhando) ----------
+// Ficha como os outros a veem: whitelist via sanitizeChar + nome do dono.
+// Nada de rollControl/isAdmin/ownerId/campaignIds: a ficha do ADM, na
+// vista do mestre, é uma ficha comum, sem marca dos controles discretos.
+function sheetView(c, viewer) {
+  applySpellStats(c); applyFeatEffects(c);
+  (c.spells || []).forEach(sp => { if (sp.prepared === undefined) sp.prepared = true; });
+  const owner = state.users.find(u => u.id === c.ownerId);
+  return Object.assign(sanitizeChar(c), {
+    id: c.id, ownerName: owner ? owner.username : '',
+    mine: !!viewer && c.ownerId === viewer.id,
+    readonly: !viewer || c.ownerId !== viewer.id
+  });
+}
+function charSummary(c) {
+  applySpellStats(c); applyFeatEffects(c);
+  const owner = state.users.find(u => u.id === c.ownerId);
+  return { id: c.id, name: c.name, className: c.className, subclass: c.subclass || '',
+    level: c.level, species: c.species, lineage: c.lineage || '',
+    armorClass: c.armorClass, hpCurrent: c.hpCurrent, hpMax: c.hpMax,
+    hpTemp: c.hpTemp || 0, conditions: c.conditions || [],
+    concentration: c.concentration || '', portraitId: c.portraitId || '',
+    portrait: c.portraitId ? '' : (c.portrait || ''),
+    ownerName: owner ? owner.username : '',
+    campaignIds: (c.campaignIds || []).slice() };
+}
+// Rolagem como sai no feed/histórico: sem ownerId e sem qualquer marca
+// do controle discreto (a conta da rolagem é a mesma de uma comum).
+function publicRoll(r) {
+  return { id: r.id, campaignId: r.campaignId, characterName: r.characterName,
+    label: r.label, detail: r.detail, total: r.total, at: r.at };
+}
 const mod = s => Math.floor((s - 10) / 2);
 const profForLevel = l => 2 + Math.floor((l - 1) / 4);
 const SLOT_TABLE = { full: [[2],[3],[4,2],[4,3],[4,3,2],[4,3,3],[4,3,3,1],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2,1],[4,3,3,3,2,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1,1],[4,3,3,3,3,1,1,1,1],[4,3,3,3,3,2,1,1,1],[4,3,3,3,3,2,2,1,1]],
@@ -416,6 +448,51 @@ async function handle(req, res) {
 
   if (needAuth()) return;
 
+  // ---------- Aba do ADM: todos os usuários e suas fichas ----------
+  // Só a conta admin recebe isto; jogador/mestre comum leva 403 e nem
+  // fica sabendo que a aba existe (o botão também só aparece pro admin).
+  if (p === '/api/admin/users' && req.method === 'GET') {
+    if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
+    const users = state.users.map(u => ({
+      id: u.id, username: u.username, isAdmin: !!u.isAdmin,
+      rollControlActive: !!u.rollControl,
+      characters: state.characters.filter(c => c.ownerId === u.id).map(charSummary),
+      campaignsOwned: state.campaigns.filter(c => c.ownerId === u.id)
+        .map(c => ({ id: c.id, name: c.name })),
+      campaignsJoined: state.campaigns
+        .filter(c => c.ownerId !== u.id && (c.memberIds || []).includes(u.id))
+        .map(c => ({ id: c.id, name: c.name }))
+    })).sort((a, b) => (b.isAdmin - a.isAdmin) || a.username.localeCompare(b.username, 'pt-BR'));
+    return send(res, 200, { users,
+      totals: { users: users.length, characters: state.characters.length,
+        campaigns: state.campaigns.length } });
+  }
+  if (p === '/api/admin/character' && req.method === 'GET') {
+    if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
+    const c = state.characters.find(x => x.id === parseInt(url.searchParams.get('id') || '0', 10));
+    if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
+    return send(res, 200, { character: sheetView(c, me) });
+  }
+  // ---------- Fichas do grupo pro mestre acompanhar ----------
+  // Dentro da campanha, o mestre (dono) ou o ADM vê as fichas ligadas em
+  // só leitura, com PV/estado atuais. Jogador comum: 403, mesmo membro.
+  // Editar continua só do dono da ficha (/api/characters/update confere).
+  if ((p === '/api/campaign-sheets' || p === '/api/campaign-sheet') && req.method === 'GET') {
+    const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.isOwner(camp, me)) {
+      return send(res, 403, { error: 'Só o mestre desta campanha acompanha as fichas do grupo.' });
+    }
+    const linked = state.characters.filter(ch => (ch.campaignIds || []).includes(camp.id));
+    if (p === '/api/campaign-sheets') {
+      return send(res, 200, { campaignId: camp.id, campaignName: camp.name,
+        characters: linked.map(ch => Object.assign(charSummary(ch),
+          { campaignIds: undefined, mine: ch.ownerId === me.id })) });
+    }
+    const ch = linked.find(x => x.id === parseInt(url.searchParams.get('characterId') || '0', 10));
+    if (!ch) return send(res, 404, { error: 'Personagem não ligado a esta campanha.' });
+    return send(res, 200, { character: sheetView(ch, me) });
+  }
+
   if (p === '/api/characters' && req.method === 'GET') {
     // Normaliza fichas antigas (sem ataque de magia/CD ou sem marca de preparada)
     const mine = state.characters.filter(c => c.ownerId === me.id);
@@ -542,7 +619,7 @@ async function handle(req, res) {
       if (!c.code) changed = true;
       mapServer.ensureCode(c);
       const owner = state.users.find(u => u.id === c.ownerId);
-      return { id: c.id, name: c.name, description: c.description, ownerId: c.ownerId,
+      return { id: c.id, name: c.name, description: c.description,
         ownerName: owner ? owner.username : '', isOwner: mapServer.isOwner(c, me),
         code: mapServer.isOwner(c, me) ? c.code : undefined,
         // Só o mestre/admin sabe se o escudo tem senha (tela de login dele).
@@ -593,7 +670,7 @@ async function handle(req, res) {
         .filter(ch => (ch.campaignIds || []).includes(camp.id))
         .map(ch => { const o = state.users.find(u => u.id === ch.ownerId);
           return { id: ch.id, name: ch.name, hpCurrent: ch.hpCurrent, hpMax: ch.hpMax,
-            ownerId: ch.ownerId, ownerName: o ? o.username : '', mine: ch.ownerId === me.id }; });
+            ownerName: o ? o.username : '', mine: ch.ownerId === me.id }; });
     }
     return send(res, 200, out);
   }
@@ -613,8 +690,10 @@ async function handle(req, res) {
       if (!ch) return send(res, 200, summary);
       const o = state.users.find(u => u.id === ch.ownerId);
       if (owner || ch.ownerId === me.id) {
+        // Ficha filtrada (sheetView): pro mestre, a ficha do ADM parece
+        // uma ficha comum — sem controle discreto nem marca dele.
         return send(res, 200, { kind: 'character', mine: ch.ownerId === me.id,
-          character: Object.assign({}, ch, { ownerName: o ? o.username : '' }) });
+          character: sheetView(ch, me) });
       }
       return send(res, 200, Object.assign(summary, { kind: 'character',
         ownerName: o ? o.username : '', className: ch.className, level: ch.level }));
@@ -752,7 +831,10 @@ async function handle(req, res) {
           (reqRoll.bonus ? (reqRoll.bonus > 0 ? '+' : '') + reqRoll.bonus : ''),
         total: reqRoll.total, at: new Date().toISOString() });
       saveSoon();
-      return send(res, 200, { request: reqRoll });
+      return send(res, 200, { request: { characterId: reqRoll.characterId,
+        characterName: reqRoll.characterName, ownerName: reqRoll.ownerName,
+        bonus: reqRoll.bonus, status: reqRoll.status, die: reqRoll.die,
+        total: reqRoll.total, at: reqRoll.at } });
     }
     if (!gmServer.isGm(camp, me)) return send(res, 403, { error: 'Só o mestre/admin abre o escudo desta campanha.' });
     if (p === '/api/gm/unlock' && req.method === 'POST') {
@@ -926,7 +1008,7 @@ async function handle(req, res) {
     }
     const roll = { id: state.seq++, ownerId: me.id, campaignId: rollCamp ? rollCamp.id : null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
     state.rolls.push(roll); saveSoon();
-    return send(res, 200, { roll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble });
+    return send(res, 200, { roll: publicRoll(roll), dice: result.dice, crit: !!result.crit, fumble: !!result.fumble });
   }
   if (p === '/api/rolls' && req.method === 'GET') {
     const campId = parseInt(url.searchParams.get('campaignId') || '0', 10);
@@ -935,7 +1017,7 @@ async function handle(req, res) {
     const rolls = (camp && mapServer.canAccess(camp, me)
       ? state.rolls.filter(r => r.campaignId === campId && !r.secret)
       : state.rolls.filter(r => r.ownerId === me.id && !r.secret && (!campId || r.campaignId === campId)))
-      .slice(-100).reverse();
+      .slice(-100).reverse().map(publicRoll);
     return send(res, 200, { rolls });
   }
   if (p === '/api/rollcontrol' && req.method === 'POST') {
