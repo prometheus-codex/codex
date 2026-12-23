@@ -176,9 +176,10 @@ function readBody(req) {
 const mod = s => Math.floor((s - 10) / 2);
 const profForLevel = l => 2 + Math.floor((l - 1) / 4);
 const SLOT_TABLE = { full: [[2],[3],[4,2],[4,3],[4,3,2],[4,3,3],[4,3,3,1],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2,1],[4,3,3,3,2,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1,1],[4,3,3,3,3,1,1,1,1],[4,3,3,3,3,2,1,1,1],[4,3,3,3,3,2,2,1,1]],
-  half: [[],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2]],
-  pact: [[1],[2],[2],[2],[2],[2],[2],[2],[2],[2],[3],[3],[3],[3],[3],[3],[4],[4],[4],[4]] };
-const CASTER = { Bardo:'full', Clérigo:'full', Druida:'full', Feiticeiro:'full', Mago:'full', Paladino:'half', Patrulheiro:'half', Bruxo:'pact' };
+  half: [[2],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2]],
+  pact: [[1],[2],[2],[2],[2],[2],[2],[2],[2],[2],[3],[3],[3],[3],[3],[3],[4],[4],[4],[4]],
+  artificer: [[2],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2]] };
+const CASTER = { Bardo:'full', Clérigo:'full', Druida:'full', Feiticeiro:'full', Mago:'full', Paladino:'half', Patrulheiro:'half', Bruxo:'pact', 'Artífice':'artificer' };
 // Atributo de conjuração por classe (D&D 2024)
 const CAST_ABILITY = { Bardo:'cha', Bruxo:'cha', Clérigo:'wis', Druida:'wis', Feiticeiro:'cha', Mago:'int', Paladino:'cha', Patrulheiro:'wis', Artífice:'int' };
 // Ataque de magia = proficiência + modificador do atributo de conjuração; CD = 8 + ataque.
@@ -395,7 +396,14 @@ async function handle(req, res) {
     if (c.level >= 20) return send(res, 400, { error: 'Nível máximo.' });
     const die = HIT_DIE[c.className] || 8;
     const gain = (body.mode === 'roll' ? 1 + Math.floor(Math.random() * die) : Math.floor(die / 2) + 1) + mod(c.abilities.con);
-    c.level += 1; c.hpMax += Math.max(1, gain); c.hpCurrent += Math.max(1, gain);
+    c.level += 1;
+    if (c.hpMode === 'auto') { // PV recalcula pela fórmula; ganho = diferença
+      const con = mod(c.abilities.con);
+      let hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
+      if (c.species === 'Anão') hp += c.level;
+      const diff = Math.max(0, hp - c.hpMax);
+      c.hpMax = hp; c.hpCurrent = Math.min(c.hpMax, c.hpCurrent + diff);
+    } else { c.hpMax += Math.max(1, gain); c.hpCurrent += Math.max(1, gain); }
     const hpBeforeFeats = c.hpMax; applyFeatEffects(c); // Robustez: +2 PV neste nível
     const featHpGain = c.hpMax - hpBeforeFeats;
     c.proficiencyBonus = profForLevel(c.level);
@@ -410,16 +418,35 @@ async function handle(req, res) {
     const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
     applyFeatEffects(c);
+    c.resourceState = c.resourceState || {};
+    const die = HIT_DIE[c.className] || 8;
+    let healed = 0, diceSpent = 0;
     if (body.kind === 'long') {
-      c.hpCurrent = c.hpMax;
+      c.hpCurrent = c.hpMax; c.hpTemp = 0;
       (c.spellSlots || []).forEach(s => s.used = 0);
-      (c.spells || []).forEach(s => { if (s.fromFeat) s.freeUsed = false; }); // uso gratuito do talento volta
-      c.featState = c.featState || {}; c.featState.luckyUsed = 0; // pontos de sorte voltam
-    } else if (CASTER[c.className] === 'pact') {
-      (c.spellSlots || []).forEach(s => s.used = 0); // espaços de pacto voltam no descanso curto
+      (c.spells || []).forEach(s => { if (s.fromFeat) s.freeUsed = false; });
+      c.featState = c.featState || {}; c.featState.luckyUsed = 0;
+      c.resourceState = {}; // todos os recursos de classe voltam
+      c.hitDiceUsed = Math.max(0, (c.hitDiceUsed || 0) - Math.max(1, Math.floor(c.level / 2)));
+      c.deathSaves = { successes: 0, failures: 0 };
+      c.exhaustion = Math.max(0, (c.exhaustion || 0) - 1);
+      c.concentration = '';
+    } else {
+      // Descanso curto: gastar dados de vida pedidos (body.hitDice), pacto e
+      // recursos de descanso curto voltam. Recursos curtos conhecidos:
+      const SHORT_RESOURCES = ['canalizar', 'forma', 'folego', 'foco', 'inspiracao'];
+      SHORT_RESOURCES.forEach(k => delete c.resourceState[k]);
+      if (CASTER[c.className] === 'pact') (c.spellSlots || []).forEach(s => s.used = 0);
+      const want = Math.max(0, Math.min(c.level - (c.hitDiceUsed || 0), parseInt(body.hitDice || 0, 10) || 0));
+      for (let i = 0; i < want; i++) {
+        const gain = Math.max(0, 1 + Math.floor(Math.random() * die) + mod(c.abilities.con));
+        healed += gain; diceSpent++;
+      }
+      c.hitDiceUsed = (c.hitDiceUsed || 0) + diceSpent;
+      c.hpCurrent = Math.min(c.hpMax, c.hpCurrent + healed);
     }
     saveSoon();
-    return send(res, 200, { character: c });
+    return send(res, 200, { character: c, healed, diceSpent });
   }
   if (p === '/api/campaigns' && req.method === 'GET') {
     // Campanhas próprias + as que o jogador entrou com código (mapa/feed compartilhados).
@@ -626,7 +653,7 @@ function sanitizeChar(d) {
     alignment: String(d.alignment || '').slice(0, 40), armorClass: num(d.armorClass, 10, 0, 40),
     hpCurrent: num(d.hpCurrent, 10, -100, 999), hpMax: num(d.hpMax, 10, 1, 999), hpTemp: num(d.hpTemp, 0, 0, 999),
     initiative: num(d.initiative, 0, -10, 30), speed: String(d.speed || '9 m').slice(0, 30),
-    proficiencyBonus: num(d.proficiencyBonus, profForLevel(num(d.level, 1, 1, 20)), 0, 10),
+    proficiencyBonus: profForLevel(num(d.level, 1, 1, 20)), // sempre derivado do nível
     abilities: { str: num(ab.str, 10, 1, 30), dex: num(ab.dex, 10, 1, 30), con: num(ab.con, 10, 1, 30), int: num(ab.int, 10, 1, 30), wis: num(ab.wis, 10, 1, 30), cha: num(ab.cha, 10, 1, 30) },
     saveProficiencies: d.saveProficiencies || {}, skills: d.skills || {},
     attacks: Array.isArray(d.attacks) ? d.attacks.slice(0, 30).map(a => ({ ...a, kind: a.kind === 'ranged' || a.kind === 'melee' ? a.kind : undefined })) : [],
@@ -652,8 +679,47 @@ function sanitizeChar(d) {
     levelHistory: Array.isArray(d.levelHistory) ? d.levelHistory.slice(0, 40) : [],
     // Estado dos talentos ativos: contadores e escolhas (sorte, perícias do
     // Habilidoso, atributo do Resiliente, alternâncias −5/+10, troca do Alerta…)
-    featState: (d.featState && typeof d.featState === 'object' && !Array.isArray(d.featState)) ? d.featState : {}
+    featState: (d.featState && typeof d.featState === 'object' && !Array.isArray(d.featState)) ? d.featState : {},
+    // Automação (Foundry-like): equipamento equipado manda na CA; PV pode ser automático
+    acMode: d.acMode === 'auto' ? 'auto' : 'manual',
+    equippedArmor: String(d.equippedArmor || '').slice(0, 60),
+    equippedShield: !!d.equippedShield,
+    acBonus: num(d.acBonus, 0, -10, 10),
+    hpMode: d.hpMode === 'auto' ? 'auto' : 'manual',
+    lineage: String(d.lineage || '').slice(0, 60),
+    portrait: (typeof d.portrait === 'string' && d.portrait.startsWith('data:image/') && d.portrait.length < 400000) ? d.portrait : '',
+    gold: num(d.gold, 0, 0, 10000000),
+    conditions: Array.isArray(d.conditions) ? d.conditions.map(x => String(x).slice(0, 40)).slice(0, 20) : [],
+    exhaustion: num(d.exhaustion, 0, 0, 6),
+    concentration: String(d.concentration || '').slice(0, 80),
+    deathSaves: { successes: num((d.deathSaves||{}).successes, 0, 0, 3), failures: num((d.deathSaves||{}).failures, 0, 0, 3) },
+    hitDiceUsed: num(d.hitDiceUsed, 0, 0, 20),
+    resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
+    inspiration: !!d.inspiration
   };
+  // CA automática a partir de armadura/escudo/Destreza (espelho de rules.js)
+  if (c.acMode === 'auto') {
+    const ARMOR_BASE = { 'Acolchoada':[11,99],'Couro':[11,99],'Couro Batido':[12,99],'Pele':[12,2],'Camisão de Malha':[13,2],'Cota de Escamas':[14,2],'Peitoral':[14,2],'Meia Placa':[15,2],'Cota de Anéis':[14,0],'Cota de Malha':[16,0],'Talas':[17,0],'Placas':[18,0] };
+    const dex = mod(c.abilities.dex);
+    let base;
+    if (!c.equippedArmor || c.equippedArmor === 'Nenhuma' || !ARMOR_BASE[c.equippedArmor]) {
+      base = 10 + dex + (c.className === 'Bárbaro' ? mod(c.abilities.con) : c.className === 'Monge' ? mod(c.abilities.wis) : 0);
+    } else {
+      const [b, cap] = ARMOR_BASE[c.equippedArmor];
+      base = b + Math.min(dex, cap);
+    }
+    c.armorClass = base + (c.equippedShield ? 2 : 0) + c.acBonus;
+  }
+  // PV máximo automático: dado de vida + Constituição (média nos níveis seguintes)
+  if (c.hpMode === 'auto') {
+    const die = HIT_DIE[c.className] || 8;
+    const con = mod(c.abilities.con);
+    let hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
+    if (c.species === 'Anão') hp += c.level;
+    const diff = hp - c.hpMax;
+    c.hpMax = hp;
+    c.hpCurrent = Math.max(-100, Math.min(c.hpMax, c.hpCurrent + Math.max(0, diff)));
+  }
   return applyFeatEffects(applySpellStats(c));
 }
 
