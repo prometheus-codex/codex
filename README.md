@@ -5,6 +5,30 @@ conta, campanhas com feed de rolagens, fichas roláveis, criação guiada com as
 classes, espécies e antecedentes, subir de nível, biblioteca buscável PT/EN com
 link ao 5etools e importação de PDF com prévia editável.
 
+Cada campanha tem **canais de mapa estilo Owlbear Rodeo** (botão 🗺 Mapa):
+várias cenas por campanha (criar, renomear, apagar), cada canal com seu
+próprio mapa — imagem, grade ajustável, tokens arrastáveis com PV, névoa do
+mestre, desenho, medição em quadrados/metros, ponteiro e notas — em tela
+cheia, pensado para o celular. O mestre troca de canal e o grupo segue o
+canal ativo (jogador pode olhar outro canal e voltar com "Seguir mestre").
+O mestre compartilha o **código da campanha** e os jogadores entram com ele
+para ver o mesmo mapa e feed; a sincronização é por polling leve (sem
+websocket). A imagem de cada canal é **hospedada no servidor** (tabela
+`codex_images` no Postgres, criada automaticamente; sem banco, pasta
+`codex-images/` ao lado do `data.json`), servida por `/api/map-image/:id`
+com cache forte (ETag + immutable) — o polling nunca carrega base64. O
+upload continua comprimido no aparelho antes de enviar (máx. 2048px,
+WebP/JPEG), para não pesar no plano grátis.
+
+**Gerador de mapa com IA** (botão ✨ Mapa IA, só o mestre): descrição em
+português + estilos prontos (masmorra, floresta, taverna, cidade, caverna,
+navio, neve, deserto) geram uma prévia vista de cima com grade sutil, sem
+personagens/texto; "Usar como mapa deste canal" aplica no canal. Sem chave,
+usa o Pollinations Classic gratuito (limites do serviço: ~1 imagem a cada
+45s por IP, saída até ~940px no maior lado, marca d'água pequena). Com
+`POLLINATIONS_API_KEY` no ambiente, usa a API nova do Pollinations em
+1536×1024. A chave fica só no servidor, nunca vai ao navegador.
+
 ## Rodar localmente
 
 ```bash
@@ -59,6 +83,9 @@ alguns minutos antes da sessão resolve.
 | `ADMIN_USERNAME` | Login da conta admin (padrão: Prometheus) |
 | `DATABASE_URL` | Postgres (recomendado em produção) |
 | `DATA_FILE` | Caminho do JSON local (só sem DATABASE_URL) |
+| `POLLINATIONS_API_KEY` | Opcional: chave do Pollinations p/ gerar mapa IA maior (1536×1024); sem ela, usa o Classic grátis |
+| `POLLINATIONS_MODEL` | Opcional: modelo da API nova (padrão `flux`) |
+| `MAP_AI_URL` | Opcional: rota própria de geração de imagem (GET `?prompt=&width=&height=` devolve a imagem) |
 
 A conta admin (primeiro cadastro com o login de `ADMIN_USERNAME`, enquanto
 não houver nenhum admin) tem personagens ilimitados e o painel discreto de controle do
@@ -74,3 +101,11 @@ próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
   SRD 5.2 (licença CC) pode ser expandido livremente em `public/library.js`.
 - Sessões e dados ficam num único registro JSON no Postgres — ótimo para um
   grupo de RPG; não é arquitetura para milhares de usuários simultâneos.
+
+## Automação, criação guiada e janela da ficha
+
+- **Motor de regras** (`public/rules.js`): classes (dado de vida, resistências, perícias, conjuração, recursos), espécies com linhagens, antecedentes 2024 (atributos, talento de origem, perícias, equipamento), armas com maestria e armaduras. Resumos próprios, sem texto protegido.
+- **Ficha automática**: modificadores, proficiência, CA por armadura/escudo/Destreza (com teto), PV máximo pela fórmula (opcional), iniciativa, passivas, CD/ataque de magia, espaços (inclui meio-conjuradores e Pacto), recursos de classe, ataques de armas equipadas recalculados, condições com vantagem/desvantagem, concentração, exaustão, testes de morte, descanso curto gastando dados de vida e longo completo, subir de nível com escolhas de subclasse/talento.
+- Fichas antigas continuam manuais até o jogador ligar "Automatizar CA/PV" — números existentes não mudam sozinhos.
+- **Criação guiada**: assistente em 9 passos (espécie/linhagem, antecedente, classe/subclasse, atributos padrão/compra/rolar/manual, perícias/expertise, magias com busca, equipamento item a item, identidade com retrato e gerador de nome, revisão) com prévia ao vivo.
+- **Janela flutuante**: a ficha abre como janela arrastável e redimensionável (tela cheia no celular), minimiza para uma caixinha com nome/PV/CA que também arrasta e reabre ao clicar; várias fichas minimizadas ao mesmo tempo; posição lembrada na sessão.
