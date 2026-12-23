@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v17';
+const CACHE_VERSION = 'codex-v18';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -64,6 +64,24 @@ self.addEventListener('activate', event => {
     // recarrega suave (uma vez) pra não ficar com JS velho na tela.
     const clients = await self.clients.matchAll({ type: 'window' });
     clients.forEach(c => c.postMessage({ type: 'codex-sw-updated', version: CACHE_VERSION }));
+  })());
+});
+
+// Clique na notificação de mensagem: foca a aba/app aberto e pede
+// pra página abrir a conversa certa; sem aba aberta, abre o site.
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const chatId = event.notification.data && event.notification.data.chatId;
+  event.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) {
+      if ('focus' in client) {
+        await client.focus();
+        if (chatId) client.postMessage({ type: 'codex-open-chat', chatId });
+        return;
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow('/');
   })());
 });
 
