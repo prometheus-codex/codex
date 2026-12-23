@@ -21,11 +21,41 @@ let pgPool = null;
 // no Postgres ou pasta codex-images/ ao lado do data.json).
 const imageStore = createImageStore(() => pgPool, DATA_FILE);
 // Escudo do mestre protegido por senha (definida pelo mestre da campanha):
-// desbloqueio vale 30 min e renova a cada uso. A conta admin acessa livre,
-// sem nenhuma diferença visível na interface.
+// depois de desbloquear, fica aberto enquanto o mestre estiver usando o
+// site (qualquer atividade renova); só tranca após 1 HORA sem mexer em
+// nada. A conta admin acessa livre, sem diferença visível na interface.
 const gmUnlocks = new Map(); // token -> { userId, campaignId, expires }
 const gmUnlockAttempts = new Map(); // userId:campaignId -> [timestamps]
-const GM_UNLOCK_MS = 30 * 60 * 1000;
+const GM_UNLOCK_MS = 60 * 60 * 1000; // 1 hora de inatividade
+// Presença (só a aba ADM vê): último acesso de cada usuário, gravado na
+// conta (lastSeenAt). Online = mexeu no site nos últimos 2 minutos e
+// ainda tem sessão (logout derruba na hora).
+const PRESENCE_ONLINE_MS = 2 * 60 * 1000;
+let presenceSavedAt = 0;
+function touchActivity(user) {
+  if (!user) return;
+  const now = Date.now();
+  user.lastSeenAt = now;
+  // Atividade em qualquer parte do site renova o escudo desbloqueado.
+  for (const u of gmUnlocks.values()) {
+    if (u.userId === user.id) u.expires = now + GM_UNLOCK_MS;
+  }
+  // Grava o último acesso no máximo 1x/min (não salva o estado a cada
+  // heartbeat); o valor em memória já vale pra aba ADM na hora.
+  if (now - presenceSavedAt > 60 * 1000) { presenceSavedAt = now; saveSoon(); }
+}
+// Polls automáticos (histórico, mapa, apresentação, revelado, encontro,
+// anotações, imagens) NÃO contam como "mexer no site": aba aberta e
+// parada não segura presença nem escudo. O heartbeat do cliente só é
+// enviado com interação recente (clique/tecla/toque/rolagem).
+function isAutoPoll(p, method) {
+  if (method !== 'GET') return false;
+  return p === '/api/rolls' || p === '/api/present' ||
+    p === '/api/campaign-map' || p === '/api/gm/revealed' ||
+    p === '/api/gm/encounter' || p === '/api/campaign-notes' ||
+    p === '/api/admin/users' || p === '/api/admin/campaigns' ||
+    p.startsWith('/api/map-image/') || p.startsWith('/api/image/');
+}
 function gmShieldLocked(camp, user, token) {
   if (!camp.gmPasswordHash || user.isAdmin) return false;
   const u = token ? gmUnlocks.get(String(token)) : null;
@@ -217,7 +247,7 @@ function checkPassword(pw, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(test));
 }
 function makeUser(username, password, isAdmin) {
-  return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null };
+  return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now() };
 }
 function adminUsername() { return (process.env.ADMIN_USERNAME || 'Prometheus').trim() || 'Prometheus'; }
 function hasAdmin() { return state.users.some(u => u.isAdmin); }
@@ -445,6 +475,7 @@ async function handle(req, res) {
   }
   const body = req.method === 'POST' ? await readBody(req) : {};
   const me = userFromReq(req);
+  if (me && p !== '/api/logout' && !isAutoPoll(p, req.method)) touchActivity(me);
   const needAuth = () => { if (!me) { send(res, 401, { error: 'Faça login.' }); return true; } return false; };
 
   if (p === '/api/register' && req.method === 'POST') {
@@ -469,11 +500,20 @@ async function handle(req, res) {
       u.isAdmin = true; if (u.rollControl === undefined) u.rollControl = null;
       console.log('Conta existente promovida a admin no login (senha mantida): ' + u.username);
     }
+    touchActivity(u);
     const token = newSession(u.id); saveSoon();
     return send(res, 200, { username: u.username, isAdmin: u.isAdmin }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); saveSoon(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'codex_session=; Path=/; Max-Age=0' }); }
   if (p === '/api/me') return send(res, 200, me ? { username: me.username, isAdmin: me.isAdmin } : { username: null });
+  // Heartbeat de presença: o cliente logado manda a cada ~25s SÓ se
+  // houve interação recente e a aba está visível. Renova presença e
+  // escudo; sem interação, nada é enviado e os dois vencem sozinhos.
+  if (p === '/api/presence/heartbeat' && req.method === 'POST') {
+    if (!me) return send(res, 401, { error: 'Faça login.' });
+    if (body.active !== false) touchActivity(me);
+    return send(res, 200, { ok: true, serverTime: Date.now() });
+  }
 
   if (needAuth()) return;
 
@@ -482,9 +522,13 @@ async function handle(req, res) {
   // fica sabendo que a aba existe (o botão também só aparece pro admin).
   if (p === '/api/admin/users' && req.method === 'GET') {
     if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
+    const now = Date.now();
     const users = state.users.map(u => ({
       id: u.id, username: u.username, isAdmin: !!u.isAdmin,
       rollControlActive: !!u.rollControl,
+      online: !!(u.lastSeenAt && now - u.lastSeenAt <= PRESENCE_ONLINE_MS &&
+        state.sessions.some(x => x.userId === u.id)),
+      lastSeenAt: u.lastSeenAt || null,
       characters: state.characters.filter(c => c.ownerId === u.id).map(charSummary),
       campaignsOwned: state.campaigns.filter(c => c.ownerId === u.id)
         .map(c => ({ id: c.id, name: c.name })),
@@ -492,9 +536,10 @@ async function handle(req, res) {
         .filter(c => c.ownerId !== u.id && (c.memberIds || []).includes(u.id))
         .map(c => ({ id: c.id, name: c.name }))
     })).sort((a, b) => (b.isAdmin - a.isAdmin) || a.username.localeCompare(b.username, 'pt-BR'));
-    return send(res, 200, { users,
+    return send(res, 200, { users, serverTime: now,
       totals: { users: users.length, characters: state.characters.length,
-        campaigns: state.campaigns.length } });
+        campaigns: state.campaigns.length,
+        online: users.filter(u => u.online).length } });
   }
   // Todas as campanhas do site, separadas na aba ADM: ele entra e lê
   // tudo (sala, escudo, anotação em conjunto, world building, mapas)
@@ -965,7 +1010,8 @@ async function handle(req, res) {
   }
   // ---------- Escudo do mestre: segredos por campanha ----------
   // Filtro no servidor: segredo só sai para dono/admin da campanha, e com
-  // a senha do escudo definida, só depois de desbloquear (30 min).
+  // a senha do escudo definida, só depois de desbloquear (fica aberto
+  // enquanto usar o site; tranca após 1 hora sem mexer em nada).
   // Jogador comum só recebe o revelado (filtrado) e o pedido de
   // iniciativa dos próprios personagens.
   if (p === '/api/gm/encounter' && req.method === 'GET') {
