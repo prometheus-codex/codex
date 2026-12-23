@@ -230,7 +230,13 @@ function ensureCode(campaign) {
 }
 function isOwner(campaign, user) { return !!user && (user.isAdmin || campaign.ownerId === user.id); }
 function canAccess(campaign, user) {
-  return !!user && (isOwner(campaign, user) || (campaign.memberIds || []).includes(user.id));
+  if (!user) return false;
+  if (isOwner(campaign, user)) return true;
+  // Banido perde o acesso na hora, mesmo se algum dado antigo ainda
+  // tiver o id dele na lista de membros.
+  const banned = (campaign.bannedMembers || []).some(b =>
+    (b && typeof b === 'object' ? b.userId : b) === user.id);
+  return !banned && (campaign.memberIds || []).includes(user.id);
 }
 
 function sanitizeToken(t, user, existing) {
