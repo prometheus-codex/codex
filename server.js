@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const mapServer = require('./map-server');
+const gmServer = require('./gm-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 
@@ -657,6 +658,65 @@ async function handle(req, res) {
     else if (!ch.campaignIds.includes(camp.id)) ch.campaignIds.push(camp.id);
     saveSoon(); return send(res, 200, { ok: true });
   }
+  // ---------- Área do mestre: segredos por campanha ----------
+  // Filtro no servidor: segredo só sai para dono/admin da campanha.
+  // Jogador comum só recebe o revelado (filtrado) em /api/gm/revealed.
+  if (p.startsWith('/api/gm')) {
+    const campId = req.method === 'GET'
+      ? parseInt(url.searchParams.get('campaignId') || '0', 10) : body.campaignId;
+    const camp = state.campaigns.find(c => c.id === campId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    if (p === '/api/gm/revealed' && req.method === 'GET') {
+      return send(res, 200, gmServer.revealedView(camp));
+    }
+    if (!gmServer.isGm(camp, me)) return send(res, 403, { error: 'Só o mestre/admin vê os segredos desta campanha.' });
+    if (p === '/api/gm' && req.method === 'GET') {
+      state.characters.forEach(c => { applySpellStats(c); applyFeatEffects(c); });
+      return send(res, 200, gmServer.gmView(camp, state.characters, state.users));
+    }
+    if (req.method === 'POST') {
+      let r = null;
+      if (p === '/api/gm/notes') {
+        r = body.action ? gmServer.noteAction(camp, body.action, body.id)
+          : gmServer.saveNote(camp, body.note || body);
+      } else if (p === '/api/gm/npcs') {
+        r = body.action ? gmServer.npcAction(camp, body.action, body.id, body.amount)
+          : gmServer.saveNpc(camp, body.npc || body);
+      } else if (p === '/api/gm/party') {
+        r = gmServer.partyAction(camp, state.characters, body);
+      } else if (p === '/api/gm/initiative') {
+        r = gmServer.initiativeAction(camp, state.characters, state.users, body,
+          () => 1 + Math.floor(Math.random() * 20));
+      } else if (p === '/api/gm/roll') {
+        // Rolagem secreta: mesmo motor de /api/roll, mas guardada na
+        // campanha — nunca entra em state.rolls (feed/histórico).
+        let result, detail;
+        if (body.expr) {
+          result = rollExpr(body.expr);
+          if (!result) return send(res, 400, { error: 'Expressão inválida. Ex.: 2d6+3' });
+          detail = `${body.expr} → [${result.dice.join(', ')}]${result.bonus ? (result.bonus > 0 ? '+' : '') + result.bonus : ''}`;
+        } else {
+          const bonus = parseInt(body.bonus || 0, 10) || 0;
+          const dice = [1 + Math.floor(Math.random() * 20)];
+          if (body.mode === 'adv' || body.mode === 'dis') dice.push(1 + Math.floor(Math.random() * 20));
+          const kept = body.mode === 'adv' ? Math.max(...dice) : body.mode === 'dis' ? Math.min(...dice) : dice[0];
+          result = { dice, bonus, total: kept + bonus, kept, crit: kept === 20, fumble: kept === 1 };
+          detail = `d20 [${dice.join(', ')}]${bonus ? (bonus > 0 ? '+' : '') + bonus : ''}${result.crit ? ' — CRÍTICO' : result.fumble ? ' — FALHA NATURAL' : ''}`;
+        }
+        const roll = gmServer.addSecretRoll(camp, {
+          label: body.label || 'Rolagem secreta', characterName: body.characterName || me.username,
+          detail, total: result.total, crit: result.crit, fumble: result.fumble });
+        saveSoon();
+        return send(res, 200, { roll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble, secret: true });
+      }
+      if (r) {
+        if (r.error) return send(res, r.code || 400, { error: r.error });
+        saveSoon();
+        return send(res, 200, r);
+      }
+    }
+    return send(res, 404, { error: 'Rota do mestre não encontrada.' });
+  }
   if (p === '/api/roll' && req.method === 'POST') {
     let result, detail;
     if (body.expr) {
@@ -678,6 +738,18 @@ async function handle(req, res) {
       detail = `d20 [${dice.join(', ')}]${bonus ? (bonus > 0 ? '+' : '') + bonus : ''}${result.crit ? ' — CRÍTICO' : result.fumble ? ' — FALHA NATURAL' : ''}`;
     }
     const rollCamp = body.campaignId ? state.campaigns.find(c => c.id === body.campaignId && mapServer.canAccess(c, me)) : null;
+    // Rolagem secreta do mestre: só dono/admin da campanha, e fica fora
+    // de state.rolls — feed e histórico dos jogadores nunca a recebem.
+    if (body.secret) {
+      if (!rollCamp || !gmServer.isGm(rollCamp, me)) {
+        return send(res, 403, { error: 'Rolagem secreta é só do mestre/admin da campanha.' });
+      }
+      const secretRoll = gmServer.addSecretRoll(rollCamp, {
+        label: body.label || 'Rolagem secreta', characterName: body.characterName || me.username,
+        detail, total: result.total, crit: result.crit, fumble: result.fumble });
+      saveSoon();
+      return send(res, 200, { roll: secretRoll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble, secret: true });
+    }
     const roll = { id: state.seq++, ownerId: me.id, campaignId: rollCamp ? rollCamp.id : null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
     state.rolls.push(roll); saveSoon();
     return send(res, 200, { roll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble });
@@ -687,8 +759,8 @@ async function handle(req, res) {
     const camp = campId ? state.campaigns.find(c => c.id === campId) : null;
     // Feed da campanha é compartilhado entre mestre e jogadores que entraram.
     const rolls = (camp && mapServer.canAccess(camp, me)
-      ? state.rolls.filter(r => r.campaignId === campId)
-      : state.rolls.filter(r => r.ownerId === me.id && (!campId || r.campaignId === campId)))
+      ? state.rolls.filter(r => r.campaignId === campId && !r.secret)
+      : state.rolls.filter(r => r.ownerId === me.id && !r.secret && (!campId || r.campaignId === campId)))
       .slice(-100).reverse();
     return send(res, 200, { rolls });
   }
