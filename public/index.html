@@ -469,6 +469,19 @@ body.has-tray{padding-bottom:138px}
   .rh-title{font-size:18px}
   .rh-camp{display:none}
 }
+/* Área do mestre: segredos em painel escuro, revelado em cartão claro */
+#gmPanel{background:#2a1e4f;color:#fff;border:4px solid var(--ink);border-radius:6px;
+  box-shadow:var(--shadow);padding:18px;margin:16px 0}
+#gmPanel h2{background:var(--purple);color:#fff}
+#gmPanel h3{color:var(--yellow-soft)}
+#gmPanel .muted{opacity:.85}
+#gmPanel .card{color:var(--ink)}
+#gmPanel .skill{color:var(--ink)}
+#gmPanel .gm-turn{background:var(--yellow-soft);outline:3px solid var(--red)}
+.gm-card textarea{margin:8px 0}
+.gm-hpbar{height:14px;background:#e5e7eb;border:3px solid var(--ink);border-radius:999px;overflow:hidden;margin:4px 0 8px}
+.gm-hpbar span{display:block;height:100%;background:var(--green)}
+.gm-revealed-card{border-top:12px solid var(--purple)}
 </style>
 </head>
 <body>
@@ -511,6 +524,7 @@ body.has-tray{padding-bottom:138px}
       <p class="muted">Quem entra com o código vê o mapa e o feed da campanha e move os tokens. O mestre compartilha o código que aparece na campanha dele.</p>
       <div id="campList"></div>
     </div>
+    <div id="gmPanel" class="hidden" aria-label="Área do mestre"></div>
     <div class="card"><h2>Feed de rolagens <span class="muted" id="feedTitle"></span></h2><div id="feed" class="feed"></div></div>
   </section>
 
@@ -525,8 +539,13 @@ body.has-tray{padding-bottom:138px}
         <button data-libtab="Antecedente">Antecedentes</button>
         <button data-libtab="Magia">Magias</button>
         <button data-libtab="Monstro">Monstros</button>
+        <button data-libtab="Regra">Regras</button>
       </div>
-      <div><label>Buscar nesta aba (português ou inglês)</label><input id="libSearch" placeholder="bola de fogo, fireball, paladino..."></div>
+      <div class="row" style="align-items:flex-end">
+        <div style="flex:1"><label>Buscar nesta aba (português ou inglês)</label><input id="libSearch" placeholder="bola de fogo, fireball, paladino..."></div>
+        <select id="libFilter" class="hidden" aria-label="Filtro da biblioteca" style="max-width:220px"></select>
+        <select id="libFilter2" class="hidden" aria-label="Segundo filtro da biblioteca" style="max-width:220px"></select>
+      </div>
       <p class="muted" id="libHint">Buscando em tudo. Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools.</p>
       <div id="libResults"></div>
     </div>
@@ -563,5 +582,6 @@ body.has-tray{padding-bottom:138px}
 <script src="wizard.js"></script>
 <script src="map.js"></script>
 <script src="history.js"></script>
+<script src="gm.js"></script>
 </body>
 </html>
