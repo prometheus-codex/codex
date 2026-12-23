@@ -484,7 +484,8 @@
       detail += '<div class="row"><label class="btnlike small" style="cursor:pointer;margin:0">🖼 ' +
         (imageId ? 'Trocar imagem do token' : 'Enviar imagem do token') +
         '<input type="file" accept="image/*" class="hidden" onchange="GmPanel.monsterImage(\'' + en + '\', this)"></label>' +
-        (imageId ? '<button class="small ghost" onclick="GmPanel.monsterImageRemove(\'' + en + '\')">Remover imagem</button>' : '') +
+        (imageId ? '<button class="small ghost" onclick="GmPanel.monsterImageRemove(\'' + en + '\')">Remover imagem</button>' +
+          (window.PresentPanel ? '<button class="small ghost" onclick="PresentPanel.presentTopic(' + campId + ',\'' + imageId + '\',\'' + esc(m.pt).replace(/'/g, "\\'") + '\')">📣 Apresentar pra mesa</button>' : '') : '') +
         '<span class="muted">vale pro token no mapa e pra esta ficha; sem imagem, fica o ícone do tipo</span></div>';
       detail += '<div class="row"><input id="gmBeastQty" type="number" value="1" min="1" max="20" ' +
         'style="width:64px" aria-label="Quantidade">' +
