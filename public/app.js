@@ -1354,26 +1354,83 @@ window.presenceHtml = u => {
     : d === 1 ? 'há 1 dia' : 'há ' + d + ' dias';
   return '<span class="presence"><span class="presence-dot" aria-hidden="true"></span>offline · visto ' + txt + '</span>';
 };
+// Cada conta é uma pasta fechada (nome, luzinha, contagens); clicar
+// abre e mostra personagens e campanhas dela. O estado aberto/fechado
+// fica guardado aqui (e na sessão), então presença ao vivo, busca e
+// recarregar a lista não fecham pasta aberta nem redesenham tudo:
+// abrir/fechar mexe só naquela pasta, no lugar.
+let adminOpenFolders = new Set();
+try { adminOpenFolders = new Set(JSON.parse(sessionStorage.getItem('adminOpenFolders') || '[]')); } catch (e) { /* sessão sem storage: só memória */ }
+let adminClosedFolders = new Set(); // fechadas à mão durante uma busca que abriu sozinha
+let adminFolderQuery = '';
+function saveAdminFolders() {
+  try { sessionStorage.setItem('adminOpenFolders', JSON.stringify([...adminOpenFolders])); } catch (e) { /* ok */ }
+}
+function paintAdminFolder(el, open) {
+  el.classList.toggle('open', open);
+  const head = el.querySelector('.admin-folder-head');
+  if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const icon = el.querySelector('.admin-folder-icon');
+  if (icon) icon.textContent = open ? '📂' : '📁';
+  const body = el.querySelector('.admin-folder-body');
+  if (body) body.classList.toggle('hidden', !open);
+}
+window.adminToggleFolder = id => {
+  const el = document.querySelector('[data-admin-folder="' + id + '"]');
+  const open = el ? !el.classList.contains('open') : !adminOpenFolders.has(id);
+  if (open) { adminOpenFolders.add(id); adminClosedFolders.delete(id); }
+  else { adminOpenFolders.delete(id); adminClosedFolders.add(id); }
+  saveAdminFolders();
+  if (el) paintAdminFolder(el, open);
+};
+window.adminSetAllFolders = open => {
+  for (const u of adminUsers) {
+    if (open) { adminOpenFolders.add(u.id); adminClosedFolders.delete(u.id); }
+    else { adminOpenFolders.delete(u.id); adminClosedFolders.add(u.id); }
+  }
+  saveAdminFolders();
+  document.querySelectorAll('[data-admin-folder]').forEach(el => paintAdminFolder(el, open));
+};
 window.renderAdminUsers = () => {
   const box = $('adminUsers'); if (!box) return;
   const q = (($('adminSearch') || {}).value || '').trim().toLowerCase();
   const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const nq = norm(q);
+  if (nq !== adminFolderQuery) { adminFolderQuery = nq; adminClosedFolders.clear(); }
+  const campBtns = (label, camps) => camps.length
+    ? '<p class="muted admin-folder-camps">' + label + ' ' + camps.map(c =>
+      `<button class="small ghost" onclick="adminOpenCampaign(${c.id})">${esc(c.name)} →</button>`).join(' ') + '</p>'
+    : '';
   const list = adminUsers.filter(u => !nq || norm(u.username).includes(nq) ||
     u.characters.some(ch => norm(ch.name).includes(nq) || norm(ch.className).includes(nq)))
     .slice().sort((a, b) => (b.online - a.online) || (b.isAdmin - a.isAdmin) ||
       a.username.localeCompare(b.username, 'pt-BR'));
-  box.innerHTML = list.length ? list.map(u => `
-    <div class="card" style="margin:10px 0">
-      <div class="row"><h3 style="flex:1;margin:0">${esc(u.username)}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</h3>
-      <span data-presence="${u.id}">${presenceHtml(u)}</span><span class="muted">${u.characters.length} ficha(s)</span></div>
-      <p class="muted">${u.campaignsOwned.length ? 'Mestre de: ' + u.campaignsOwned.map(c => esc(c.name)).join(', ') + '. ' : ''}${u.campaignsJoined.length ? 'Jogando em: ' + u.campaignsJoined.map(c => esc(c.name)).join(', ') + '.' : ''}</p>
-      ${u.characters.length ? u.characters.map(ch => `
-      <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
-        <span class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · PV ${ch.hpCurrent}/${ch.hpMax} · CA ${ch.armorClass}</span></span>
-        <button class="small" onclick="adminOpenChar(${ch.id})">👁 Acompanhar ficha</button></div>`).join('')
-      : '<p class="muted">Nenhuma ficha ainda.</p>'}
-    </div>`).join('')
+  box.innerHTML = list.length ? list.map(u => {
+    const campCount = u.campaignsOwned.length + u.campaignsJoined.length;
+    // Busca que achou pelo personagem/classe abre a pasta sozinha pra
+    // ele ver a ficha; busca pelo nome da conta mantém fechada.
+    const autoOpen = !!nq && !norm(u.username).includes(nq);
+    const open = (adminOpenFolders.has(u.id) || autoOpen) && !adminClosedFolders.has(u.id);
+    return `
+    <div class="admin-folder${open ? ' open' : ''}" data-admin-folder="${u.id}">
+      <button type="button" class="admin-folder-head" aria-expanded="${open}"
+        onclick="adminToggleFolder(${u.id})" title="Abrir/fechar a pasta desta conta">
+        <span class="admin-folder-icon" aria-hidden="true">${open ? '📂' : '📁'}</span>
+        <span class="admin-folder-name">${esc(u.username)}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</span>
+        <span data-presence="${u.id}">${presenceHtml(u)}</span>
+        <span class="admin-folder-counts">${u.characters.length} ficha(s) · ${campCount} campanha(s)</span>
+        <span class="admin-folder-arrow" aria-hidden="true">▸</span>
+      </button>
+      <div class="admin-folder-body${open ? '' : ' hidden'}">
+        ${campBtns('Mestre de:', u.campaignsOwned)}${campBtns('Jogando em:', u.campaignsJoined)}
+        ${u.characters.length ? u.characters.map(ch => `
+        <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
+          <span class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · PV ${ch.hpCurrent}/${ch.hpMax} · CA ${ch.armorClass}</span></span>
+          <button class="small" onclick="adminOpenChar(${ch.id})">👁 Acompanhar ficha</button></div>`).join('')
+        : '<p class="muted">Nenhuma ficha ainda.</p>'}
+      </div>
+    </div>`;
+  }).join('')
     : '<p class="muted">Nenhum usuário encontrado.</p>';
 };
 window.adminOpenChar = async id => {
