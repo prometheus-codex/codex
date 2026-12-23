@@ -18,7 +18,9 @@ websocket). A imagem de cada canal é **hospedada no servidor** (tabela
 `codex-images/` ao lado do `data.json`), servida por `/api/map-image/:id`
 com cache forte (ETag + immutable) — o polling nunca carrega base64. O
 upload continua comprimido no aparelho antes de enviar (máx. 2048px,
-WebP/JPEG), para não pesar no plano grátis.
+WebP/JPEG), para não pesar no plano grátis. O botão **🖼 Imagem** na barra
+do mapa (só o mestre) importa a imagem do aparelho direto para o canal
+aberto; também dá para trocar/remover pelo painel Grade.
 
 **Gerador de mapa com IA** (botão ✨ Mapa IA, só o mestre): descrição em
 português + estilos prontos (masmorra, floresta, taverna, cidade, caverna,
@@ -109,3 +111,23 @@ próximo d20 (exato ou mínimo, vale uma rolagem, não aparece no feed).
 - Fichas antigas continuam manuais até o jogador ligar "Automatizar CA/PV" — números existentes não mudam sozinhos.
 - **Criação guiada**: assistente em 9 passos (espécie/linhagem, antecedente, classe/subclasse, atributos padrão/compra/rolar/manual, perícias/expertise, magias com busca, equipamento item a item, identidade com retrato e gerador de nome, revisão) com prévia ao vivo.
 - **Janela flutuante**: a ficha abre como janela arrastável e redimensionável (tela cheia no celular), minimiza para uma caixinha com nome/PV/CA que também arrasta e reabre ao clicar; várias fichas minimizadas ao mesmo tempo; posição lembrada na sessão.
+- **Retrato do personagem**: enviar/trocar/remover foto a qualquer momento, na lista de personagens ou na própria ficha (botão 📷). A imagem é comprimida no aparelho (quadrado 512px, WebP/JPEG) e hospedada no servidor na mesma tabela/pasta das imagens de mapa (`/api/image/:id`, cache forte); a ficha guarda só o `portraitId`. Retratos antigos em base64 migram sozinhos na inicialização. O retrato aparece na lista, na ficha-janela e na caixinha minimizada (sem foto, mostra a inicial do nome).
+
+## Área do mestre (segredos)
+
+Botão **🤫 Segredos do mestre** em cada campanha do dono/admin: notas
+secretas em tópicos, NPCs/monstros secretos (PV, CA, ataque/dano,
+iniciativa, notas secretas + descrição pública) com rolagem rápida
+secreta, revelação seletiva de nota/NPC pros jogadores, rolagens
+secretas do mestre, iniciativa da cena (grupo + NPCs vivos, turno e
+rodada) e atalhos no grupo ligado (dano/cura em grupo respeitando PV
+temporário e avisando concentração, condição em massa).
+
+Segurança no servidor (`gm-server.js`): segredo só sai da API para o
+dono/admin da campanha. Jogador comum só recebe `/api/gm/revealed` com
+o que foi publicado — NPC revelado vai filtrado (nome, descrição
+pública e estado geral ileso/ferido/caído, sem PV/CA exatos nem notas
+secretas). Rolagem secreta mora na campanha, fora da lista pública de
+rolagens: não entra no feed nem no histórico sempre visível dos
+jogadores. A vista **Revelado pelo mestre** atualiza sozinha a cada 5s
+enquanto aberta.
