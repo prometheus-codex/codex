@@ -112,6 +112,17 @@
     campId = id; mode = 'gm'; stopRevealedPoll();
     loadGm(true).catch(function (e) { if (e.status !== 423) fail(e); });
   };
+  // Login do mestre dentro da campanha: mesma senha do escudo.
+  // Senha certa (ou escudo ainda sem senha) libera anotações, preparos
+  // e o Escudo do mestre. Erro volta pra tela mostrar sem abrir nada.
+  function masterLogin(id, password) {
+    campId = id; mode = 'gm'; stopRevealedPoll();
+    return api('/api/gm/unlock', { campaignId: id, password: password || '' })
+      .then(function (r) {
+        setGmToken(r.token);
+        return loadGm(true);
+      });
+  }
   function loadGm(scroll) {
     return apiGm('/api/gm?campaignId=' + campId).then(function (d) {
       if (mode !== 'gm') return;
@@ -417,6 +428,7 @@
   }
   window.GmPanel = {
     close: close,
+    masterLogin: masterLogin,
     onCampaignChange: function (id) { if (campId && campId !== id) close(); },
     newNote: function () {
       apiGm('/api/gm/notes', { campaignId: campId,
