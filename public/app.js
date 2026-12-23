@@ -647,6 +647,7 @@ async function postRoll(payload, outEl) {
   showTray(true); updateTray(r.roll, r.crit, r.fumble);
   if (outEl) outEl.innerHTML = `<div class="big">${r.roll.total}</div><p style="text-align:center">${esc(r.roll.label)} · ${esc(r.roll.detail)}</p>`;
   loadFeed();
+  if (window.RollHistory) RollHistory.refresh();
   return r;
 }
 window.doRoll = (label, bonus, kind) => {
