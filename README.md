@@ -649,3 +649,20 @@ e só os handouts dele), e a importação saneia tudo de novo.
   campanha ligada. Ficha é da conta (não conta no limite de 5
   personagens de D&D).
 - PWA `codex-v20` (precache inclui `call.js` e `leva3.js`).
+
+## Layout enxuto (engrenagem ⚙️)
+
+Leitura e teste do site inteiro (abas, fluxos, celular/PC, 4 temas) com
+reorganização pra ficar menos poluído: o essencial fica à mostra e as
+ações secundárias moram numa engrenagenzinha ⚙️ que abre um menu pequeno
+— foto/mostrar pra mesa/backup/apagar no cartão do personagem; foto,
+editar, macros, imprimir e backup no topo da ficha (descansos e subir de
+nível continuam visíveis); importar JSON nas engrenagens de Personagens e
+Campanhas; revelado/backup/sair-apagar na sala da campanha;
+configurações/instalar/sair na engrenagem do cabeçalho; editar/foto do
+perfil na engrenagem e molduras/Discord/notificações recolhidos em dobras
+na aba Conversas. Explicações longas viraram "ⓘ Como funciona" recolhido
+ou texto curto. A engrenagem fecha ao clicar fora, escolher ou Esc.
+Correção junto: `class-details.js` saiu do precache do PWA (o comentário
+já dizia que não entrava, mas a lista ainda tinha — 83 KB a menos por
+atualização). Cache `codex-v21`.
