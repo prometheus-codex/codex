@@ -605,6 +605,93 @@ body.map-open .win-body{padding-bottom:210px}
   background:var(--yellow-soft,#fff3bf);color:var(--ink);border:4px solid var(--ink);
   border-radius:8px;box-shadow:var(--shadow);padding:12px 16px;max-width:min(94vw,560px);
   font-weight:bold;text-align:center}
+
+/* ===== Organização: nada por cima de nada (celular e desktop) =====
+   --history-h e --tray-h são medidos em history.js (altura real da
+   faixa/gaveta de rolagens e da bandeja de dados). Todo o resto reserva
+   esse espaço: fim da página, ficha-janela, mapa, pop-ups e avisos. */
+:root{--history-h:0px;--tray-h:0px;--map-dock-h:68px;
+  --reserve-bottom:calc(var(--history-h) + var(--tray-h))}
+html{scroll-padding-bottom:calc(var(--reserve-bottom) + 16px);scroll-padding-top:12px}
+body,body.has-tray,body.has-history,body.has-history.has-tray{padding-bottom:calc(var(--reserve-bottom) + 28px)}
+img{max-width:100%}
+.row>*,.grid>*{min-width:0}
+input,select,textarea{min-width:0;max-width:100%}
+button,.btnlike{max-width:100%}
+h2{max-width:100%;overflow-wrap:anywhere}
+.card,.master-login,#gmPanel{overflow-wrap:anywhere}
+.skill{flex-wrap:wrap}
+.skill>span{min-width:0;overflow-wrap:anywhere}
+.skill>button{flex:none}
+.acc-head>span{min-width:0;overflow-wrap:anywhere}
+details.libclass>summary{overflow-wrap:anywhere}
+.wiz-foot{flex-wrap:wrap}
+.wiz-box{max-height:100%}
+.present-card{max-height:calc(100dvh - 28px)}
+
+/* Contraste: título claro sobre fundo escuro, escuro sobre cartão claro */
+.master-login h3,.master-login h4{color:var(--yellow-soft)}
+.master-login label{color:#fff}
+#gmPanel h4{color:var(--yellow-soft)}
+#gmPanel .card h3,#gmPanel .card h4{color:var(--ink)}
+.tabs button:nth-child(4){color:var(--ink)}
+.camp-folder .folder-open{background:#1e7a34}
+
+/* Bandeja de dados: sempre acima da faixa de rolagens, nunca atrás
+   da ficha-janela; se ficar alta demais, rola por dentro. */
+#diceTray,body.has-history #diceTray{bottom:var(--history-h);z-index:360;
+  max-height:calc(100dvh - var(--history-h));overflow-y:auto}
+body.map-open #diceTray,body.map-open.has-history #diceTray,body.map-open.history-open #diceTray{bottom:calc(var(--history-h) + var(--map-dock-h))}
+#trayLabel{max-width:100%;overflow-wrap:anywhere}
+#trayDetail{overflow-wrap:anywhere}
+
+/* Histórico/chat: faixa no celular, painel no desktop, sempre acima
+   da ficha e abaixo só dos pop-ups; botões nunca estouram a largura. */
+#rollHistory{z-index:350}
+.rh-head{flex-wrap:wrap;align-items:center}
+.rh-toggle{flex:1 1 100%;overflow:hidden}
+.rh-clear{flex:1 1 0;min-width:0}
+@media(max-width:1100px){
+  #rollHistory{height:54px;max-height:54px}
+  #rollHistory.open{height:min(46dvh,560px);max-height:min(46dvh,560px)}
+  #rollHistory:not(.open) .rh-clear{display:none}
+  #rollHistory:not(.open) .rh-list,#rollHistory:not(.open) .rh-composer{display:none}
+  .rh-head{min-height:50px}
+  .rh-title{font-size:18px}
+  body.has-history #mapOverlay,body.has-history.history-open #mapOverlay{bottom:var(--history-h)}
+}
+@media(min-width:1101px){
+  body.has-history{padding-right:308px}
+  body.has-history #diceTray{right:308px}
+  body.has-history #mapOverlay{right:308px}
+}
+
+/* Ficha-janela: o fim da ficha rola pra fora da bandeja/faixa. */
+.win-body{padding-bottom:calc(var(--reserve-bottom) + 28px);
+  scroll-padding-bottom:calc(var(--reserve-bottom) + 16px)}
+body.map-open .win-body{padding-bottom:calc(var(--reserve-bottom) + var(--map-dock-h) + 28px)}
+.sheet-chip{max-width:calc(100vw - 16px)}
+.chip-body{display:flex;align-items:center;gap:8px;min-width:0}
+.chip-name{overflow:hidden;text-overflow:ellipsis}
+
+/* Mapa: painel/pop-up acima do dock E da bandeja, sem cobrir os dois. */
+.map-panel{bottom:calc(var(--map-dock-h) + var(--tray-h) + 10px);
+  max-height:max(140px,min(52dvh,calc(100dvh - var(--history-h) - var(--map-dock-h) - var(--tray-h) - 120px)))}
+.map-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-channel-box,.map-top-btns{min-width:0}
+@media(max-width:640px){
+  .map-channel-box select{max-width:132px}
+  .map-panel{left:6px;right:6px;width:auto}
+}
+
+/* Pop-up minimizado e aviso de encontro: acima da faixa+bandeja. */
+.present-chip{bottom:calc(var(--reserve-bottom) + 12px);max-width:calc(100vw - 24px)}
+.present-chip button{max-width:100%}
+.present-chip button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#encounterBanner{bottom:calc(var(--reserve-bottom) + 12px);
+  max-height:calc(100dvh - var(--reserve-bottom) - 24px);overflow-y:auto}
+body.map-open .present-chip,body.map-open #encounterBanner{
+  bottom:calc(var(--reserve-bottom) + var(--map-dock-h) + 12px)}
 </style>
 </head>
 <body>
@@ -775,4 +862,3 @@ body.map-open .win-body{padding-bottom:210px}
 <script src="present.js"></script>
 </body>
 </html>
-</style>
