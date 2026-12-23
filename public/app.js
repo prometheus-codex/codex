@@ -63,7 +63,11 @@ window.portraitRemove = async id => {
 async function api(path, body) {
   const r = await fetch(path, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {});
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || 'Erro ' + r.status);
+  if (!r.ok) {
+    const e = new Error(data.error || 'Erro ' + r.status);
+    e.status = r.status; e.data = data;
+    throw e;
+  }
   return data;
 }
 
@@ -856,7 +860,7 @@ function renderCampaigns() {
     <div class="card" style="margin:8px 0"><div class="row"><h3 style="flex:1;margin:0">${esc(c.name)} ${activeCampaign===c.id?'· ativa':''}</h3>
     <button class="small" onclick="setCampaign(${c.id})">Usar esta campanha</button>
     <button class="small" onclick="openCampaignMap(${c.id})">🗺 Mapa</button>
-    ${c.isOwner ? `<button class="small" onclick="openGm(${c.id})">🤫 Segredos do mestre</button>` : ''}
+    ${c.isOwner ? `<button class="small" onclick="openGm(${c.id})">🛡️ Escudo do mestre</button>` : ''}
     <button class="small ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
     <button class="small ghost" onclick="delCampaign(${c.id})">${c.code ? 'Apagar' : 'Sair'}</button></div>
     <p class="muted">${esc(c.description||'')}</p>
