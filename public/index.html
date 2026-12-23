@@ -371,6 +371,18 @@ body.has-tray{padding-bottom:138px}
 .chip-name{font-family:Bangers,"Arial Black",sans-serif;font-size:19px;letter-spacing:.03em;white-space:nowrap}
 .chip-stats{font-weight:700;font-size:13px;background:#fff;border:2px solid var(--ink);border-radius:999px;padding:0 8px;white-space:nowrap}
 .chip-grip{opacity:.55}
+/* Retrato do personagem: lista, ficha e caixinha */
+.portrait-img{object-fit:cover;border:3px solid var(--ink);border-radius:8px;background:var(--blue);flex:none}
+.portrait-initial{display:grid;place-items:center;color:#fff;font-family:Bangers,"Arial Black",sans-serif}
+.portrait-list{width:72px;height:72px;font-size:36px}
+.portrait-sheet{width:96px;height:96px;font-size:48px}
+.portrait-chip{width:34px;height:34px;border-radius:50%;border-width:2px;font-size:18px}
+.char-card{display:flex;gap:12px;align-items:flex-start}
+.char-card-body{flex:1;min-width:0}
+.char-card-body h3{margin-top:0}
+.sheet-head{display:flex;gap:12px;align-items:center;margin:8px 0}
+.btnlike.small{font-size:14px;padding:5px 12px 3px;box-shadow:3px 3px 0 var(--ink)}
+@media(max-width:640px){.portrait-sheet{width:76px;height:76px}.portrait-list{width:60px;height:60px}}
 /* Criação guiada */
 #wizardOverlay{position:fixed;inset:0;z-index:400;background:rgba(20,20,20,.55);display:grid;place-items:center;padding:10px}
 .wiz-box{background:var(--paper);border:4px solid var(--ink);border-radius:10px;box-shadow:10px 10px 0 var(--ink);
