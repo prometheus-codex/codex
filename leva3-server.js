@@ -294,6 +294,39 @@ function createLeva3(ctx) {
 
   // ---------- Homebrew ----------
   const HB_KINDS = ['spell', 'item', 'feat', 'class', 'species'];
+  // Limite de criação por conta, por categoria. Quem já passou do
+  // limite (criou antes da regra) não perde nada: continua vendo,
+  // editando e usando; só não cria outro daquela categoria até
+  // apagar e voltar pra baixo do limite.
+  const HB_LIMIT_PER_KIND = 10;
+  const HB_KIND_LABEL = { spell: ['magia', 'magias'], item: ['item', 'itens'],
+    feat: ['talento', 'talentos'], class: ['classe', 'classes'],
+    species: ['raça/espécie', 'raças/espécies'] };
+  function homebrewCounts(state, me) {
+    ensureState(state);
+    const counts = {};
+    for (const k of HB_KINDS) counts[k] = 0;
+    for (const item of state.homebrew) {
+      if (item.ownerId === me.id && counts[item.kind] != null) counts[item.kind]++;
+    }
+    return counts;
+  }
+  function homebrewLimitError(state, me, kind, existing) {
+    // Editar mantendo a categoria é sempre permitido, mesmo acima do
+    // limite. Criar novo — ou mover um existente pra outra categoria
+    // — só entra se a categoria de destino estiver abaixo do limite.
+    if (existing && existing.kind === kind) return null;
+    const count = homebrewCounts(state, me)[kind] || 0;
+    if (count < HB_LIMIT_PER_KIND) return null;
+    const [singular, plural] = HB_KIND_LABEL[kind];
+    return { code: 409, kind, count, limit: HB_LIMIT_PER_KIND,
+      counts: homebrewCounts(state, me),
+      error: 'Limite de ' + HB_LIMIT_PER_KIND + ' ' + plural +
+        ' homebrew por conta atingido (você já tem ' + count +
+        '). Apague ' + (kind === 'item' || kind === 'feat'
+          ? 'um ' + singular + ' pra criar outro.'
+          : 'uma ' + singular + ' pra criar outra.') };
+  }
   function sanitizeHomebrew(state, me, body, existing) {
     const kind = HB_KINDS.includes(body.kind) ? body.kind
       : (existing ? existing.kind : null);
@@ -483,7 +516,8 @@ function createLeva3(ctx) {
     }
     if (p === '/api/homebrew' && req.method === 'GET') {
       const cid = parseInt(url.searchParams.get('campaignId') || '0', 10) || null;
-      send(res, 200, { items: homebrewList(state, me, cid) });
+      send(res, 200, { items: homebrewList(state, me, cid),
+        limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) });
       return true;
     }
     if (p === '/api/homebrew' && req.method === 'POST') {
@@ -494,11 +528,14 @@ function createLeva3(ctx) {
       }
       const r = sanitizeHomebrew(state, me, body, existing);
       if (r.error) { send(res, r.code || 400, { error: r.error }); return true; }
+      const limitErr = homebrewLimitError(state, me, r.item.kind, existing);
+      if (limitErr) { send(res, limitErr.code, limitErr); return true; }
       if (existing) Object.assign(existing, r.item);
       else state.homebrew.push(r.item);
       ctx.saveSoon();
       broadcast('campaign', {});
-      send(res, 200, { item: homebrewView(state, me, existing || r.item) });
+      send(res, 200, { item: homebrewView(state, me, existing || r.item),
+        limit: HB_LIMIT_PER_KIND, counts: homebrewCounts(state, me) });
       return true;
     }
     if (p === '/api/homebrew/delete' && req.method === 'POST') {
@@ -508,7 +545,8 @@ function createLeva3(ctx) {
         send(res, 404, { error: 'Homebrew não encontrado (só o dono apaga).' }); return true;
       }
       ctx.saveSoon();
-      send(res, 200, { ok: true }); return true;
+      send(res, 200, { ok: true, limit: HB_LIMIT_PER_KIND,
+        counts: homebrewCounts(state, me) }); return true;
     }
     if (p === '/api/ordem' && req.method === 'GET') {
       send(res, 200, { sheets: state.ordemSheets.filter(s => s.ownerId === me.id) });

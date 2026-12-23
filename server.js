@@ -559,8 +559,11 @@ const CAST_ABILITY = { Bardo:'cha', Bruxo:'cha', Clérigo:'wis', Druida:'wis', F
 // Ataque de magia = proficiência + modificador do atributo de conjuração; CD = 8 + ataque.
 // Só calcula quando a ficha não tem valor manual (spellStatsManual).
 function applySpellStats(c) {
-  const casterEntry = (c.classes || []).find(e => CAST_ABILITY[e.name]);
-  const ab = CAST_ABILITY[c.className] || (casterEntry && CAST_ABILITY[casterEntry.name]);
+  // Classe homebrew conjuradora guarda o atributo em classes[].ability.
+  const casterEntry = (c.classes || []).find(e => CAST_ABILITY[e.name] ||
+    (e.caster && e.caster !== 'none' && ['str','dex','con','int','wis','cha'].includes(e.ability)));
+  const ab = CAST_ABILITY[c.className] ||
+    (casterEntry && (CAST_ABILITY[casterEntry.name] || casterEntry.ability));
   if (c.spellStatsManual) { // completa o par manual se só um foi digitado
     if (c.spellAttackBonus == null && c.spellSaveDc != null) c.spellAttackBonus = c.spellSaveDc - 8;
     if (c.spellSaveDc == null && c.spellAttackBonus != null) c.spellSaveDc = 8 + c.spellAttackBonus;
@@ -648,6 +651,7 @@ function sanitizeClasses(d) {
       level: Math.max(1, Math.min(20, parseInt(c.level, 10) || 1)),
       subclass: String(c.subclass || '').slice(0, 60),
       caster: ['full', 'half', 'third', 'pact', 'artificer', 'none'].includes(c.caster) ? c.caster : undefined,
+      ability: ['str','dex','con','int','wis','cha'].includes(c.ability) ? c.ability : undefined,
       hitDie: [6, 8, 10, 12].includes(Number(c.hitDie)) ? Number(c.hitDie) : undefined });
   }
   if (!out.length) return null;
@@ -2473,6 +2477,11 @@ function sanitizeChar(d) {
       prepared: num(s.level, 0, 0, 9) === 0 ? true : s.prepared !== false,
       fromFeat: s.fromFeat ? String(s.fromFeat).slice(0, 60) : undefined,
       freeUsed: s.fromFeat ? !!s.freeUsed : undefined,
+      // Magia homebrew (Oficina/criação guiada) mantém marca e resumo.
+      homebrew: s.homebrew ? true : undefined,
+      school: s.homebrew ? String(s.school || '').slice(0, 60) : undefined,
+      damage: s.homebrew ? String(s.damage || '').slice(0, 60) : undefined,
+      description: s.homebrew ? String(s.description || '').slice(0, 2000) : undefined,
       notes: String(s.notes || '').slice(0, 200)
     })) : [],
     spellSlots: Array.isArray(d.spellSlots) ? d.spellSlots.slice(0, 9) : slotsFor(d.className, num(d.level, 1, 1, 20)),
@@ -2490,6 +2499,8 @@ function sanitizeChar(d) {
         weightKg: Math.round(Math.max(0, Math.min(10000,
           Number(it.weightKg != null ? it.weightKg : it.weight) || 0)) * 100) / 100,
         description: String(it.description || '').slice(0, 500),
+        homebrew: it.homebrew ? true : undefined,
+        price: it.homebrew ? String(it.price || '').slice(0, 60) : undefined,
         source: String(it.source || '').slice(0, 100)
       })) : [],
     features: String(d.features || '').slice(0, 12000), notes: String(d.notes || '').slice(0, 8000),
@@ -2560,7 +2571,8 @@ function sanitizeChar(d) {
   }
   // PV máximo automático: dado de vida + Constituição (média nos níveis seguintes)
   if (c.hpMode === 'auto') {
-    const die = HIT_DIE[c.className] || 8;
+    // Classe homebrew: dado de vida vem de classes[0].hitDie.
+    const die = (c.classes && c.classes[0] && c.classes[0].hitDie) || HIT_DIE[c.className] || 8;
     const con = mod(c.abilities.con);
     let hp;
     if (c.classes && c.classes.length > 1) {
