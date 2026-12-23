@@ -852,6 +852,39 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
   #diceTray .inner{min-width:0}
   #trayInfo{min-width:0}
 }
+
+/* Bandeja de dados um pouco menor: explosão, textos e respiros mais
+   compactos no celular e no desktop, sem encolher o toque dos botões
+   principais (modos e Rolar continuam com 42px+ de altura). A reserva
+   de espaço segue medindo a altura real em history.js. */
+#diceTray{border-top-width:4px}
+#diceTray .inner{padding:7px 12px;gap:10px}
+#trayBurst{width:92px;height:78px}
+#trayTotal{font-size:42px;inset:5px}
+#trayPow{font-size:28px;right:-12px}
+#trayLabel{font-size:20px;padding:1px 10px 0}
+#trayDetail{font-size:14px;margin-top:4px}
+#diceTray .modes{gap:6px}
+#diceTray .modes button{font-size:15px;padding:6px 10px 4px;min-height:40px}
+#diceTray .free{gap:6px}
+#diceTray .free input{width:96px;padding:6px 8px;min-height:42px}
+#diceTray .free button{padding:6px 14px 4px;min-height:42px}
+#trayMacros{gap:6px;padding-top:6px}
+.macro-title{font-size:16px}
+.macro-chip{font-size:15px;padding:4px 10px 2px;min-height:36px}
+@media(max-width:640px){
+  #diceTray .inner{gap:7px;padding:6px 8px}
+  #trayBurst{width:68px;height:58px}
+  #trayTotal{font-size:30px;inset:4px}
+  #trayPow{font-size:22px;right:-8px}
+  #trayLabel{font-size:17px}
+  #trayDetail{font-size:13px;margin-top:3px}
+  #diceTray .modes{flex:1}
+  #diceTray .modes button{flex:1;font-size:14px;padding:6px 6px 4px;min-height:42px}
+  #diceTray .free input{min-height:44px}
+  #diceTray .free button{min-height:44px}
+  #trayMacros .muted{font-size:13px}
+}
 </style>
 </head>
 <body>
