@@ -184,9 +184,208 @@
     ['Condições', 'regra', 'Abalado, caído, desprevenido, fatigado etc. impõem penalidades — anote na ficha e confira com o mestre.']
   ].forEach(function (r) { LIB.push({ cat: 'Regra', name: r[0], tag: r[1], summary: r[2] }); });
 
+  // Biblioteca completa (public/t20-data.js): quando presente, ela
+  // substitui a resumida acima — raças/classes/origens/poderes/magias/
+  // itens/ameaças/deuses/regras com explicação própria de funcionamento.
+  var T20D = window.T20_DATA || null;
+  function dataSummary(x) {
+    return x.summary || x.description || x.desc || '';
+  }
+  if (T20D) {
+    if (Array.isArray(T20D.classes) && T20D.classes.length) {
+      var dataClasses = {};
+      T20D.classes.forEach(function (c) {
+        dataClasses[c.name] = Object.assign({}, CLASSES[c.name] || {}, c, {
+          hp: c.hp || (CLASSES[c.name] || {}).hp || 12,
+          hpLevel: c.hpLevel || (CLASSES[c.name] || {}).hpLevel || 3,
+          pm: c.pm != null ? c.pm : ((CLASSES[c.name] || {}).pm || 3),
+          key: c.key || (CLASSES[c.name] || {}).key || '',
+          fixed: c.fixed || (CLASSES[c.name] || {}).fixed || [],
+          choose: c.choose != null ? c.choose : ((CLASSES[c.name] || {}).choose || 2),
+          list: c.list || (CLASSES[c.name] || {}).list || [],
+          summary: dataSummary(c) || (CLASSES[c.name] || {}).summary || ''
+        });
+      });
+      CLASSES = dataClasses;
+    }
+    if (Array.isArray(T20D.races) && T20D.races.length) {
+      RACES = T20D.races.map(function (r) {
+        return [r.name, dataSummary(r)];
+      });
+    }
+    if (Array.isArray(T20D.origins) && T20D.origins.length) {
+      ORIGINS = T20D.origins.map(function (o) { return o.name || o; });
+    }
+    LIB = [];
+    (T20D.races || []).forEach(function (r) {
+      LIB.push({ cat: 'Raça', name: r.name, tag: r.size || 'raça',
+        summary: dataSummary(r), raw: r });
+    });
+    (T20D.classes || []).forEach(function (c) {
+      LIB.push({ cat: 'Classe', name: c.name,
+        tag: 'PV ' + c.hp + ' · PM ' + c.pm + '/nível',
+        summary: dataSummary(c), raw: c });
+    });
+    (T20D.origins || []).forEach(function (o) {
+      if (typeof o === 'string') o = { name: o };
+      LIB.push({ cat: 'Origem', name: o.name, tag: 'origem',
+        summary: dataSummary(o), raw: o });
+    });
+    (T20D.powers || []).forEach(function (x) {
+      LIB.push({ cat: 'Poder', name: x.name,
+        tag: [x.category, x.pm ? x.pm + ' PM' : '', x.action]
+          .filter(Boolean).join(' · ') || 'poder',
+        summary: dataSummary(x), raw: x });
+    });
+    (T20D.spells || []).forEach(function (x) {
+      LIB.push({ cat: 'Magia', name: x.name,
+        tag: [x.circle ? x.circle + 'º círculo' : '', x.type, x.school,
+          (x.pm != null ? x.pm : x.circle) + ' PM'].filter(Boolean).join(' · '),
+        summary: dataSummary(x), circle: x.circle || 1, type: x.type || '',
+        raw: x });
+    });
+    (T20D.items || []).forEach(function (x) {
+      LIB.push({ cat: 'Item', name: x.name,
+        tag: [x.kind, x.price, x.damage, x.defense ? 'Defesa +' + x.defense : '']
+          .filter(Boolean).join(' · ') || 'item',
+        summary: dataSummary(x), raw: x });
+    });
+    (T20D.monsters || []).forEach(function (x) {
+      LIB.push({ cat: 'Monstro', name: x.name,
+        tag: ['ND ' + (x.nd != null ? x.nd : '?'), x.type, x.size,
+          x.defense ? 'Defesa ' + x.defense : '', x.hp ? 'PV ' + x.hp : '']
+          .filter(Boolean).join(' · '),
+        summary: dataSummary(x), raw: x });
+    });
+    (T20D.gods || []).forEach(function (x) {
+      LIB.push({ cat: 'Deus', name: x.name, tag: x.domain || x.portfolio || 'divindade',
+        summary: dataSummary(x), raw: x });
+    });
+    (T20D.rules || []).forEach(function (x) {
+      LIB.push({ cat: 'Regra', name: x.name, tag: x.tag || 'regra',
+        summary: dataSummary(x), raw: x });
+    });
+  }
+  function libDetail(e) {
+    var r = e.raw || {}, out = [];
+    function line(label, value) {
+      if (value == null || value === '' ||
+          (Array.isArray(value) && !value.length)) return;
+      out.push('<div><b>' + E(label) + ':</b> ' +
+        E(Array.isArray(value) ? value.join(', ') : value) + '</div>');
+    }
+    line('Atributos', r.attributes && typeof r.attributes === 'object'
+      ? Object.keys(r.attributes).map(function (k) {
+          return k.toUpperCase() + ' ' + fmt(r.attributes[k]);
+        }).join(', ') : r.attributes);
+    line('Tamanho/deslocamento', [r.size, r.speed].filter(Boolean).join(' · '));
+    line('Perícias fixas', r.fixed);
+    if (r.choose != null) line('Escolhe', r.choose + ' perícias da lista');
+    line('Lista de perícias', r.list);
+    line('Benefícios', r.benefits);
+    line('Itens iniciais', r.items);
+    line('Pré-requisito', r.prereq || r.prerequisite);
+    line('Ação', r.action); line('Alcance/alvo', r.range || r.target);
+    line('Duração', r.duration); line('Resistência', r.resistance);
+    line('Preço', r.price); line('Dano/crítico',
+      [r.damage, r.crit].filter(Boolean).join(' · '));
+    line('Defesa/penalidade',
+      [r.defense ? '+' + r.defense : '', r.penalty].filter(Boolean).join(' · '));
+    line('PV/PM', [r.hp ? 'PV ' + r.hp : '', r.pm ? 'PM ' + r.pm : '']
+      .filter(Boolean).join(' · '));
+    line('Perícias', r.skills && typeof r.skills === 'object'
+      ? Object.keys(r.skills).map(function (k) {
+          return k + ' ' + fmt(r.skills[k]);
+        }).join(', ') : r.skills);
+    line('Tesouro', r.treasure);
+    var lists = [
+      ['Traços', r.traits], ['Poderes de classe', r.features || r.classFeatures],
+      ['Habilidades', r.abilities], ['Ataques', r.attacks],
+      ['Aprimoramentos', r.enhancements], ['Poderes concedidos', r.grantedPowers]
+    ];
+    lists.forEach(function (pair) {
+      if (!Array.isArray(pair[1]) || !pair[1].length) return;
+      out.push('<div><b>' + E(pair[0]) + ':</b><ul>' + pair[1].map(function (x) {
+        if (typeof x === 'string') return '<li>' + E(x) + '</li>';
+        var title = x.name || x.text || '';
+        var meta = [x.level ? 'nível ' + x.level : '',
+          x.pm != null ? '+' + x.pm + ' PM' : '',
+          x.bonus != null ? fmt(x.bonus) : '', x.damage || '']
+          .filter(Boolean).join(' · ');
+        return '<li><b>' + E(title) + '</b>' +
+          (meta ? ' <span class="muted">(' + E(meta) + ')</span>' : '') +
+          ((x.summary || x.description) && x.name
+            ? ' — ' + E(x.summary || x.description) : '') + '</li>';
+      }).join('') + '</ul></div>');
+    });
+    return out.length ? '<details class="hint"><summary>Como funciona</summary>' +
+      out.join('') + '</details>' : '';
+  }
+  function applyLibToDraft(d, entry) {
+    var r = entry.raw || {};
+    if (entry.cat === 'Raça') {
+      d.race = entry.name;
+      d.raceTraits = (r.traits || []).map(function (x) {
+        return typeof x === 'string' ? { name: x, description: '' }
+          : { name: x.name || '', description: x.summary || x.description || '' };
+      }).filter(function (x) { return x.name; });
+      if (r.size) d.size = r.size;
+      if (r.speed) d.speed = r.speed;
+    } else if (entry.cat === 'Classe') {
+      d.className = entry.name;
+      var feats = r.features || r.classFeatures || [];
+      d.classFeatures = feats.filter(function (x) {
+        return !x.level || x.level <= d.level;
+      }).map(function (x) {
+        return { name: x.name || '', level: x.level || 1,
+          description: x.summary || x.description || '' };
+      }).filter(function (x) { return x.name; });
+    } else if (entry.cat === 'Origem') {
+      d.origin = entry.name;
+      d.originBenefits = (r.benefits || []).map(function (x) {
+        return typeof x === 'string' ? x : (x.name || '');
+      }).filter(Boolean);
+    } else if (entry.cat === 'Poder') {
+      if (!d.powers.some(function (p) { return p.name === entry.name; })) {
+        d.powers.push({ name: entry.name, kind: r.category || entry.tag,
+          pm: r.pm || 0, action: r.action || '', prereq: r.prereq || '',
+          description: entry.summary });
+      }
+    } else if (entry.cat === 'Magia') {
+      if (!d.spells.some(function (s) { return s.name === entry.name; })) {
+        d.spells.push({ name: entry.name, circle: entry.circle || 1,
+          pm: r.pm != null ? r.pm : (entry.circle || 1),
+          type: entry.type || '', school: r.school || '',
+          action: r.action || '', range: r.range || '',
+          duration: r.duration || '', target: r.target || '',
+          resistance: r.resistance || '',
+          enhancements: (r.enhancements || []).map(function (x) {
+            return typeof x === 'string' ? { pm: 1, text: x }
+              : { pm: x.pm || 1, text: x.text || x.summary || x.name || '' };
+          }),
+          description: entry.summary });
+      }
+    } else if (entry.cat === 'Item') {
+      d.items.push({ name: entry.name, qty: 1, kind: r.kind || '',
+        price: r.price || '', weight: r.weight || '',
+        weightKg: Number(r.weightKg) || 0, notes: entry.summary });
+      if (r.damage && !d.attacks.some(function (a) { return a.name === entry.name; })) {
+        d.attacks.push({ name: entry.name,
+          skill: /arco|besta|funda|pistola|mosquete/i.test(entry.name)
+            ? 'Pontaria' : 'Luta',
+          bonus: 0, damage: r.damage, damageBonus: 0,
+          crit: r.crit || '20/x2', range: r.range || '', notes: entry.summary });
+      }
+      if (r.defense && /armadura/i.test(r.kind || '')) d.armorBonus = r.defense;
+      if (r.defense && /escudo/i.test(r.kind || '')) d.shieldBonus = r.defense;
+    } else if (entry.cat === 'Deus') {
+      d.deity = entry.name;
+    }
+  }
+
   var S = { view: 'chars', sheets: [], loaded: false, err: '', draft: null,
     draftId: null, saveState: '', lastRoll: null, libQ: '', libCat: '',
-    wizard: null, campMsg: '' };
+    wizard: null, campMsg: '', gmCampaignId: null, libSub: '' };
   var saveTimer = null;
 
   function el(id) { return document.getElementById(id); }
@@ -212,7 +411,12 @@
       pmFormula: pmF, keyAttr: key,
       defense: 10 + (d.attributes.des || 0) + (d.armorBonus || 0) +
         (d.shieldBonus || 0) + (d.defenseOther || 0),
-      spellDc: 10 + Math.floor(d.level / 2) + (key ? (d.attributes[key] || 0) : 0) };
+      spellDc: 10 + Math.floor(d.level / 2) + (key ? (d.attributes[key] || 0) : 0),
+      pmLimit: Math.max(1, d.level + (d.pmLimitBonus || 0)),
+      load: (d.items || []).reduce(function (n, i) {
+        return n + (Number(i.weightKg) || 0) * (i.qty || 0);
+      }, 0),
+      loadCapacity: Math.max(0, 10 + (d.attributes.for || 0) * 5) };
   }
   function blankDraft() {
     return { name: '', race: 'Humano', className: 'Guerreiro', origin: '',
@@ -222,12 +426,17 @@
       shieldBonus: 0, defenseOther: 0, size: 'Médio', speed: '9m', keyAttr: '',
       attacks: [{ name: 'Espada longa', skill: 'Luta', bonus: 0, damage: '1d8',
         damageBonus: 2, crit: '19/x2', range: 'corpo a corpo', notes: '' }],
-      powers: [], spells: [], items: [], tibares: 0, notes: '', campaignId: null };
+      powers: [], spells: [], items: [], tibares: 0, notes: '', campaignId: null,
+      description: '', raceTraits: [], classFeatures: [], originBenefits: [],
+      conditions: [], resistances: [], vulnerabilities: [], immunities: [],
+      tempHp: 0, pmLimitBonus: 0, portraitId: null };
   }
   function normalize(raw) {
     var d = Object.assign(blankDraft(), raw || {});
     d.attributes = Object.assign(blankDraft().attributes, (raw || {}).attributes || {});
-    ['trained', 'attacks', 'powers', 'spells', 'items'].forEach(function (k) {
+    ['trained', 'attacks', 'powers', 'spells', 'items', 'raceTraits',
+      'classFeatures', 'originBenefits', 'conditions', 'resistances',
+      'vulnerabilities', 'immunities'].forEach(function (k) {
       if (!Array.isArray(d[k])) d[k] = [];
     });
     if (!d.skillOther || typeof d.skillOther !== 'object') d.skillOther = {};
@@ -246,7 +455,8 @@
   // ---------- telas ----------
   function tabsHtml() {
     return [['chars', 'Personagens'], ['campaigns', 'Campanhas'],
-      ['library', 'Biblioteca'], ['roller', 'Rolador livre']]
+      ['library', 'Biblioteca'], ['workshop', '🧪 Oficina'],
+      ['gm', '🛡️ Escudo'], ['roller', 'Rolador livre']]
       .map(function (t) {
         return '<button type="button" class="' + (S.view === t[0] ? 'on' : '') +
           '" data-t20="view" data-view="' + t[0] + '">' + t[1] + '</button>';
@@ -257,10 +467,14 @@
     if (!host) return;
     var body = S.view === 'campaigns' ? campaignsHtml()
       : S.view === 'library' ? libraryHtml()
+      : S.view === 'workshop' ? '<div id="t20WorkshopRoot"></div>'
+      : S.view === 'gm' ? gmHtml()
       : S.view === 'roller' ? rollerHtml()
       : charsHtml();
     host.innerHTML = '<div class="tabs t20-tabs" role="tablist" aria-label="Tormenta 20">' +
       tabsHtml() + '</div>' + body;
+    if (S.view === 'workshop') mountWorkshop();
+    if (S.view === 'gm') mountGm();
   }
   function charsHtml() {
     if (S.wizard) return wizardHtml();
@@ -284,6 +498,134 @@
         '<button type="button" class="small ghost" data-t20="del" data-id="' + sh.id + '">Apagar</button></div></div>';
     }).join('') + '</div></div>';
   }
+
+  function t20Helpers() {
+    return { api: apiCall, esc: E, campaigns: campaignsList,
+      data: window.T20_DATA || null, draft: S.draft,
+      applyToSheet: function (entry) {
+        if (!S.draft) { alert('Abra uma ficha T20 primeiro.'); S.view = 'chars'; render(); return false; }
+        applyLibToDraft(S.draft, entry); queueSave(); return true;
+      },
+      onUse: function (item) {
+        var cats = { race: 'Raça', class: 'Classe', origin: 'Origem',
+          power: 'Poder', spell: 'Magia', item: 'Item', monster: 'Monstro' };
+        var dta = item.data || {};
+        var entry = { cat: cats[item.kind] || 'Poder', name: item.name,
+          summary: item.description || '', circle: dta.circle || 1,
+          type: dta.type || '', raw: Object.assign({}, dta, {
+            category: dta.type, pm: dta.pm != null ? dta.pm : dta.pmCost,
+            prereq: dta.prerequisite, action: dta.action || dta.execution,
+            range: dta.range, duration: dta.duration,
+            resistance: dta.resistance,
+            enhancements: typeof dta.enhancements === 'string' && dta.enhancements
+              ? dta.enhancements.split('\n').filter(Boolean).map(function (x) {
+                  var m = x.match(/\+?(\d+)\s*PM[:\-]?\s*(.*)/i);
+                  return m ? { pm: Number(m[1]), text: m[2] || x }
+                    : { pm: 1, text: x };
+                }) : dta.enhancements,
+            traits: typeof dta.traits === 'string'
+              ? dta.traits.split('\n').filter(Boolean) : dta.traits,
+            features: typeof dta.abilities === 'string'
+              ? dta.abilities.split('\n').filter(Boolean).map(function (x) {
+                  return { name: x, level: 1, description: '' };
+                }) : dta.abilities,
+            benefits: typeof dta.benefits === 'string'
+              ? dta.benefits.split('\n').filter(Boolean) : dta.benefits,
+            kind: dta.type, price: dta.price, weight: dta.weight,
+            damage: dta.damage, crit: dta.crit, defense: dta.defenseBonus
+          }) };
+        if (entry.cat === 'Monstro') {
+          try { sessionStorage.setItem('t20PendingMonster', JSON.stringify(entry.raw)); } catch (e) {}
+          S.view = 'gm'; render(); return;
+        }
+        if (!S.draft) {
+          alert('Abra uma ficha T20 primeiro, depois volte à Oficina e toque em Usar.');
+          S.view = 'chars'; render(); return;
+        }
+        applyLibToDraft(S.draft, entry); queueSave();
+        alert('“' + item.name + '” entrou na ficha de ' + S.draft.name + '.');
+      },
+      refresh: render };
+  }
+  function mountWorkshop() {
+    var host = el('t20WorkshopRoot');
+    if (!host) return;
+    if (window.T20Homebrew && T20Homebrew.render) {
+      T20Homebrew.render(host, t20Helpers());
+    } else {
+      host.innerHTML = '<div class="card"><h2>🧪 Oficina Tormenta 20</h2>' +
+        '<p class="muted">Homebrew e comunidade T20 carregando...</p></div>';
+    }
+  }
+  function gmHtml() {
+    var camps = campaignsList().filter(function (c) {
+      return c.status !== 'pending' && c.status !== 'denied';
+    });
+    if (!S.gmCampaignId && camps.length) {
+      var own = camps.find(function (c) { return c.isOwner; }) || camps[0];
+      S.gmCampaignId = own.id;
+    }
+    return '<div class="card"><h2>🛡️ Escudo do mestre — Tormenta 20</h2>' +
+      '<p class="muted">Notas secretas, NPCs/ameaças, iniciativa e revelar. ' +
+      'Segredo fica no servidor: jogador só vê o revelado.</p>' +
+      '<label>Campanha</label><select id="t20GmCampaign">' +
+      (camps.length ? camps.map(function (c) {
+        return '<option value="' + c.id + '"' +
+          (c.id === S.gmCampaignId ? ' selected' : '') + '>' + E(c.name) +
+          (c.isOwner ? ' (você mestra)' : '') + '</option>';
+      }).join('') : '<option value="">Nenhuma campanha</option>') +
+      '</select><div id="t20GmRoot"></div></div>';
+  }
+  function mountGm() {
+    var host = el('t20GmRoot');
+    if (!host) return;
+    if (!S.gmCampaignId) {
+      host.innerHTML = '<p class="muted">Crie ou entre numa campanha primeiro.</p>';
+      return;
+    }
+    if (window.T20GM && T20GM.render) {
+      T20GM.render(host, S.gmCampaignId, t20Helpers());
+      var pending = null;
+      try {
+        pending = JSON.parse(sessionStorage.getItem('t20PendingMonster') || 'null');
+        if (pending) sessionStorage.removeItem('t20PendingMonster');
+      } catch (e) {}
+      if (pending && pending.name) {
+        var token = '';
+        try { token = sessionStorage.getItem('gmToken:' + S.gmCampaignId) || ''; } catch (e2) {}
+        apiCall('/api/tormenta-gm/npcs', { campaignId: S.gmCampaignId,
+          gmToken: token, npc: { name: pending.name,
+            label: [pending.nd != null ? 'ND ' + pending.nd : '',
+              pending.type, pending.size].filter(Boolean).join(' · '),
+            hpMax: pending.hp || 10, hpCur: pending.hp || 10,
+            pmMax: pending.pm || 0, pmCur: pending.pm || 0,
+            defense: pending.defense || 10,
+            initiativeBonus: (pending.skills && pending.skills.Iniciativa) || 0,
+            attacks: (pending.attacks || []).map(function (a) {
+              return typeof a === 'string'
+                ? { name: a, bonus: 0, damage: '1d6' }
+                : { name: a.name || 'Ataque', bonus: a.bonus || 0,
+                    damage: a.damage || '1d6', crit: a.crit || '20/x2',
+                    range: a.range || '', notes: a.summary || a.description || '' };
+            }),
+            notes: [pending.summary || pending.description || '',
+              (pending.abilities || []).map(function (a) {
+                return typeof a === 'string' ? a
+                  : (a.name || '') + (a.summary || a.description
+                    ? ': ' + (a.summary || a.description) : '');
+              }).join('\n')].filter(Boolean).join('\n'),
+            publicNotes: pending.summary || pending.description || '' } })
+          .then(function () {
+            if (window.T20GM && T20GM.refresh) T20GM.refresh();
+            alert('“' + pending.name + '” entrou no Escudo T20.');
+          }).catch(function (e) {
+            alert('Não consegui colocar no Escudo (desbloqueie a senha e tente pela Biblioteca): ' + e.message);
+          });
+      }
+    } else {
+      host.innerHTML = '<p class="muted">Escudo T20 carregando...</p>';
+    }
+  }
   function campaignsHtml() {
     var list = campaignsList();
     var cards = list.length ? list.map(function (c) {
@@ -295,8 +637,10 @@
         (waiting
           ? '<p class="muted">' + (c.status === 'pending'
               ? '⏳ Aguardando aprovação do mestre' : '🚫 Pedido recusado pelo mestre') + '</p>'
-          : '<button type="button" class="small" data-t20="camp-open" data-id="' + c.id +
-            '">Entrar no mapa e chat →</button>') + '</div>';
+          : '<div class="row"><button type="button" class="small" data-t20="camp-open" data-id="' + c.id +
+            '">Entrar no mapa e chat →</button>' +
+            '<button type="button" class="small ghost" data-t20="camp-gm" data-id="' + c.id +
+            '">🛡️ Escudo T20</button></div>') + '</div>';
     }).join('') : '<p class="muted">Nenhuma campanha ainda. Crie a sua ou entre com o código do mestre — mapa, chat e feed são os mesmos do CODEX.</p>';
     return '<div class="card"><h2>Campanhas</h2>' +
       '<p class="muted">As campanhas são compartilhadas entre os sistemas: mapa, gaveta, chat e rolagens reaproveitados. Na ficha, escolha a campanha pra rolagem cair no feed dela.</p>' +
@@ -313,7 +657,7 @@
       '<button type="button" class="ghost" data-t20="camp-join">Pedir pra entrar</button></div></div>';
   }
   function libraryHtml() {
-    var cats = ['', 'Raça', 'Classe', 'Origem', 'Poder', 'Magia', 'Item', 'Regra'];
+    var cats = ['', 'Raça', 'Classe', 'Origem', 'Poder', 'Magia', 'Item', 'Monstro', 'Deus', 'Regra'];
     var q = S.libQ.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     var items = LIB.filter(function (e) {
       if (S.libCat && e.cat !== S.libCat) return false;
@@ -332,13 +676,16 @@
       }).join('') + '</div>' +
       '<label>Buscar</label><input id="t20LibQ" type="search" placeholder="guerreiro, bola de fogo, lefou..." value="' + E(S.libQ) + '">' +
       '<p class="muted">' + items.length + ' entrada(s)</p>' +
-      items.slice(0, 120).map(function (e) {
-        var add = (e.cat === 'Poder' || e.cat === 'Magia' || e.cat === 'Item')
+      items.slice(0, 200).map(function (e) {
+        var add = e.cat === 'Monstro'
+          ? ' <button type="button" class="small ghost" data-t20="lib-monster" data-name="' +
+            E(e.name) + '">🛡️ Escudo</button>'
+          : e.cat !== 'Regra'
           ? ' <button type="button" class="small ghost" data-t20="lib-add" data-name="' +
             E(e.name) + '" data-cat="' + E(e.cat) + '">＋ ficha</button>' : '';
         return '<div class="t20-lib-row"><b>' + E(e.name) + '</b> ' +
           '<span class="muted">' + E(e.cat) + ' · ' + E(e.tag) + '</span>' + add +
-          '<br><span class="muted">' + E(e.summary) + '</span></div>';
+          '<br><span class="muted">' + E(e.summary) + '</span>' + libDetail(e) + '</div>';
       }).join('') + '</div>';
   }
   function rollerHtml() {
@@ -411,6 +758,14 @@
         s.circle + 'º círculo' + (s.type ? ' · ' + E(s.type) : '') +
         (s.school ? ' · ' + E(s.school) : '') + ' · ' + s.pm + ' PM · CD ' + der.spellDc + '</span>' +
         (s.description ? '<br><span class="muted">' + E(s.description) + '</span>' : '') +
+        ((s.enhancements || []).length
+          ? '<div class="t20-enhancements"><b>Aprimoramentos</b>' +
+            s.enhancements.map(function (x, xi) {
+              var on = (s.selectedEnhancements || []).includes(xi);
+              return '<label style="display:block"><input type="checkbox" data-t20-enh="' +
+                i + ':' + xi + '"' + (on ? ' checked' : '') + '> +' + x.pm +
+                ' PM — ' + E(x.text) + '</label>';
+            }).join('') + '</div>' : '') +
         '<div class="row"><button type="button" class="small" data-t20="cast" data-idx="' + i + '">✨ Conjurar</button>' +
         '<button type="button" class="small ghost" data-t20="spell-del" data-idx="' + i + '">×</button></div></div>';
     }).join('') || '<p class="muted">Nenhuma magia ainda — pegue na Biblioteca com ＋ ficha.</p>';
@@ -496,6 +851,31 @@
       d.tibares + '" style="width:110px;display:inline-block" aria-label="Tibares"></h3>' + items +
       '<div class="row"><input id="t20ItemName" placeholder="Novo item" style="flex:1">' +
       '<button type="button" class="small ghost" data-t20="item-add">＋ Item</button></div>' +
+
+      '<h3>Traços, poderes de classe e origem</h3>' +
+      ((d.raceTraits || []).length ? '<p><b>Raça:</b> ' +
+        d.raceTraits.map(function (x) {
+          return E(x.name) + (x.description ? ' — ' + E(x.description) : '');
+        }).join('<br>') + '</p>' : '') +
+      ((d.classFeatures || []).length ? '<p><b>Classe:</b> ' +
+        d.classFeatures.map(function (x) {
+          return 'Nv ' + x.level + ' ' + E(x.name) +
+            (x.description ? ' — ' + E(x.description) : '');
+        }).join('<br>') + '</p>' : '') +
+      ((d.originBenefits || []).length ? '<p><b>Origem:</b> ' +
+        E(d.originBenefits.join(', ')) + '</p>' : '') +
+      '<div class="row"><button type="button" class="small ghost" data-t20="sync-class">↻ Sincronizar poderes da classe até o nível</button></div>' +
+      '<h3>Condições e defesas especiais</h3>' +
+      '<p class="muted">PV temporário ' + (d.tempHp || 0) +
+      ' · limite de PM por uso ' + der.pmLimit +
+      ' · carga ' + der.load.toFixed(1) + '/' + der.loadCapacity + ' kg</p>' +
+      '<div class="grid g3">' +
+      '<div><label>PV temporário</label><input type="number" min="0" data-t20f="tempHp" value="' + (d.tempHp || 0) + '"></div>' +
+      '<div><label>Condições (separadas por vírgula)</label><input data-t20f="conditionsText" value="' + E((d.conditions || []).join(', ')) + '"></div>' +
+      '<div><label>Resistências</label><input data-t20f="resistancesText" value="' + E((d.resistances || []).join(', ')) + '"></div>' +
+      '<div><label>Vulnerabilidades</label><input data-t20f="vulnerabilitiesText" value="' + E((d.vulnerabilities || []).join(', ')) + '"></div>' +
+      '<div><label>Imunidades</label><input data-t20f="immunitiesText" value="' + E((d.immunities || []).join(', ')) + '"></div>' +
+      '<div><label>Descrição</label><input data-t20f="description" value="' + E(d.description || '') + '"></div></div>' +
       '<h3>📝 Notas</h3><textarea data-t20f="notes" rows="4" placeholder="História, aliados, dívidas, juramentos...">' +
       E(d.notes) + '</textarea>' +
       '<details class="hint"><summary>ⓘ Ajustes finos (máximos manuais)</summary>' +
@@ -769,9 +1149,17 @@
       case 'cast': {
         var s = d.spells[idx];
         if (!s) break;
-        if (!confirm('Conjurar ' + s.name + ' gastando ' + s.pm + ' PM?' +
-            (d.campaignId ? ' Vai pro chat da campanha.' : ''))) break;
-        run(roll({ kind: 'spell', label: s.name, pmCost: s.pm,
+        var enh = (s.selectedEnhancements || []).map(function (xi) {
+          return (s.enhancements || [])[xi];
+        }).filter(Boolean);
+        var totalPm = s.pm + enh.reduce(function (n, x) { return n + x.pm; }, 0);
+        if (!confirm('Conjurar ' + s.name + ' gastando ' + totalPm + ' PM' +
+            (enh.length ? ' (com ' + enh.length + ' aprimoramento(s))' : '') +
+            '?' + (d.campaignId ? ' Vai pro chat da campanha.' : ''))) break;
+        run(roll({ kind: 'spell', label: s.name, pmCost: totalPm,
+          enhancements: enh.map(function (x) {
+            return '+' + x.pm + ' PM: ' + x.text;
+          }).join('; '),
           circle: s.circle, school: s.school || s.type || '',
           summary: s.description || '',
           requestId: 't20-' + Date.now() + '-' + Math.random().toString(36).slice(2) },
@@ -781,7 +1169,7 @@
       case 'power-use': {
         var p = d.powers[idx];
         if (!p) break;
-        run(roll({ kind: 'spell', label: p.name, pmCost: p.pm, circle: 1,
+        run(roll({ kind: 'power', label: p.name, pmCost: p.pm,
           summary: p.description || '',
           requestId: 't20-' + Date.now() + '-' + Math.random().toString(36).slice(2) },
           'Poder: ' + p.name));
@@ -832,6 +1220,31 @@
         render(); queueSave(); break;
       case 'item-del': d.items.splice(idx, 1); render(); queueSave(); break;
       case 'lib-cat': S.libCat = b.getAttribute('data-cat'); render(); break;
+      case 'camp-gm':
+        S.gmCampaignId = Number(b.getAttribute('data-id'));
+        S.view = 'gm'; render(); break;
+      case 'sync-class': {
+        var centry = LIB.find(function (x) {
+          return x.cat === 'Classe' && x.name === d.className;
+        });
+        if (centry) applyLibToDraft(d, centry);
+        render(); queueSave(); break;
+      }
+      case 'lib-monster': {
+        var mon = LIB.find(function (x) {
+          return x.cat === 'Monstro' && x.name === b.getAttribute('data-name');
+        });
+        if (!mon) break;
+        try { sessionStorage.setItem('t20PendingMonster', JSON.stringify(mon.raw || mon)); } catch (err) {}
+        if (window.T20GM && T20GM.addMonster) {
+          run(Promise.resolve(T20GM.addMonster(mon.raw || mon, S.gmCampaignId, t20Helpers()))
+            .then(function () { S.view = 'gm'; render(); }));
+        } else {
+          S.view = 'gm'; render();
+          alert('Ameaça separada pro Escudo: abra a campanha e adicione "' + mon.name + '".');
+        }
+        break;
+      }
       case 'lib-add': {
         var entry = LIB.find(function (x) {
           return x.name === b.getAttribute('data-name') &&
@@ -842,21 +1255,7 @@
           alert('Abra uma ficha de Tormenta 20 primeiro (Personagens), depois volte aqui e toque em ＋ ficha.');
           S.view = 'chars'; render(); break;
         }
-        if (entry.cat === 'Poder') {
-          if (!d.powers.some(function (p) { return p.name === entry.name; })) {
-            d.powers.push({ name: entry.name, kind: entry.tag, pm: 0,
-              description: entry.summary });
-          }
-        } else if (entry.cat === 'Magia') {
-          if (!d.spells.some(function (s) { return s.name === entry.name; })) {
-            d.spells.push({ name: entry.name, circle: entry.circle || 1,
-              pm: entry.circle || 1, type: entry.type || '', school: '',
-              description: entry.summary });
-          }
-        } else if (entry.cat === 'Item') {
-          d.items.push({ name: entry.name, qty: 1, weight: '',
-            notes: entry.summary });
-        }
+        applyLibToDraft(d, entry);
         queueSave();
         alert('“' + entry.name + '” entrou na ficha de ' + (d.name || 'Tormenta 20') + '.');
         break;
@@ -930,23 +1329,36 @@
             x.cat === b.getAttribute('data-cat');
         });
         if (!ent) break;
-        if (ent.cat === 'Poder') {
-          var pi = wd3.powers.findIndex(function (p) { return p.name === ent.name; });
-          if (pi >= 0) wd3.powers.splice(pi, 1);
-          else wd3.powers.push({ name: ent.name, kind: ent.tag, pm: 0,
-            description: ent.summary });
-        } else {
-          var si = wd3.spells.findIndex(function (s) { return s.name === ent.name; });
-          if (si >= 0) wd3.spells.splice(si, 1);
-          else wd3.spells.push({ name: ent.name, circle: ent.circle || 1,
-            pm: ent.circle || 1, type: ent.type || '', school: '',
-            description: ent.summary });
-        }
+        var exists = ent.cat === 'Poder'
+          ? wd3.powers.some(function (p) { return p.name === ent.name; })
+          : wd3.spells.some(function (s) { return s.name === ent.name; });
+        if (exists) {
+          if (ent.cat === 'Poder') wd3.powers = wd3.powers.filter(function (p) { return p.name !== ent.name; });
+          else wd3.spells = wd3.spells.filter(function (s) { return s.name !== ent.name; });
+        } else applyLibToDraft(wd3, ent);
         render(); break;
       }
       case 'wiz-finish': {
         var fd = S.wizard.draft;
         if (!fd.name.trim()) { alert('Dê um nome pro herói.'); break; }
+        ['Raça', 'Classe', 'Origem'].forEach(function (cat) {
+          var nm = cat === 'Raça' ? fd.race : cat === 'Classe' ? fd.className : fd.origin;
+          var ent2 = LIB.find(function (x) { return x.cat === cat && x.name === nm; });
+          if (ent2) applyLibToDraft(fd, ent2);
+        });
+        var raceEntry = LIB.find(function (x) {
+          return x.cat === 'Raça' && x.name === fd.race;
+        });
+        var bonuses = raceEntry && raceEntry.raw &&
+          (raceEntry.raw.attributeBonuses || raceEntry.raw.attributes);
+        if (bonuses && typeof bonuses === 'object' && !fd.__raceBonusApplied) {
+          Object.keys(bonuses).forEach(function (k) {
+            if (fd.attributes[k] != null && Number.isFinite(Number(bonuses[k]))) {
+              fd.attributes[k] += Number(bonuses[k]);
+            }
+          });
+          fd.__raceBonusApplied = true;
+        }
         var fder = derived(fd);
         fd.hpCur = fder.hpMax; fd.pmCur = fder.pmMax;
         if (!fd.attacks.length) {
@@ -969,6 +1381,26 @@
   }
   function onInput(e) {
     var t = e.target;
+    if (t.id === 't20GmCampaign') {
+      S.gmCampaignId = Number(t.value) || null; render(); return;
+    }
+    if (t.hasAttribute && t.hasAttribute('data-t20-enh') && S.draft) {
+      var parts = t.getAttribute('data-t20-enh').split(':');
+      var spell = S.draft.spells[Number(parts[0])];
+      if (spell) {
+        spell.selectedEnhancements = spell.selectedEnhancements || [];
+        var xi = Number(parts[1]);
+        if (t.checked && !spell.selectedEnhancements.includes(xi)) {
+          spell.selectedEnhancements.push(xi);
+        }
+        if (!t.checked) {
+          spell.selectedEnhancements =
+            spell.selectedEnhancements.filter(function (x) { return x !== xi; });
+        }
+        queueSave();
+      }
+      return;
+    }
     if (t.id === 't20LibQ') { S.libQ = t.value; render();
       var q = el('t20LibQ');
       if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
@@ -989,7 +1421,7 @@
     if (!S.draft || !t.hasAttribute('data-t20f')) return;
     var k = t.getAttribute('data-t20f');
     if (['level', 'armorBonus', 'shieldBonus', 'defenseOther', 'pmBonus',
-        'tibares'].includes(k)) {
+        'tibares', 'tempHp'].includes(k)) {
       S.draft[k] = Number(t.value) || 0;
       if (k === 'level') {
         S.draft.level = Math.max(1, Math.min(20, S.draft.level || 1));
@@ -1000,6 +1432,9 @@
       S.draft.campaignId = t.value ? Number(t.value) : null;
       window.__t20CampaignId = S.draft.campaignId;
       if (window.RollHistory) RollHistory.refresh();
+    } else if (/Text$/.test(k)) {
+      S.draft[k.replace(/Text$/, '')] = t.value.split(',')
+        .map(function (x) { return x.trim(); }).filter(Boolean);
     } else {
       S.draft[k] = t.value;
     }
