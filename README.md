@@ -673,3 +673,22 @@ Correção da engrenagem: o menu ⚙️ agora é preso dentro da tela ao abrir
 espaço embaixo ele abre pra cima, com largura/altura máximas da tela e
 rolagem própria. Vale pra todas as engrenagens, celular e PC, 4 temas.
 Cache `codex-v22`.
+
+
+## Conjurar clicando na magia
+
+Na seção **Magias e espaços** da ficha, clicar numa magia (ou no botão
+**✨ Conjurar**) abre uma confirmação simples: campanha/chat da mesa e
+como conjurar — truque sem custo, uso gratuito do talento quando houver,
+ou o espaço de magia escolhido (inclui conjurar com espaço maior e de
+pacto). Confirmando, o servidor gasta o espaço e posta no chat da
+campanha, na mesma requisição, um cartão com quem conjurou, nome da
+magia em português · inglês, nível, resumo, detalhe, dano/cura e
+CD/ataque de magia quando a magia pede; magia de concentração já marca
+a concentração na ficha. O cartão aparece no histórico sempre visível,
+no feed da sala e no histórico completo. `requestId` idempotente e
+trava no botão impedem envio duplicado por clique duplo. Personagem
+precisa estar ligado à campanha e ser participante dela; ficha completa
+de NPC conjura só pelo mestre, com o Escudo desbloqueado, e a mensagem
+sai como NPC. Funciona na ficha-janela e na ficha aberta pelo token no
+mapa, celular e PC, nos 4 temas. Cache `codex-v23`.

@@ -14,6 +14,7 @@ const discordServer = require('./discord-server');
 const { createLeva3 } = require('./leva3-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
+const spellDetails = require('./public/spell-details');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -465,6 +466,69 @@ function campaignListView(c, me) {
     { pendingCount: c.joinRequests.length });
   return view;
 }
+
+// ---------- Conjuração enviada ao chat da campanha ----------
+// O cartão da magia é montado no servidor a partir da ficha salva e
+// dos resumos/detalhes já cadastrados (nada do texto vem do cliente):
+// nome PT · EN, nível, resumo, detalhe, dano/cura e CD/ataque quando
+// a magia pede. O gasto do espaço e a mensagem acontecem juntos na
+// mesma requisição, com requestId idempotente contra clique duplo.
+let spellSummaryMap = null;
+function spellSummaries() {
+  if (spellSummaryMap) return spellSummaryMap;
+  spellSummaryMap = new Map();
+  try {
+    const vm = require('vm');
+    const sandbox = { window: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'public', 'libdata-spells.js'), 'utf8'), sandbox, { timeout: 1000 });
+    for (const row of (sandbox.window.LIBDATA || [])) {
+      if (!Array.isArray(row) || row[0] !== 'Magia') continue;
+      spellSummaryMap.set(featNorm(row[1]), row[3] || '');
+      spellSummaryMap.set(featNorm(row[2]), row[3] || '');
+    }
+  } catch (e) { /* sem resumo da biblioteca, o detalhe da magia basta */ }
+  return spellSummaryMap;
+}
+function sanitizeSpellCast(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const str = (v, n) => String(v || '').slice(0, n);
+  const numOrNull = v => v == null || v === '' || isNaN(Number(v)) ? null : Number(v);
+  return {
+    name: str(raw.name, 80), displayName: str(raw.displayName, 180),
+    level: Math.max(0, Math.min(9, parseInt(raw.level, 10) || 0)),
+    slotLevel: raw.slotLevel == null ? null : Math.max(0, Math.min(9, parseInt(raw.slotLevel, 10) || 0)),
+    slotUsed: !!raw.slotUsed, freeUsed: !!raw.freeUsed,
+    summary: str(raw.summary, 300), detail: str(raw.detail, 700),
+    damage: str(raw.damage, 160), save: str(raw.save, 80),
+    dc: numOrNull(raw.dc), attackBonus: numOrNull(raw.attackBonus),
+    concentration: !!raw.concentration
+  };
+}
+function spellCastInfo(sheet, spell, slotLevel, slotUsed, freeUsed) {
+  const names = spellDetails.spellNamesFor(spell.name);
+  const displayName = spellDetails.spellDisplayName(spell.name);
+  const detail = spellDetails.spellDetailFor(spell.name) || '';
+  const summaries = spellSummaries();
+  const summary = summaries.get(featNorm(spell.name)) ||
+    (names && (summaries.get(featNorm(names.pt)) || summaries.get(featNorm(names.en)))) ||
+    String(spell.notes || '').slice(0, 300);
+  const seg = label => {
+    const part = detail.split(' · ').find(x => x.toLowerCase().startsWith(label.toLowerCase() + ':'));
+    return part ? part.slice(label.length + 1).trim() : '';
+  };
+  const save = seg('Resistência');
+  const attack = seg('Ataque de magia');
+  applySpellStats(sheet);
+  return sanitizeSpellCast({
+    name: spell.name, displayName, level: spell.level, slotLevel,
+    slotUsed, freeUsed, summary, detail,
+    damage: seg('Dano') || (seg('Cura') ? 'Cura: ' + seg('Cura') : ''),
+    save,
+    dc: save && sheet.spellSaveDc != null ? sheet.spellSaveDc : null,
+    attackBonus: attack && sheet.spellAttackBonus != null ? sheet.spellAttackBonus : null,
+    concentration: /concentra/i.test(seg('Duração'))
+  });
+}
 function publicRoll(r) {
   // Mensagem de chat mora no mesmo fluxo das rolagens (intercalada por
   // horário/id), marcada com kind:'chat' e sem total.
@@ -478,7 +542,7 @@ function publicRoll(r) {
       whisper: !!r.whisperToId,
       whisperToName: r.whisperToId ? (r.whisperToName || '') : '',
       whisperFromName: r.whisperToId && !r.asNpc ? (r.username || '') : '',
-      text: r.text || '', at: r.at };
+      text: r.text || '', spell: sanitizeSpellCast(r.spell), at: r.at };
   }
   return { id: r.id, campaignId: r.campaignId, kind: 'roll', characterName: r.characterName,
     label: r.label, detail: r.detail, total: r.total, at: r.at };
@@ -2111,6 +2175,117 @@ async function handle(req, res) {
     saveSoon(); leva3.broadcast('chat', { campaignId: camp.id });
     return send(res, 200, { message: publicRoll(msg) });
   }
+
+  // Conjurar pela ficha: clicar na magia, confirmar e ela cai no chat
+  // da campanha como cartão (quem conjurou, nome PT · EN, nível,
+  // resumo/detalhe, dano/cura e CD/ataque quando houver), gastando o
+  // espaço escolhido — tudo atômico no servidor. Personagem próprio
+  // precisa estar ligado à campanha e ser participante dela; ficha
+  // completa de NPC é só do mestre, com o Escudo desbloqueado, e a
+  // mensagem sai como NPC (sem revelar o login do mestre).
+  if (p === '/api/characters/cast-spell' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp) return send(res, 404, { error: 'Campanha não encontrada.' });
+    const requestId = String(body.requestId || '').slice(0, 80);
+    if (requestId) {
+      const existing = state.rolls.find(r => r.kind === 'chat' &&
+        r.ownerId === me.id && r.campaignId === camp.id &&
+        r.castRequestId === requestId);
+      if (existing) {
+        return send(res, 200, { ok: true, duplicate: true,
+          message: publicRoll(existing) });
+      }
+    }
+    let sheet = null, asNpc = false;
+    if (body.npcSheetId != null) {
+      if (!gmServer.isGm(camp, me)) {
+        return send(res, 403, { error: 'Só o mestre conjura pela ficha de NPC.' });
+      }
+      if (gmShieldLocked(camp, me, body.gmToken)) {
+        return send(res, 423, { error: 'Escudo protegido por senha.', locked: true });
+      }
+      gmServer.ensureGm(camp);
+      sheet = camp.gmNpcSheets.find(x => x.id === Number(body.npcSheetId));
+      if (!sheet) return send(res, 404, { error: 'Ficha de NPC não encontrada.' });
+      asNpc = true;
+    } else {
+      sheet = state.characters.find(x => x.id === Number(body.characterId) &&
+        x.ownerId === me.id);
+      if (!sheet) return send(res, 404, { error: 'Personagem não encontrado.' });
+      if (!isCampaignParticipant(camp, me)) {
+        return send(res, 403, { error: 'Só quem está na campanha conjura no chat dela.' });
+      }
+      if (!(sheet.campaignIds || []).includes(camp.id)) {
+        return send(res, 403, { error: 'Ligue este personagem à campanha antes de conjurar no chat dela.' });
+      }
+    }
+    applyFeatEffects(sheet);
+    const spells = Array.isArray(sheet.spells) ? sheet.spells : [];
+    let spell = null;
+    const wantedId = String(body.spellId || '');
+    if (wantedId) spell = spells.find(x => String(x.id || '') === wantedId) || null;
+    if (!spell && Number.isInteger(body.spellIndex)) spell = spells[body.spellIndex] || null;
+    if (!spell) return send(res, 404, { error: 'Magia não encontrada nesta ficha.' });
+    const level = Math.max(0, Math.min(9, parseInt(spell.level, 10) || 0));
+    if (level > 0 && spell.prepared === false) {
+      return send(res, 400, { error: spell.name + ' não está preparada. Prepare a magia antes de conjurar.' });
+    }
+    let slotLevel = null, slotUsed = false, freeUsed = false;
+    if (level > 0) {
+      if (body.useFree) {
+        if (!spell.fromFeat || level !== 1 || spell.freeUsed) {
+          return send(res, 400, { error: 'O uso gratuito desta magia não está disponível.' });
+        }
+        freeUsed = true;
+      } else {
+        const slots = Array.isArray(sheet.spellSlots) ? sheet.spellSlots : [];
+        let slot = null;
+        if (Number.isInteger(body.slotIndex)) slot = slots[body.slotIndex] || null;
+        if (!slot && body.slotLevel != null) {
+          slot = slots.find(x => Number(x.level) === Number(body.slotLevel) &&
+            (x.used || 0) < (x.max || 0)) || null;
+        }
+        if (!slot) {
+          return send(res, 400, { error: 'Escolha um espaço de magia disponível pra conjurar ' + spell.name + '.' });
+        }
+        slotLevel = Math.max(0, Math.min(9, parseInt(slot.level, 10) || 0));
+        if (slotLevel < level) {
+          return send(res, 400, { error: 'Espaço de ' + slotLevel + 'º nível não conjura magia de ' + level + 'º nível.' });
+        }
+        if ((slot.used || 0) >= (slot.max || 0)) {
+          return send(res, 400, { error: 'Não há espaço de ' + slotLevel + 'º nível disponível.' });
+        }
+        slot.used = (slot.used || 0) + 1;
+        slotUsed = true;
+      }
+    }
+    if (freeUsed) spell.freeUsed = true;
+    const info = spellCastInfo(sheet, spell, slotLevel, slotUsed, freeUsed);
+    if (info.concentration) sheet.concentration = info.displayName;
+    const levelLabel = level === 0 ? 'truque' : 'magia de ' + level + 'º nível';
+    const costLabel = level === 0 ? 'sem gastar espaço'
+      : freeUsed ? 'uso gratuito do talento, sem gastar espaço'
+      : 'espaço de ' + slotLevel + 'º nível gasto';
+    const bits = [info.summary, info.detail,
+      info.dc != null ? 'CD ' + info.dc + (info.save ? ' de ' + info.save : '') : '',
+      info.attackBonus != null ? 'ataque de magia ' + (info.attackBonus >= 0 ? '+' : '') + info.attackBonus : '']
+      .filter(Boolean);
+    const text = ('✨ ' + sheet.name + ' conjurou ' + info.displayName +
+      ' (' + levelLabel + ' · ' + costLabel + ')' +
+      (bits.length ? ' — ' + bits.join(' · ') : '')).slice(0, 1000);
+    const msg = { id: state.seq++, kind: 'chat', ownerId: me.id,
+      campaignId: camp.id, characterName: sheet.name, username: me.username,
+      text, spell: info, castRequestId: requestId || undefined,
+      at: new Date().toISOString(), whisperToId: null, whisperToName: '',
+      asNpc, npcName: asNpc ? sheet.name : '' };
+    state.rolls.push(msg);
+    if (state.rolls.length > 8000) state.rolls.splice(0, state.rolls.length - 8000);
+    if (asNpc) sheet.updatedAt = new Date().toISOString();
+    saveSoon(); leva3.broadcast('chat', { campaignId: camp.id });
+    return send(res, 200, { ok: true, message: publicRoll(msg), spell: info,
+      character: { id: sheet.id, spellSlots: sheet.spellSlots || [],
+        spells: sheet.spells || [], concentration: sheet.concentration || '' } });
+  }
   if (p === '/api/rollcontrol' && req.method === 'POST') {
     if (!me.isAdmin) return send(res, 403, { error: 'Sem acesso.' });
     me.rollControl = body.clear ? null : { kind: body.kind === 'min' ? 'min' : 'exact', value: parseInt(body.value, 10) || 20 };
@@ -2784,7 +2959,8 @@ async function importCampaignData(raw, user, gmPassword) {
           campaignId: camp.id, characterName: backupStr(r.characterName, 80),
           username: backupStr(r.username, 60), text: backupStr(r.text, 1000), at,
           whisperToId: null, whisperToName: '',
-          asNpc: !!r.asNpc, npcName: r.asNpc ? backupStr(r.npcName, 60) : '' });
+          asNpc: !!r.asNpc, npcName: r.asNpc ? backupStr(r.npcName, 60) : '',
+          spell: sanitizeSpellCast(r.spell) || undefined });
       } else {
         state.rolls.push({ id: state.seq++, ownerId: user.id, campaignId: camp.id,
           characterName: backupStr(r.characterName, 80),
