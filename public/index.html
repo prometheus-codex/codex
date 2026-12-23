@@ -913,6 +913,54 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
   #diceTray .free button{min-height:38px;padding:4px 11px 3px}
   #trayMacros .muted{font-size:12px}
 }
+
+/* Bandeja baixa e organizada (correção do print): grade de linhas
+   fixas em vez de flex-wrap disputando largura — o rótulo da última
+   rolagem nunca mais vira coluna vertical letra por letra. Rótulo e
+   conta ficam em linha horizontal truncada com reticências; macros
+   numa linha baixa só (rola pro lado se forem muitas). */
+#diceTray .inner{
+  display:grid;align-items:center;column-gap:10px;row-gap:5px;
+  grid-template-columns:auto minmax(0,1fr) auto auto;
+  grid-template-areas:"burst info modes free" "macros macros macros macros";
+}
+#trayBurst{grid-area:burst}
+#trayInfo{grid-area:info;min-width:0;overflow:hidden}
+#trayLabel{
+  display:block;max-width:100%;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;overflow-wrap:normal;word-break:normal;
+  transform:none;
+}
+#trayDetail{
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  overflow-wrap:normal;word-break:normal;
+}
+#diceTray .modes{grid-area:modes;flex-wrap:nowrap}
+#diceTray .modes button{white-space:nowrap}
+#diceTray .free{grid-area:free;flex-wrap:nowrap;min-width:0}
+#trayMacros{
+  grid-area:macros;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
+  scrollbar-width:thin;
+}
+#trayMacros>*{flex:none}
+#trayMacros .muted{
+  flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;
+}
+.macro-title,.macro-chip{white-space:nowrap;overflow-wrap:normal}
+@media(max-width:640px){
+  #diceTray .inner{
+    column-gap:8px;row-gap:4px;padding:5px 8px 6px;
+    grid-template-columns:auto minmax(0,1fr);
+    grid-template-areas:"burst info" "modes modes" "free free" "macros macros";
+  }
+  #diceTray .modes{width:100%}
+  #diceTray .modes button{flex:1;min-width:0;min-height:36px}
+  #diceTray .free{width:100%}
+  #diceTray .free input{flex:1;width:auto;min-width:0;min-height:36px}
+  #diceTray .free button{flex:none;min-height:36px}
+  #trayMacros{padding-top:4px}
+}
 </style>
 </head>
 <body>
