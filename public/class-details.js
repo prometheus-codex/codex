@@ -7,8 +7,8 @@ const CLASS_DETAILS = {
     overview:'O artífice mistura magia e oficina: prepara magias com ferramentas, replica itens mágicos para o grupo e escolhe uma especialidade — elixires, armadura arcana, canhão místico ou companheiro de aço. Brilha preparando soluções antes da luta e equipando os aliados.',
     tools:'Ferramentas de ladrão, ferramentas de funileiro e um tipo de ferramentas de artesão',
     multiclass:'Exige Inteligência 13. Ao multiclassar para artífice: armaduras leves e médias, escudos e ferramentas de ladrão e de funileiro.',
-    spellcasting:'Inteligência conjura. Usa ferramentas de artesão (ou o foco da especialidade) como foco. Prepara magias da lista de artífice após descanso longo; truques: 2 (3 no 10º nível). Pode conjurar como ritual uma magia preparada com a marca de ritual. Espaços são de meio-conjurador, mas começam já no 1º nível.',
-    notes:['Planos de item replicável conhecidos: 4 no 2º nível, 6 no 6º, 8 no 10º, 10 no 14º e 12 no 18º; itens ativos ao mesmo tempo: 2, depois 3 no 6º, 4 no 10º, 5 no 14º e 6 no 18º.',
+    spellcasting:'Inteligência conjura. Usa ferramentas de artesão (ou o foco da especialidade) como foco. Prepara magias da lista de artífice (2 no 1º nível, até 15 no 20º; pode trocar a lista após descanso longo); truques: 2 (3 no 10º, 4 no 14º), além de Consertar sempre conhecido pela Magia de Funileiro, que também cria um item mundano pequeno por 1 hora. Pode conjurar como ritual uma magia preparada com a marca de ritual. Espaços são de meio-conjurador, mas começam já no 1º nível.',
+    notes:['Planos de item replicável conhecidos: 4 no 2º nível, 5 no 6º, 6 no 10º, 7 no 14º e 8 no 18º; itens replicados ativos ao mesmo tempo: 2, depois 3 no 6º, 4 no 10º, 5 no 14º e 6 no 18º. Sintonias simultâneas: 3 (4 no 10º, 5 no 14º, 6 no 18º).',
       'Ao subir de nível pode trocar um plano conhecido por outro. Itens replicados perdem a magia se você morrer ou trocar o plano.']
   },
   'Bárbaro': {
@@ -24,14 +24,14 @@ const CLASS_DETAILS = {
     overview:'O bardo conjura com Carisma, distribui dados de Inspiração para virar testes e perícias, e no 10º nível passa a preparar magias de qualquer lista principal. É a classe mais flexível fora de combate e um suporte forte dentro dele.',
     tools:'Três instrumentos musicais',
     multiclass:'Exige Carisma 13. Ao multiclassar para bardo: armaduras leves, uma perícia e um instrumento musical.',
-    spellcasting:'Carisma conjura. Usa instrumento musical como foco. Prepara magias da lista de bardo (Segredos Mágicos, no 10º nível, abre as listas de Bardo, Clérigo, Druida e Mago). Truques: 2 (3 no 4º, 4 no 10º). Pode conjurar como ritual uma magia preparada com a marca de ritual.',
+    spellcasting:'Carisma conjura. Usa instrumento musical como foco. Prepara magias da lista de bardo: 4 no 1º nível, até 22 no 20º (Segredos Mágicos, no 10º nível, abre as listas de Bardo, Clérigo, Druida e Mago para as magias novas). Pode trocar uma magia preparada ao subir de nível. Truques: 2 (3 no 4º, 4 no 10º). Pode conjurar como ritual uma magia preparada com a marca de ritual.',
     notes:['Dado de Inspiração de Bardo: d6 (1º–4º), d8 (5º–9º), d10 (10º–14º) e d12 (15º–20º). Usos = modificador de Carisma (mínimo 1); voltam em descanso longo e, do 5º nível, também em descanso curto.']
   },
   'Bruxo': {
     primary:'Carisma', role:'Conjurador de pacto: poucos espaços, mas todos fortes e recuperados em descanso curto.',
     overview:'O bruxo troca serviço a um patrono por magia de pacto, invocações permanentes e arcanos místicos de alto nível. O Raio Místico e as invocações moldam o estilo: artilheiro, espadachim de pacto, familiar, grimório ou talismã.',
     tools:'Nenhuma', multiclass:'Exige Carisma 13. Ao multiclassar para bruxo: armaduras leves e armas simples.',
-    spellcasting:'Carisma conjura. Usa foco arcano. Prepara magias da lista de bruxo e do patrono. Os espaços de pacto são poucos, todos do maior nível disponível (até 5º) e voltam em descanso curto. Truques: 2 (3 no 4º, 4 no 10º). Magias de 6º–9º nível vêm do Arcano Místico, uma de cada nível, 1×/descanso longo sem espaço.',
+    spellcasting:'Carisma conjura. Usa foco arcano. Prepara magias da lista de bruxo e do patrono: 2 no 1º nível, até 15 no 20º; pode trocar uma ao subir de nível. Os espaços de pacto são poucos, todos do maior nível disponível (até 5º) e voltam em descanso curto. Truques: 2 (3 no 4º, 4 no 10º). Magias de 6º–9º nível vêm do Arcano Místico, uma de cada nível, 1×/descanso longo sem espaço.',
     notes:['Invocações Místicas conhecidas: 1 no 1º nível, 3 no 2º, 5 no 5º, 6 no 7º, 7 no 9º, 8 no 12º, 9 no 15º e 10 no 18º. Ao subir de nível, pode trocar uma invocação por outra que cumpra os requisitos.',
       'O catálogo de invocações com requisitos está na seção de escolhas da classe, abaixo.']
   },
@@ -39,7 +39,7 @@ const CLASS_DETAILS = {
     primary:'Sabedoria', role:'Conjurador divino completo: cura, proteção, dano radiante e o domínio do deus.',
     overview:'O clérigo prepara magias da lista inteira de clérigo todos os dias, canaliza o poder divino para expulsar mortos-vivos ou curar/ferir com a Centelha Divina, e segue um domínio que define seu papel — vida, luz, enganação ou guerra.',
     tools:'Nenhuma', multiclass:'Exige Sabedoria 13. Ao multiclassar para clérigo: armaduras leves e médias e escudos.',
-    spellcasting:'Sabedoria conjura. Usa símbolo sagrado como foco. Prepara magias da lista completa de clérigo após descanso longo: número de preparadas = nível + modificador de Sabedoria (mínimo 1). Truques: 3 (4 no 4º, 5 no 10º). Pode conjurar como ritual uma magia preparada com a marca de ritual.',
+    spellcasting:'Sabedoria conjura. Usa símbolo sagrado como foco. Prepara magias da lista completa de clérigo após descanso longo: 4 no 1º nível, até 22 no 20º (número fixo da tabela, sem somar o modificador; magias de domínio sempre preparadas não contam). Truques: 3 (4 no 4º, 5 no 10º). Pode conjurar como ritual uma magia preparada com a marca de ritual.',
     notes:['Canalizar Divindade: 2 usos no 2º nível, 3 no 6º e 4 no 18º; volta 1 uso em descanso curto e todos em descanso longo.']
   },
   'Druida': {
@@ -47,16 +47,16 @@ const CLASS_DETAILS = {
     overview:'O druida prepara magias da lista inteira de druida, assume Forma Selvagem para explorar e lutar, e segue um círculo ligado à lua, à terra, às estrelas ou ao mar. Controla campo, cura e se adapta ao terreno.',
     tools:'Kit de herbalismo',
     multiclass:'Exige Sabedoria 13. Ao multiclassar para druida: armaduras leves e escudos.',
-    spellcasting:'Sabedoria conjura. Usa foco druídico. Prepara magias da lista completa de druida após descanso longo: número de preparadas = nível + modificador de Sabedoria (mínimo 1). Truques: 2 (3 no 4º, 4 no 10º). Pode conjurar como ritual uma magia preparada com a marca de ritual.',
+    spellcasting:'Sabedoria conjura. Usa foco druídico. Prepara magias da lista completa de druida após descanso longo: 4 no 1º nível, até 22 no 20º (número fixo da tabela, sem somar o modificador; magias do círculo sempre preparadas não contam). Truques: 2 (3 no 4º, 4 no 10º). Pode conjurar como ritual uma magia preparada com a marca de ritual.',
     notes:['Forma Selvagem: 2 usos no 2º nível, 3 no 6º e 4 no 17º; volta 1 uso em descanso curto e todos em descanso longo. Formas conhecidas e ND máximo crescem com o nível (4 formas/ND 1/4 no 2º; 6/ND 1/2 no 4º; 8/ND 1 no 8º), e a forma concede PV temporários iguais ao nível de druida.']
   },
   'Feiticeiro': {
     primary:'Carisma', role:'Conjurador completo de magia inata, moldada por metamagia e pontos de feitiçaria.',
     overview:'O feiticeiro nasceu com magia no sangue: poucos truques de lista, mas metamagia para acelerar, duplicar, silenciar ou potencializar magias, e pontos de feitiçaria que viram espaços — e vice-versa. A origem define o sabor e os poderes extras.',
     tools:'Nenhuma', multiclass:'Exige Carisma 13. Multiclassar para feiticeiro não concede proficiências novas.',
-    spellcasting:'Carisma conjura. Usa foco arcano. Prepara magias da lista de feiticeiro. Truques: 4 (5 no 4º, 6 no 10º). Não conjura rituais pela classe, salvo se a magia ou outra característica permitir.',
+    spellcasting:'Carisma conjura. Usa foco arcano. Prepara magias da lista de feiticeiro: 2 no 1º nível, até 22 no 20º; pode trocar uma ao subir de nível. Truques: 4 (5 no 4º, 6 no 10º). Não conjura rituais pela classe, salvo se a magia ou outra característica permitir.',
     notes:['Pontos de Feitiçaria = nível de feiticeiro, a partir do 2º nível; voltam em descanso longo. Criar espaço custa 2/3/5/6/7 pontos para espaços de 1º/2º/3º/4º/5º nível; converter um espaço rende pontos iguais ao nível dele.',
-      'Opções de metamagia: 2 no 2º nível, 3 no 10º e 4 no 17º; o catálogo está na seção de escolhas da classe, abaixo.']
+      'Opções de metamagia: 2 no 2º nível, mais 2 no 10º (4 no total) e mais 2 no 17º (6 no total); pode trocar uma opção ao subir de nível. O catálogo com custos está na seção de escolhas da classe, abaixo.']
   },
   'Guerreiro': {
     primary:'Força ou Destreza', role:'Mestre de armas: mais ataques, mais talentos e fôlego para continuar lutando.',
@@ -79,7 +79,7 @@ const CLASS_DETAILS = {
     primary:'Inteligência', role:'Conjurador completo do grimório: a maior lista de magias e a escola de especialização.',
     overview:'O mago estuda magia num grimório que cresce a cada nível, prepara um conjunto diário e conjura rituais direto do livro. A escola — abjuração, adivinhação, evocação ou ilusão — define sua assinatura em combate e fora dele.',
     tools:'Nenhuma', multiclass:'Exige Inteligência 13. Multiclassar para mago não concede proficiências novas.',
-    spellcasting:'Inteligência conjura. Usa foco arcano. O grimório começa com 6 magias de 1º nível e ganha 2 magias novas a cada nível de mago; preparar = nível + modificador de Inteligência (mínimo 1), escolhidas do grimório. Truques: 3 (4 no 4º, 5 no 10º). Conjura rituais do grimório sem prepará-los. Copiar uma magia encontrada para o grimório custa tempo e ouro por nível da magia.',
+    spellcasting:'Inteligência conjura. Usa foco arcano. O grimório começa com 6 magias de 1º nível e ganha 2 magias novas a cada nível de mago; prepara 4 magias no 1º nível, até 25 no 20º (número fixo da tabela), escolhidas do grimório e trocáveis após descanso longo. Truques: 3 (4 no 4º, 5 no 10º). Conjura rituais do grimório sem prepará-los. Copiar uma magia encontrada para o grimório custa tempo e ouro por nível da magia.',
     notes:['Recuperação Arcana: num descanso curto, uma vez por dia, recupera espaços gastos cuja soma de níveis seja até metade do nível de mago (arredondado para cima), sem recuperar espaço de 6º nível ou maior.']
   },
   'Monge': {
@@ -96,7 +96,7 @@ const CLASS_DETAILS = {
     overview:'O paladino jura um juramento e ganha magia desde o 1º nível, Destruição Divina, Imposição de Mãos e auras que somam Carisma às resistências dos aliados próximos. É tanque, suporte e explosão de dano num alvo só.',
     tools:'Nenhuma',
     multiclass:'Exige Força 13 e Carisma 13. Ao multiclassar para paladino: armaduras leves e médias, escudos e armas simples e marciais.',
-    spellcasting:'Carisma conjura. Usa símbolo sagrado como foco. Prepara magias da lista de paladino e do juramento; espaços de meio-conjurador desde o 1º nível. Destruição Divina fica sempre preparada e pode ser conjurada 1×/descanso longo sem gastar espaço.',
+    spellcasting:'Carisma conjura. Usa símbolo sagrado como foco. Prepara magias da lista de paladino: 2 no 1º nível, até 15 no 20º (magias do juramento sempre preparadas não contam); pode trocar uma após descanso longo. Espaços de meio-conjurador desde o 1º nível. Destruição Divina fica sempre preparada e pode ser conjurada 1×/descanso longo sem gastar espaço.',
     notes:['Imposição de Mãos: reserva de PV = 5 × nível, volta em descanso longo; gastar 5 PV da reserva também remove a condição Envenenado (e, do 14º nível, outras condições com Toque Restaurador).',
       'Canalizar Divindade: 2 usos no 3º nível e 3 no 11º; volta 1 uso em descanso curto e todos em descanso longo. Aura de Proteção alcança 3 m (9 m no 18º nível).']
   },
@@ -105,7 +105,7 @@ const CLASS_DETAILS = {
     overview:'O patrulheiro conjura desde o 1º nível, marca a presa com Marca do Caçador gratuita várias vezes por dia, ganha expertise e estilo de luta, e segue um arquétipo de caçador, mestre das feras, andarilho feérico ou perseguidor sombrio.',
     tools:'Nenhuma',
     multiclass:'Exige Destreza 13 e Sabedoria 13. Ao multiclassar para patrulheiro: armaduras leves e médias, escudos, armas simples e marciais e uma perícia.',
-    spellcasting:'Sabedoria conjura. Usa foco druídico. Prepara magias da lista de patrulheiro e do arquétipo; espaços de meio-conjurador desde o 1º nível. Marca do Caçador fica sempre preparada e pode ser conjurada sem espaço um número de vezes igual ao bônus de proficiência por descanso longo.',
+    spellcasting:'Sabedoria conjura. Usa foco druídico. Prepara magias da lista de patrulheiro: 2 no 1º nível, até 15 no 20º (magias do arquétipo sempre preparadas não contam); pode trocar uma após descanso longo. Espaços de meio-conjurador desde o 1º nível. Marca do Caçador fica sempre preparada e pode ser conjurada sem espaço um número de vezes igual ao bônus de proficiência por descanso longo.',
     notes:['No 2º nível, em vez do Estilo de Luta, pode escolher Druidismo: aprende dois truques de druida (Sabedoria conjura).']
   },
 };
@@ -134,14 +134,14 @@ function classScalingText(cls, level) {
     case 'Bruxo': return 'Invocações: ' + (level >= 18 ? 10 : level >= 15 ? 9 : level >= 12 ? 8 : level >= 9 ? 7 : level >= 7 ? 6 : level >= 5 ? 5 : level >= 2 ? 3 : 1);
     case 'Clérigo': return level >= 5 ? 'Queimar Mortos-Vivos: dano radiante = modificador de Sabedoria em d8' : '—';
     case 'Druida': return level >= 2 ? 'Forma Selvagem: ' + (level >= 8 ? '8 formas, ND até 1' : level >= 4 ? '6 formas, ND até 1/2' : '4 formas, ND até 1/4') : '—';
-    case 'Feiticeiro': return level >= 2 ? 'Metamagia: ' + (level >= 17 ? 4 : level >= 10 ? 3 : 2) + ' opções' : '—';
+    case 'Feiticeiro': return level >= 2 ? 'Metamagia: ' + (level >= 17 ? 6 : level >= 10 ? 4 : 2) + ' opções' : '—';
     case 'Guerreiro': return 'Ataques: ' + (level >= 20 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1) + ' · maestria em ' + (level >= 16 ? 6 : level >= 10 ? 5 : level >= 4 ? 4 : 3) + ' armas';
     case 'Ladino': return 'Ataque Furtivo: ' + Math.ceil(level / 2) + 'd6';
     case 'Mago': return 'Grimório: ' + (6 + 2 * (level - 1)) + ' magias (mínimo)';
     case 'Monge': return 'Artes Marciais: d' + (level >= 17 ? 12 : level >= 11 ? 10 : level >= 5 ? 8 : 6) + (level >= 2 ? ' · deslocamento +' + String(level >= 18 ? 9 : level >= 14 ? 7.5 : level >= 10 ? 6 : level >= 6 ? 4.5 : 3).replace('.', ',') + ' m' : '');
     case 'Paladino': return 'Aura: ' + (level >= 18 ? '9 m' : level >= 6 ? '3 m' : '—') + ' · maestria em 2 armas';
     case 'Patrulheiro': return 'Marca do Caçador grátis: ' + prof + '×/descanso longo · maestria em 2 armas';
-    case 'Artífice': return level >= 2 ? 'Planos conhecidos: ' + (level >= 18 ? 12 : level >= 14 ? 10 : level >= 10 ? 8 : level >= 6 ? 6 : 4) + ' · sintonias: ' + (level >= 18 ? 6 : level >= 14 ? 5 : level >= 10 ? 4 : 3) : '—';
+    case 'Artífice': return level >= 2 ? 'Planos conhecidos: ' + (level >= 18 ? 8 : level >= 14 ? 7 : level >= 10 ? 6 : level >= 6 ? 5 : 4) + ' · sintonias: ' + (level >= 18 ? 6 : level >= 14 ? 5 : level >= 10 ? 4 : 3) : '—';
     default: return '—';
   }
 }
@@ -284,10 +284,11 @@ const SUBCLASS_ROWS = [
  10:[['Tempestade Nascida','Enquanto a Ira do Mar estiver ativa, deslocamento de voo igual ao seu deslocamento. A aura causa dano extra e pode derrubar quem falhar na resistência.']],
  14:[['Maré Oceânica','A aura da Ira do Mar alcança 9 m e aliados escolhidos dentro dela ganham resistência a dano de frio e podem respirar debaixo d’água.']]}],
 ['Feiticeiro','Dracônico','Sangue de dragão: escamas, afinidade elemental, presença dracônica e asas.','',{
- 3:[['Resiliência Dracônica','PV máximo aumenta em 3 e em 1 por nível de feiticeiro. Sem armadura, CA = 13 + Destreza, pois escamas cobrem o corpo.'],
+ 3:[['Resiliência Dracônica','PV máximo aumenta em uma quantidade igual ao seu nível de feiticeiro. Sem armadura, CA = 10 + Destreza + Carisma, pois escamas cobrem o corpo.'],
+    ['Magias Dracônicas','Sempre tem preparadas, conforme o nível: Alterar-se, Orbe Cromático, Comando e Falar com Animais; depois Medo e Voar; depois Olho Arcano e Encantar Monstro; por fim Lendas e Histórias e Convocar Dragão. Não contam no limite de preparadas.'],
     ['Ancestral Dracônico','Escolha um tipo de dragão e o dano dele (ácido, elétrico, fogo, frio ou veneno). Fala, lê e escreve Dracônico.']],
  6:[['Afinidade Elemental','Resistência ao dano do seu ancestral. Ao conjurar uma magia que causa esse dano, soma o modificador de Carisma a uma jogada de dano dela.']],
- 14:[['Asas Dracônicas','Ação bônus: brotam asas e ganha voo de 18 m até dispensá-las como ação bônus. Não funciona com armadura que não acomode as asas.']],
+ 14:[['Asas Dracônicas','Ação bônus: brotam asas espectrais e ganha deslocamento de voo igual ao seu deslocamento, até dispensá-las como ação bônus. Não funciona com armadura que não acomode as asas.']],
  18:[['Companheiro Dracônico','Sempre tem Convocar Dragão (summon dragon) preparado e pode conjurá-lo 1×/descanso longo sem espaço nem componente material; ao conjurá-lo assim, ele não exige concentração e dura 1 minuto.']]}],
 ['Feiticeiro','Magia Selvagem','Magia caótica: surtos imprevisíveis, sorte que dobra o destino e magia controlada no fim.','',{
  3:[['Surto de Magia Selvagem','Uma vez por turno, ao conjurar uma magia de feiticeiro com espaço, o mestre pode mandar rolar 1d20: se sair 1, role na tabela de surto de magia selvagem e aplique o efeito caótico.'],
