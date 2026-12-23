@@ -319,7 +319,7 @@ function checkPassword(pw, stored) {
 }
 function makeUser(username, password, isAdmin) {
   return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now(), macros: [],
-    profile: { displayName: '', nick: '', bio: '', avatarId: '', frame: '', discord: null } };
+    profile: { displayName: '', nick: '', nickStyle: '', bio: '', avatarId: '', frame: '', discord: null } };
 }
 function isOnlineUser(u) {
   return !!(u && u.lastSeenAt && Date.now() - u.lastSeenAt <= PRESENCE_ONLINE_MS &&
@@ -376,6 +376,7 @@ function sheetView(c, viewer) {
   const owner = state.users.find(u => u.id === c.ownerId);
   return Object.assign(sanitizeChar(c), {
     id: c.id, ownerName: owner ? socialServer.shownName(owner) : '',
+    ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '',
     mine: !!viewer && c.ownerId === viewer.id,
     readonly: !viewer || c.ownerId !== viewer.id
   });
@@ -390,6 +391,7 @@ function charSummary(c) {
     concentration: c.concentration || '', portraitId: c.portraitId || '',
     portrait: c.portraitId ? '' : (c.portrait || ''),
     ownerName: owner ? socialServer.shownName(owner) : '',
+    ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '',
     campaignIds: (c.campaignIds || []).slice() };
 }
 // Rolagem como sai no feed/histórico: sem ownerId e sem qualquer marca
@@ -440,12 +442,14 @@ function membershipView(camp) {
   const nameOf = id => { const u = state.users.find(x => x.id === id); return u ? u.username : '?'; };
   const nickOf = id => { const u = state.users.find(x => x.id === id);
     return u ? socialServer.shownName(u) : '?'; };
+  const styleOf = id => { const u = state.users.find(x => x.id === id);
+    return u ? socialServer.nickStyleOf(u) : ''; };
   return {
-    members: camp.memberIds.map(id => ({ userId: id, username: nameOf(id), nick: nickOf(id) })),
+    members: camp.memberIds.map(id => ({ userId: id, username: nameOf(id), nick: nickOf(id), nickStyle: styleOf(id) })),
     pendingRequests: camp.joinRequests.map(r => ({ userId: r.userId,
-      username: nameOf(r.userId), nick: nickOf(r.userId), requestedAt: r.at })),
+      username: nameOf(r.userId), nick: nickOf(r.userId), nickStyle: styleOf(r.userId), requestedAt: r.at })),
     bannedMembers: camp.bannedMembers.map(b => ({ userId: b.userId,
-      username: b.username || nameOf(b.userId), nick: nickOf(b.userId), bannedAt: b.at }))
+      username: b.username || nameOf(b.userId), nick: nickOf(b.userId), nickStyle: styleOf(b.userId), bannedAt: b.at }))
   };
 }
 function campaignListView(c, me) {
@@ -456,7 +460,8 @@ function campaignListView(c, me) {
     : c.joinRequests.some(r => r.userId === me.id) ? 'pending'
     : c.deniedRequests.some(r => r.userId === me.id) ? 'denied' : 'none';
   const view = { id: c.id, name: c.name, description: c.description || '',
-    ownerName: owner ? socialServer.shownName(owner) : '', isOwner,
+    ownerName: owner ? socialServer.shownName(owner) : '',
+    ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '', isOwner,
     mine: c.ownerId === me.id, status,
     code: isOwner ? c.code : undefined,
     // Só o mestre/admin sabe se o escudo tem senha (tela de login dele).
@@ -535,6 +540,10 @@ function nickOfUserId(id) {
   const u = state.users.find(x => x.id === id);
   return u ? socialServer.shownName(u) : '';
 }
+function nickStyleOfUserId(id) {
+  const u = state.users.find(x => x.id === id);
+  return u ? socialServer.nickStyleOf(u) : '';
+}
 function publicRoll(r) {
   // Mensagem de chat mora no mesmo fluxo das rolagens (intercalada por
   // horário/id), marcada com kind:'chat' e sem total.
@@ -547,10 +556,12 @@ function publicRoll(r) {
       // Nick estilizado atual de quem escreveu (Configurações). Falando
       // como NPC não sai: revelaria o mestre igual ao login revelaria.
       nick: r.asNpc ? '' : nickOfUserId(r.ownerId),
+      nickStyle: r.asNpc ? '' : nickStyleOfUserId(r.ownerId),
       asNpc: !!r.asNpc, npcName: r.asNpc ? (r.npcName || r.characterName || '') : '',
       whisper: !!r.whisperToId,
       whisperToName: r.whisperToId ? (r.whisperToName || '') : '',
       whisperToNick: r.whisperToId ? nickOfUserId(r.whisperToId) : '',
+      whisperToNickStyle: r.whisperToId ? nickStyleOfUserId(r.whisperToId) : '',
       whisperFromName: r.whisperToId && !r.asNpc ? (r.username || '') : '',
       text: r.text || '', spell: sanitizeSpellCast(r.spell), at: r.at };
   }
@@ -1069,11 +1080,17 @@ async function handle(req, res) {
       const owner = state.users.find(u => u.id === c.ownerId);
       const topics = worldServer.ensureWorld(c).worldTopics;
       return { id: c.id, name: c.name, description: c.description || '',
-        ownerName: owner ? socialServer.shownName(owner) : '', mine: c.ownerId === me.id,
+        ownerName: owner ? socialServer.shownName(owner) : '',
+        ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '',
+        mine: c.ownerId === me.id,
         memberCount: (c.memberIds || []).length,
         memberNames: (c.memberIds || []).map(id => {
           const u = state.users.find(x => x.id === id);
           return u ? socialServer.shownName(u) : '?';
+        }),
+        memberNickStyles: (c.memberIds || []).map(id => {
+          const u = state.users.find(x => x.id === id);
+          return u ? socialServer.nickStyleOf(u) : '';
         }),
         characterCount: state.characters.filter(ch => (ch.campaignIds || []).includes(c.id)).length,
         worldPublished: topics.filter(t => !t.hidden).length,
@@ -1577,7 +1594,9 @@ async function handle(req, res) {
         .filter(ch => (ch.campaignIds || []).includes(camp.id))
         .map(ch => { const o = state.users.find(u => u.id === ch.ownerId);
           return { id: ch.id, name: ch.name, hpCurrent: ch.hpCurrent, hpMax: ch.hpMax,
-            ownerName: o ? socialServer.shownName(o) : '', mine: ch.ownerId === me.id }; });
+            ownerName: o ? socialServer.shownName(o) : '',
+            ownerNickStyle: o ? socialServer.nickStyleOf(o) : '',
+            mine: ch.ownerId === me.id }; });
     }
     return send(res, 200, out);
   }
@@ -1603,7 +1622,9 @@ async function handle(req, res) {
           character: sheetView(ch, me) });
       }
       return send(res, 200, Object.assign(summary, { kind: 'character',
-        ownerName: o ? socialServer.shownName(o) : '', className: ch.className, level: ch.level }));
+        ownerName: o ? socialServer.shownName(o) : '',
+        ownerNickStyle: o ? socialServer.nickStyleOf(o) : '',
+        className: ch.className, level: ch.level }));
     }
     if (token.npcSheetId) {
       gmServer.ensureGm(camp);
@@ -2130,7 +2151,8 @@ async function handle(req, res) {
     const participants = ids.map(id => {
       const u = state.users.find(x => x.id === id);
       if (!u) return null;
-      return { username: u.username, nick: socialServer.shownName(u), isOwner: id === camp.ownerId,
+      return { username: u.username, nick: socialServer.shownName(u),
+        nickStyle: socialServer.nickStyleOf(u), isOwner: id === camp.ownerId,
         mine: id === me.id,
         characters: state.characters
           .filter(ch => ch.ownerId === id && (ch.campaignIds || []).includes(camp.id))
@@ -2782,6 +2804,7 @@ function exportCampaignData(camp, user) {
       .filter(ch => (ch.campaignIds || []).includes(camp.id))
       .map(ch => { const o = state.users.find(u => u.id === ch.ownerId);
         return { name: ch.name, ownerName: o ? socialServer.shownName(o) : '',
+          ownerNickStyle: o ? socialServer.nickStyleOf(o) : '',
           className: ch.className, level: ch.level, species: ch.species }; });
   } else {
     // Jogador: só o que ele já vê — revelado filtrado + as fichas dele.

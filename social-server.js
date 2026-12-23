@@ -52,6 +52,18 @@ const FRAMES = ['', 'dourada', 'neon', 'fogo', 'gelo', 'sombra', 'natureza', 'ar
 // seletor dos outros usuários e o servidor recusa/strip se uma conta
 // comum tentar salvar ou já tiver esse valor gravado.
 const ADMIN_FRAMES = ['prometeu'];
+// Letra de fogo exclusiva da conta ADM/Prometheus: efeito animado
+// nas letras do nick (CSS .nick-fire em public/index.html), só
+// aparece no seletor dele e o servidor recusa/strip pros outros,
+// igual à moldura épica.
+const ADMIN_NICK_STYLES = ['fogo-prometeu'];
+const nickStyleOk = (v, user) => {
+  const style = String(v || '');
+  return (user && user.isAdmin && ADMIN_NICK_STYLES.includes(style)) ? style : '';
+};
+function nickStyleOf(user) {
+  return user ? ensureProfile(user).nickStyle : '';
+}
 const frameOk = (v, user) => {
   const frame = String(v || '');
   if (FRAMES.includes(frame)) return frame;
@@ -92,6 +104,7 @@ function ensureProfile(user) {
   p.bio = str(p.bio, LIMITS.bio);
   p.avatarId = imageIdOk(p.avatarId) ? p.avatarId : '';
   p.frame = frameOk(p.frame, user);
+  p.nickStyle = nickStyleOk(p.nickStyle, user);
   ensureDiscord(p);
   return p;
 }
@@ -102,6 +115,7 @@ function publicProfile(user, isOnline) {
   return {
     id: user.id, username: user.username,
     displayName: p.displayName || user.username, nick: p.nick,
+    nickStyle: p.nickStyle,
     bio: p.bio, avatarId: p.avatarId, frame: p.frame,
     avatarUrl: p.avatarId ? '/api/image/' + p.avatarId : '',
     discord: p.discord
@@ -116,6 +130,7 @@ function updateProfile(user, body) {
   if (body.nick !== undefined) p.nick = sanitizeNick(body.nick);
   if (body.bio !== undefined) p.bio = str(body.bio, LIMITS.bio);
   if (body.frame !== undefined) p.frame = frameOk(body.frame, user);
+  if (body.nickStyle !== undefined) p.nickStyle = nickStyleOk(body.nickStyle, user);
   return p;
 }
 function searchUsers(state, me, query, isOnline) {
@@ -163,7 +178,7 @@ function messageView(state, m, isOnline) {
   return {
     id: m.id, ownerId: m.ownerId, text: m.text, at: m.at,
     author: author ? publicProfile(author, isOnline)
-      : { id: m.ownerId, username: '?', displayName: 'Conta apagada', nick: '', bio: '', avatarId: '', avatarUrl: '', frame: '', discord: null, online: false }
+      : { id: m.ownerId, username: '?', displayName: 'Conta apagada', nick: '', nickStyle: '', bio: '', avatarId: '', avatarUrl: '', frame: '', discord: null, online: false }
   };
 }
 function chatSummary(state, chat, me, isOnline) {
@@ -333,7 +348,7 @@ function purgeUser(state, userId) {
 }
 
 module.exports = {
-  LIMITS, FRAMES, ADMIN_FRAMES, sanitizeNick, shownName, ensureState, ensureProfile, publicProfile, updateProfile,
+  LIMITS, FRAMES, ADMIN_FRAMES, ADMIN_NICK_STYLES, sanitizeNick, shownName, nickStyleOf, ensureState, ensureProfile, publicProfile, updateProfile,
   searchUsers, listChats, getMessages, createDirect, createGroup,
   sendMessage, markRead, groupAction, avatarReferenced, purgeUser
 };

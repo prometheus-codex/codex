@@ -87,6 +87,7 @@ function partySummary(campaign, characters, users) {
       return {
         id: ch.id, name: ch.name, ownerId: ch.ownerId,
         ownerName: owner ? socialServer.shownName(owner) : '',
+        ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '',
         className: ch.className, subclass: ch.subclass || '',
         species: ch.species || '', level: ch.level,
         hpCurrent: ch.hpCurrent, hpMax: ch.hpMax, hpTemp: ch.hpTemp || 0,

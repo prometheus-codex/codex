@@ -93,7 +93,7 @@ function createLeva3(ctx) {
   function peerList(campaignId, exceptPeerId) {
     return [...room(campaignId).values()]
       .filter(p => p.peerId !== exceptPeerId)
-      .map(p => ({ peerId: p.peerId, userId: p.userId, name: p.name }));
+      .map(p => ({ peerId: p.peerId, userId: p.userId, name: p.name, nickStyle: p.nickStyle || '' }));
   }
   function callJoin(camp, me) {
     const r = room(camp.id);
@@ -101,11 +101,13 @@ function createLeva3(ctx) {
     for (const [pid, peer] of r) if (peer.userId === me.id) r.delete(pid);
     const peerId = 'p' + crypto.randomBytes(8).toString('hex');
     const peers = peerList(camp.id, peerId);
-    r.set(peerId, { peerId, userId: me.id, name: socialServer.shownName(me), at: Date.now(), queue: [] });
+    r.set(peerId, { peerId, userId: me.id, name: socialServer.shownName(me),
+      nickStyle: socialServer.nickStyleOf(me), at: Date.now(), queue: [] });
     // Quem já estava recebe o aviso pra criar a oferta pro novo.
     for (const p of peers) {
       broadcast('call-signal', { campaignId: camp.id, kind: 'join',
-        fromPeerId: peerId, fromUserId: me.id, fromName: socialServer.shownName(me) }, p.userId);
+        fromPeerId: peerId, fromUserId: me.id, fromName: socialServer.shownName(me),
+        fromNickStyle: socialServer.nickStyleOf(me) }, p.userId);
     }
     broadcast('call', { campaignId: camp.id });
     return { peerId, peers, iceServers: iceServers() };
@@ -121,6 +123,7 @@ function createLeva3(ctx) {
     if (!kind) return { error: 'Sinal inválido.', code: 400 };
     const msg = { campaignId: camp.id, kind, fromPeerId: from.peerId,
       fromUserId: me.id, fromName: socialServer.shownName(me),
+      fromNickStyle: socialServer.nickStyleOf(me),
       payload: body.payload == null ? null : body.payload };
     // Fila de reserva (poll) + empurrão SSE pro destinatário.
     to.queue.push(msg);
@@ -136,7 +139,8 @@ function createLeva3(ctx) {
       r.delete(p.peerId);
       for (const other of r.values()) {
         broadcast('call-signal', { campaignId: camp.id, kind: 'leave',
-          fromPeerId: p.peerId, fromUserId: me.id, fromName: socialServer.shownName(me) }, other.userId);
+          fromPeerId: p.peerId, fromUserId: me.id, fromName: socialServer.shownName(me),
+          fromNickStyle: socialServer.nickStyleOf(me) }, other.userId);
       }
     }
     broadcast('call', { campaignId: camp.id });
@@ -374,10 +378,12 @@ function createLeva3(ctx) {
     const credit = item.creditOwnerId
       ? state.users.find(u => u.id === item.creditOwnerId) : null;
     return Object.assign({}, item, { ownerName: owner ? socialServer.shownName(owner) : '',
+      ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '',
       published: !!item.published,
       // Crédito ao criador original: nome atual dele (nick incluso)
       // se a conta existe; senão o nome guardado na hora da cópia.
       creditName: credit ? socialServer.shownName(credit) : (item.creditName || ''),
+      creditNickStyle: credit ? socialServer.nickStyleOf(credit) : '',
       mine: item.ownerId === me.id });
   }
   // ---------- Comunidade de homebrew ----------

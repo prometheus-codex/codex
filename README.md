@@ -724,6 +724,20 @@ mapa, celular e PC, nos 4 temas. Cache `codex-v23`.
   `social-server.js`): sem caracteres de controle, bidi/zero-width
   nem pilha de acentos combinantes (zalgo). Falando como NPC, o nick
   não sai no payload, igual ao login.
+- **🔥 Letras de Fogo de Prometeu**: letra modificada exclusiva da
+  conta ADM/Prometheus, igual à moldura Chamas de Prometeu — cartão
+  próprio no editor de nick das Configurações (só ele vê) que faz
+  as letras do nick virarem fogo animado (gradiente incandescente
+  subindo, brilho pulsante e labareda tremulando atrás, CSS
+  `.nick-fire`) onde o nick aparece: perfil, busca, conversas,
+  grupos, toast, chat da campanha (histórico, feed, cartão de magia
+  e sussurro), membros da mesa, cabeçalho, chamada, Oficina/
+  comunidade (dono e crédito), escudo, mapa e aba ADM. O efeito
+  mora em `profile.nickStyle = 'fogo-prometeu'`; o servidor confere
+  (`nickStyleOk` em `social-server.js`) e recusa/strip se uma conta
+  comum tentar salvar ou já tiver esse valor gravado. Tocar de novo
+  no cartão desliga; remover o nick também apaga o fogo. Respeita
+  `prefers-reduced-motion`. Cache `codex-v28`.
 - **🌐 Comunidade de homebrew** (subaba da Oficina): publicar é
   escolha do criador, nunca automático — botão **🌐 Publicar** no
   cartão do homebrew (ou a caixa "Publicar na comunidade" no
