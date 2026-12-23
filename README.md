@@ -5,7 +5,27 @@ conta, campanhas com feed de rolagens, fichas roláveis, criação guiada com as
 classes, espécies e antecedentes, subir de nível, biblioteca buscável PT/EN com
 link ao 5etools e importação de PDF com prévia editável.
 
-Cada campanha tem **canais de mapa estilo Owlbear Rodeo** (botão 🗺 Mapa):
+**Temas prontos** (botão **⚙️ Configurações** no topo, ou **⚙️ Tema** na
+gaveta da campanha): **📄 papel/documento**, **📜 pergaminho antigo**,
+**💥 comic** (o visual HQ atual) e **🌌 digital futurista** (escuro, com
+neon e brilho). A troca vale pro site/app inteiro — ficha, biblioteca,
+mapa (inclusive fundo/grade/rótulos do canvas), campanha e gaveta,
+bandeja de dados, histórico/chat e pop-ups — sem mudar tamanho nem
+posição de nada. A escolha fica salva no aparelho e, logado, também
+ligada à conta naquele aparelho (reaplicada ao logar; imprimir continua
+documento limpo em qualquer tema).
+
+Entrar numa campanha abre **direto no mapa em tela cheia e limpa**.
+Tudo da sala (personagens ligados, anotações privada/em conjunto,
+World Building, login/Escudo do mestre ou revelado, fichas do grupo,
+Mesa viva com música/loja/sessão, apresentar imagem e feed/chat) mora
+numa **gaveta lateral recolhível**: fechada, só fica uma abinha na
+parede esquerda pra puxar com clique ou arrasto; aberta, ela para
+antes do dock do mapa, da bandeja de dados e do histórico/chat, com
+atalhos no topo pra cada seção. Voltar do mapa (botão ou Esc) sai da
+campanha; Esc com a gaveta aberta só recolhe a gaveta.
+
+Cada campanha tem **canais de mapa estilo Owlbear Rodeo**:
 várias cenas por campanha (criar, renomear, apagar), cada canal com seu
 próprio mapa — imagem, grade ajustável, tokens arrastáveis com PV, névoa do
 mestre, desenho, medição em quadrados/metros, ponteiro e notas — em tela
@@ -168,8 +188,9 @@ nenhuma do controle.
 
 A aba **Campanhas mostra só as pastas** (cada campanha fechada como uma
 pasta); **Nova campanha** e **Novo personagem** abrem telas próprias,
-separadas das listas. Entrar numa pasta abre a sala da campanha
-(personagens ligados, mapa, feed, revelado) e, pro dono/admin, o
+separadas das listas. Entrar numa pasta abre direto o mapa, com a
+sala recolhida na gaveta lateral (personagens ligados, feed, revelado)
+e, pro dono/admin, o
 **login do mestre**: colocar a senha libera os arquivos dele
 (anotações, preparos, NPCs, bestiário e o Escudo do mestre).
 Na sala também fica a **📝 aba de Anotações** pra todo mundo da
@@ -403,3 +424,20 @@ Na sala da campanha, o cartão **🎵 Mesa viva** reúne os itens 8–12
 Backup JSON da campanha inclui a Leva 2 filtrada por quem exporta
 (mestre leva tudo; jogador leva tabelas compartilhadas, loja, sessões
 e só os handouts dele), e a importação saneia tudo de novo.
+
+## Praticidade e velocidade (auditoria celular + PC)
+
+- Servidor entrega HTML/JS/CSS e JSON grande com **gzip** e
+  **ETag/304**: a abertura inicial cai de ~850 KB pra ~230 KB.
+- Detalhes completos das classes (`class-details.js`, 83 KB) carregam
+  sob demanda (Biblioteca, avanço de nível, criação guiada) ou com o
+  aparelho ocioso após o login — não pesam na abertura.
+- Biblioteca só renderiza quando aberta; listas longas usam
+  `content-visibility` (só desenha o que está na tela).
+- Polls de apresentação/música/mapa pausam com a aba escondida e
+  conferem na hora ao voltar (menos rede e bateria).
+- Abas principais fixas no topo e roláveis de lado no celular;
+  alvos de toque maiores, área segura (notch/gestos) respeitada na
+  bandeja, faixa de rolagens, dock do mapa e gaveta.
+- Teclado (PC): **Enter** entra no login, **Ctrl/Cmd+K** busca na
+  Biblioteca, **Alt+1..5** troca de aba.
