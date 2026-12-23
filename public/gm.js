@@ -174,6 +174,7 @@
       '<button class="small ghost" onclick="GmPanel.npcAction(this,\'healFull\')">PV cheio</button>' +
       '<button class="small ghost" onclick="GmPanel.npcAction(this,\'' + (n.revealed ? 'hide' : 'reveal') + '\')">' +
         (n.revealed ? 'Esconder dos jogadores' : '👁 Revelar pros jogadores') + '</button>' +
+      '<button class="small ghost" onclick="GmPanel.npcToMap(this)">♟ Token no mapa</button>' +
       '<button class="small ghost" onclick="GmPanel.npcAction(this,\'delete\')">Apagar</button></div></div>';
   }
   function partyHtml(d) {
@@ -653,12 +654,22 @@
       return { m: m, st: st, icon: iconColor[0], color: iconColor[1],
         size: st[2] === 'L' ? 2 : (st[2] === 'H' || st[2] === 'G') ? 3 : 1 };
     },
+    npcToMap: function (btn) {
+      var c = cardOf(btn, 'data-npc');
+      apiGm('/api/gm/monster-token', { campaignId: campId, qty: 1, token: {
+        name: c.val('gm-npc-name') || 'NPC', size: 1, color: '#7b2cbf', icon: '🎭',
+        npcId: c.id, hp: +c.val('gm-npc-hp'), hpMax: +c.val('gm-npc-hpmax'),
+        hidden: true } })
+        .then(function (r) {
+          alert('♟ Token oculto no mapa (canal ' + r.channelName + '). Toque nele no mapa pra abrir a ficha; revele o NPC ou o token pros jogadores verem.');
+        }).catch(fail);
+    },
     monsterToMap: function (en) {
       var d = GmPanel.monsterData(en);
       if (!d) return;
       var qty = parseInt(document.getElementById('gmBeastQty').value, 10) || 1;
       apiGm('/api/gm/monster-token', { campaignId: campId, qty: qty, token: {
-        name: d.m.pt, size: d.size, color: d.color, icon: d.icon,
+        name: d.m.pt, size: d.size, color: d.color, icon: d.icon, monsterEn: d.m.en,
         hp: d.st[1], hpMax: d.st[1],
         hidden: document.getElementById('gmBeastHidden').checked } })
         .then(function (r) {
