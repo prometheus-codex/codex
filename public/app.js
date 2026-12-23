@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let me = null, characters = [], campaigns = [], current = null, activeCampaign = null, rollMode = 'normal';
+let trueStrike = { armed: false, type: 'radiante', charId: null }; // Golpe Certeiro armado p/ próximo ataque+dano
 const mod = s => Math.floor((s - 10) / 2);
 const fmt = n => (n >= 0 ? '+' : '') + n;
 
@@ -161,6 +162,90 @@ function restoreTray() {
   } catch (e) {}
 }
 
+
+// ---------- Golpe Certeiro (True Strike) junto da arma equipada ----------
+const normName = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s*\(.*\)\s*$/, '').trim();
+function hasTrueStrike(c) {
+  return (c.spells || []).some(sp => sp.level === 0 && ['golpe certeiro', 'true strike'].includes(normName(sp.name)));
+}
+function castAbilityOf(c) {
+  // Atributo de conjuração da classe; sem classe conjuradora (ex.: Iniciado
+  // em Magia), usa o maior atributo mental.
+  const ab = CAST_ABILITY[c.className];
+  if (ab) return ab;
+  return ['int', 'wis', 'cha'].sort((a, b) => mod(c.abilities[b]) - mod(c.abilities[a]))[0];
+}
+const AB_SHORT = { str:'For', dex:'Des', con:'Con', int:'Int', wis:'Sab', cha:'Car' };
+function tsExtraDice(level) { return level >= 17 ? 3 : level >= 11 ? 2 : level >= 5 ? 1 : 0; }
+// Troca Força/Destreza pelo atributo de conjuração quando ele for maior:
+// o bônus cadastrado da arma já traz proficiência e bônus mágico, então só
+// entra a diferença entre os modificadores. Ex.: Aurelian, Paladino 2,
+// Car 18 (+4) contra For 16 (+3): ataque +6 vira +7, dano 1d8+4 vira 1d8+5.
+function tsNumbers(c, a) {
+  const cast = castAbilityOf(c);
+  const delta = Math.max(0, mod(c.abilities[cast]) - Math.max(mod(c.abilities.str), mod(c.abilities.dex)));
+  const extra = tsExtraDice(c.level);
+  let damage = String(a.damage || '1d6').trim();
+  const m = damage.match(/^(\d*d\d+)\s*([+-]\s*\d+)?$/i);
+  if (m) {
+    const flat = (m[2] ? parseInt(m[2].replace(/\s/g, ''), 10) : 0) + delta;
+    damage = m[1] + (extra ? '+' + extra + 'd6' : '') + (flat ? (flat > 0 ? '+' : '') + flat : '');
+  } else if (extra) damage += '+' + extra + 'd6';
+  return { bonus: a.bonus + delta, damage, delta, extra, cast };
+}
+function tsActive(c) { return trueStrike.armed && trueStrike.charId === c.id && hasTrueStrike(c); }
+function tsTypeLabel(a) { return trueStrike.type === 'radiante' ? 'radiante' : (a.damageType || 'da arma'); }
+function trueStrikeBar(c) {
+  if (!hasTrueStrike(c)) return `<div class="row" style="margin-bottom:8px">
+    <button class="small ghost" disabled title="Adicione o truque Golpe Certeiro nas magias para usar">Golpe Certeiro</button>
+    <span class="muted">adicione o truque Golpe Certeiro nas magias para usar com a arma equipada</span></div>`;
+  const cast = castAbilityOf(c), extra = tsExtraDice(c.level), on = tsActive(c);
+  return `<div class="row" style="margin-bottom:8px">
+    <button class="small${on ? '' : ' ghost'}" aria-pressed="${on}" onclick="toggleTrueStrike()">${on ? '⚡ Golpe Certeiro ativo' : 'Golpe Certeiro'}</button>
+    <label style="display:inline;font-weight:normal;margin:0">dano
+      <select id="tsType" onchange="setTrueStrikeType(this.value)" style="width:auto;padding:5px">
+        <option value="radiante" ${trueStrike.type === 'radiante' ? 'selected' : ''}>radiante</option>
+        <option value="arma" ${trueStrike.type === 'arma' ? 'selected' : ''}>tipo da arma</option>
+      </select></label>
+    <span class="muted">próximo ataque usa ${AB_SHORT[cast]} ${fmt(mod(c.abilities[cast]))} no lugar de For/Des se for maior${extra ? ' · +' + extra + 'd6 de dano' : ''} · truque, sem gastar espaço</span></div>`;
+}
+window.toggleTrueStrike = () => {
+  trueStrike.armed = !(trueStrike.armed && trueStrike.charId === current.id);
+  trueStrike.charId = current.id;
+  renderSheet();
+};
+window.setTrueStrikeType = v => { trueStrike.type = v; if (current) renderSheet(); };
+window.attackRoll = i => {
+  const a = current.attacks[i];
+  if (tsActive(current)) {
+    const ts = tsNumbers(current, a);
+    doRoll('Ataque: ' + a.name + ' (Golpe Certeiro)', ts.bonus);
+  } else doRoll('Ataque: ' + a.name, a.bonus);
+};
+window.damageRoll = i => {
+  const a = current.attacks[i];
+  if (tsActive(current)) {
+    const ts = tsNumbers(current, a);
+    doExpr(ts.damage, 'Dano: ' + a.name + ' (Golpe Certeiro, ' + tsTypeLabel(a) + ')');
+    // O truque vale para esse ataque: desarma depois do dano.
+    trueStrike.armed = false;
+    setTimeout(renderSheet, 50);
+  } else doExpr(a.damage, 'Dano: ' + a.name);
+};
+// ---------- Descrições dos talentos ----------
+function featInfo(name) {
+  const key = normName(name);
+  return (typeof FEATS !== 'undefined' ? FEATS : []).find(([pt, en]) => normName(pt) === key || normName(en) === key) || null;
+}
+function featRow(name) {
+  const info = featInfo(name);
+  const desc = info ? info[3] : 'Sem descrição cadastrada para este talento.';
+  const link = info ? ` <a href="https://5e.tools/feats.html#${encodeURIComponent(info[1].toLowerCase())}_xphb" target="_blank" rel="noopener">5etools</a>` : '';
+  const cat = info ? ` <span class="muted">(${info[2]} · ${esc(info[1])})</span>` : '';
+  return `<details class="feat"><summary><b>${esc(name)}</b>${cat}</summary>
+    <p style="margin:6px 2px 2px">${esc(desc)}${link}</p></details>`;
+}
+
 function renderSheet() {
   const c = current; if (!c) return;
   const prof = c.proficiencyBonus;
@@ -198,10 +283,11 @@ function renderSheet() {
     ${accSection(sec, 'pericias', 'Perícias', '● proficiente · ●● expertise', `
     <div class="grid g2"><div>${SKILLS.slice(0,9).map(skillRow).join('')}</div><div>${SKILLS.slice(9).map(skillRow).join('')}</div></div>`)}
     ${accSection(sec, 'combate', 'Combate e ataques', (c.attacks||[]).length + ' ataque(s)', `
-    <div>${(c.attacks||[]).map((a,i)=>`<div class="skill"><span><b>${esc(a.name)}</b> ${fmt(a.bonus)} · ${esc(a.damage)} ${esc(a.damageType||'')}</span>
-      <span><button class="small" onclick="doRoll('Ataque: ${esc(a.name)}', ${a.bonus})">Atacar</button>
-      <button class="small ghost" onclick="doExpr('${esc(a.damage)}','Dano: ${esc(a.name)}')">Dano</button>
-      <button class="small ghost" onclick="delAttack(${i})">×</button></span></div>`).join('') || '<p class="muted">Nenhum ataque.</p>'}</div>
+    ${trueStrikeBar(c)}
+    <div>${(c.attacks||[]).map((a,i)=>{ const ts = tsActive(c) ? tsNumbers(c, a) : null; return `<div class="skill"><span><b>${esc(a.name)}</b> ${fmt(ts ? ts.bonus : a.bonus)} · ${esc(ts ? ts.damage : a.damage)} ${esc(ts ? tsTypeLabel(a) : (a.damageType||''))}${ts ? ' <b>(Golpe Certeiro)</b>' : ''}</span>
+      <span><button class="small" onclick="attackRoll(${i})">Atacar</button>
+      <button class="small ghost" onclick="damageRoll(${i})">Dano</button>
+      <button class="small ghost" onclick="delAttack(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhum ataque.</p>'}</div>
     <div class="row"><input id="atkName" placeholder="Nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><button class="small" onclick="addAttack()">Adicionar ataque</button></div>`)}
     ${accSection(sec, 'magias', 'Magias e espaços', (c.spells||[]).length + ' magia(s)', `
     <div class="row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
@@ -214,6 +300,7 @@ function renderSheet() {
       <label style="display:inline;font-weight:normal;margin:0"><input id="spellPrepared" type="checkbox" checked style="width:auto"> preparada</label>
       <button class="small" onclick="addSpell()">Adicionar magia</button></div>`)}
     ${accSection(sec, 'talentos', 'Talentos e características', (c.feats||[]).length + ' talento(s)', `
+    <div>${(c.feats||[]).map(featRow).join('') || '<p class="muted">Nenhum talento. Adicione abaixo ou pela Biblioteca.</p>'}</div>
     <label>Talentos (separados por vírgula)</label>
     <input id="featsIn" value="${esc((c.feats||[]).join(', '))}" placeholder="Alerta, Iniciado em Magia">
     <label>Características</label>
@@ -323,11 +410,12 @@ function renderLibrary(q) {
   const hits = LIB.filter(e => (!cat || e.cat === cat) && (!q || norm(e.pt).includes(norm(q)) || norm(e.en).includes(norm(q)))).slice(0, 80);
   $('libResults').innerHTML = hits.length ? hits.map(e => `<div class="skill"><span><b>${esc(e.pt)}</b> <span class="muted">(${esc(e.en)} · ${e.cat})</span><br><span class="muted">${esc(e.summary)}</span></span>
     <span class="row"><a href="${e.url}" target="_blank" rel="noopener">5etools</a>
-    ${current && (e.cat === 'Magia' || e.cat === 'Item') ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt)}','${e.cat}')">+ ficha</button>` : ''}</span></div>`).join('')
+    ${current && (e.cat === 'Magia' || e.cat === 'Item' || e.cat === 'Talento') ? `<button class="small ghost" onclick="addFromLib('${esc(e.pt)}','${e.cat}')">+ ficha</button>` : ''}</span></div>`).join('')
     : '<p class="muted">Nada encontrado.</p>';
 }
 window.addFromLib = async (name, cat) => {
   if (cat === 'Magia') current.spells.push({ id: 's' + Date.now(), name, level: 1, prepared: false });
+  else if (cat === 'Talento') { current.feats = current.feats || []; if (!current.feats.some(f => normName(f) === normName(name))) current.feats.push(name); }
   else current.inventory.push({ id: 'i' + Date.now(), name, qty: 1 });
   await saveCurrent(); alert(name + ' adicionado à ficha de ' + current.name + '.');
 };
