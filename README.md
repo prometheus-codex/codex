@@ -666,3 +666,10 @@ ou texto curto. A engrenagem fecha ao clicar fora, escolher ou Esc.
 Correção junto: `class-details.js` saiu do precache do PWA (o comentário
 já dizia que não entrava, mas a lista ainda tinha — 83 KB a menos por
 atualização). Cache `codex-v21`.
+
+Correção da engrenagem: o menu ⚙️ agora é preso dentro da tela ao abrir
+(`placeGearPop` em `public/app.js`) — engrenagem encostada na esquerda
+(ex.: aba ADM no celular) não joga mais o menu pra fora cortado; sem
+espaço embaixo ele abre pra cima, com largura/altura máximas da tela e
+rolagem própria. Vale pra todas as engrenagens, celular e PC, 4 temas.
+Cache `codex-v22`.
