@@ -12,6 +12,27 @@ const LIMITS = {
 const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
 const imageIdOk = v => /^img_[a-zA-Z0-9_-]{6,64}$/.test(String(v || ''));
 const err = (code, error) => ({ error, code });
+// Molduras/auras do avatar: escolhidas no perfil, aparecem em todo
+// lugar onde a foto aparece (perfil, conversas, grupos, busca, ADM).
+// O desenho de cada uma é CSS (public/index.html, .frame-<id>).
+const FRAMES = ['', 'dourada', 'neon', 'fogo', 'gelo', 'sombra', 'natureza', 'arcana'];
+const frameOk = v => FRAMES.includes(String(v || '')) ? String(v || '') : '';
+// Vínculo com o Discord guardado no perfil (só identidade pública:
+// id, @usuário e nome; token nunca fica guardado).
+function ensureDiscord(p) {
+  const d = p.discord;
+  if (!d || typeof d !== 'object' || !/^\d{5,25}$/.test(String(d.id || ''))) {
+    p.discord = null;
+    return null;
+  }
+  p.discord = {
+    id: String(d.id),
+    username: str(d.username, 60),
+    globalName: str(d.globalName, 60),
+    linkedAt: Number(d.linkedAt) || 0
+  };
+  return p.discord;
+}
 
 function ensureState(state) {
   if (!Array.isArray(state.socialChats)) state.socialChats = [];
@@ -28,6 +49,8 @@ function ensureProfile(user) {
   p.displayName = str(p.displayName, LIMITS.displayName);
   p.bio = str(p.bio, LIMITS.bio);
   p.avatarId = imageIdOk(p.avatarId) ? p.avatarId : '';
+  p.frame = frameOk(p.frame);
+  ensureDiscord(p);
   return p;
 }
 // Perfil público dentro do site: nome, foto, bio e luzinha de online.
@@ -37,8 +60,11 @@ function publicProfile(user, isOnline) {
   return {
     id: user.id, username: user.username,
     displayName: p.displayName || user.username,
-    bio: p.bio, avatarId: p.avatarId,
+    bio: p.bio, avatarId: p.avatarId, frame: p.frame,
     avatarUrl: p.avatarId ? '/api/image/' + p.avatarId : '',
+    discord: p.discord
+      ? { username: p.discord.username, globalName: p.discord.globalName }
+      : null,
     online: !!(isOnline && isOnline(user))
   };
 }
@@ -46,6 +72,7 @@ function updateProfile(user, body) {
   const p = ensureProfile(user);
   if (body.displayName !== undefined) p.displayName = str(body.displayName, LIMITS.displayName);
   if (body.bio !== undefined) p.bio = str(body.bio, LIMITS.bio);
+  if (body.frame !== undefined) p.frame = frameOk(body.frame);
   return p;
 }
 function searchUsers(state, me, query, isOnline) {
@@ -91,7 +118,7 @@ function messageView(state, m, isOnline) {
   return {
     id: m.id, ownerId: m.ownerId, text: m.text, at: m.at,
     author: author ? publicProfile(author, isOnline)
-      : { id: m.ownerId, username: '?', displayName: 'Conta apagada', bio: '', avatarId: '', avatarUrl: '', online: false }
+      : { id: m.ownerId, username: '?', displayName: 'Conta apagada', bio: '', avatarId: '', avatarUrl: '', frame: '', discord: null, online: false }
   };
 }
 function chatSummary(state, chat, me, isOnline) {
@@ -258,7 +285,7 @@ function purgeUser(state, userId) {
 }
 
 module.exports = {
-  LIMITS, ensureState, ensureProfile, publicProfile, updateProfile,
+  LIMITS, FRAMES, ensureState, ensureProfile, publicProfile, updateProfile,
   searchUsers, listChats, getMessages, createDirect, createGroup,
   sendMessage, markRead, groupAction, avatarReferenced, purgeUser
 };
