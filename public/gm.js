@@ -1019,12 +1019,14 @@
       input.value = '';
       if (!file) return;
       var compress = window.compressPortrait
-        ? window.compressPortrait(file)
+        ? window.compressPortrait(file, { title: 'Imagem do monstro', defaultRatio: '1:1' })
         : Promise.reject(new Error('Compressão de imagem indisponível.'));
       compress.then(function (image) {
+        if (!image) return null; // cancelou no ajustador de proporção
         return apiGm('/api/gm/monster-image',
           { campaignId: campId, monsterEn: en, image: image });
       }).then(function (r) {
+        if (!r) return; // cancelado: nada mudou
         if (data) {
           data.monsterImages = data.monsterImages || {};
           if (r.imageId) data.monsterImages[en] = r.imageId;

@@ -1360,8 +1360,14 @@
     } catch (e) { setStatus(e.message); }
   };
 
-  // ---------- compressão de imagem no cliente ----------
+  // ---------- proporção/recorte + compressão no cliente ----------
+  // Padrão Mapa 3:2 (tabuleiro 30×20), maior lado 2048px, teto ~1,8 MB.
+  // Cancelar no ajustador devolve null e nada é enviado.
   async function compressImage(file) {
+    if (window.ImageRatio) {
+      return ImageRatio.pick(file, { title: 'Imagem do mapa', defaultRatio: 'mapa',
+        maxSide: 2048, quality: 0.8, maxBytes: 1800000 });
+    }
     let bmp = null;
     if (window.createImageBitmap) { try { bmp = await createImageBitmap(file); } catch (e) { bmp = null; } }
     let srcW, srcH, draw;
@@ -1394,9 +1400,10 @@
   }
   window.CodexMap.compressImage = compressImage;
   async function uploadMapImage(file) {
-    setStatus('comprimindo imagem…');
+    setStatus('ajustando a proporção da imagem…');
     try {
       const img = await compressImage(file);
+      if (!img) { setStatus('envio da imagem cancelado'); return; }
       setStatus('enviando ' + Math.round(img.bytes / 1024) + ' KB (original ' + Math.round(img.originalBytes / 1024) + ' KB)…');
       const r = await api('/api/campaign-map/image', {
         campaignId: M.campaignId, channelId: M.channelId,
@@ -1477,7 +1484,9 @@
     input.value = '';
     if (!t || !file) return;
     try {
-      const image = await window.compressPortrait(file);
+      const image = await window.compressPortrait(file,
+        { title: 'Imagem do monstro', defaultRatio: '1:1' });
+      if (!image) return; // cancelou no ajustador de proporção
       await setMonsterImage(t, image);
     } catch (e) {
       alert(e.status === 423 ? 'Desbloqueie o Escudo do mestre pra trocar a imagem do monstro.' : e.message);

@@ -377,8 +377,17 @@
       render();
     },
     randomName() { d.name = R.NAMES[Math.floor(Math.random()*R.NAMES.length)]; render(); },
-    portrait(input) {
-      const file = input.files[0]; if (!file) return;
+    async portrait(input) {
+      const file = input.files[0]; input.value = ''; if (!file) return;
+      if (window.ImageRatio) {
+        try {
+          const image = await ImageRatio.pick(file,
+            { title: 'Retrato', defaultRatio: '1:1', maxSide: 512, quality: 0.82 });
+          if (!image) return; // cancelou no ajustador de proporção
+          d.portrait = image.dataUrl; render();
+        } catch (e) { alert(e.message); }
+        return;
+      }
       const img = new Image();
       img.onload = () => {
         const cv = document.createElement('canvas'); cv.width = cv.height = 512;

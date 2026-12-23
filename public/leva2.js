@@ -691,7 +691,9 @@
       input.value = '';
       if (!file) return;
       try {
-        var image = await PresentPanel.compressImage(file, 1600);
+        var image = await PresentPanel.compressImage(file, 1600,
+          { title: 'Imagem do handout', defaultRatio: 'original' });
+        if (!image) return; // cancelou no ajustador de proporção
         await act({ action: 'handout.create', targetUserId: Number(el('l2HandoutTarget').value),
           title: el('l2HandoutTitle').value, text: el('l2HandoutText').value, image: image });
         alert('Handout enviado — só aquele jogador recebe.');

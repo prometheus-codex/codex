@@ -173,8 +173,10 @@
       captureDraft();
       try {
         var image = window.PresentPanel
-          ? await PresentPanel.compressImage(file, 1400)
-          : await compressPortrait(file);
+          ? await PresentPanel.compressImage(file, 1400,
+              { title: 'Imagem do tópico', defaultRatio: 'original' })
+          : await compressPortrait(file, { title: 'Imagem do tópico', defaultRatio: 'original', maxSide: 1400 });
+        if (!image) { render(); return; } // cancelou: rascunho continua como estava
         var r = await api('/api/world-image', { campaignId: campId, image: image });
         if (!draft) draft = { title: '', category: 'Mundo', custom: '', text: '', hidden: false, imageId: '' };
         draft.imageId = r.imageId;

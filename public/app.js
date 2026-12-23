@@ -16,8 +16,13 @@ window.portraitImg = (c, cls) => {
   return src ? `<img class="${cls || 'portrait-img'}" src="${esc(src)}" alt="Retrato de ${esc(c.name)}">`
     : `<span class="${cls || 'portrait-img'} portrait-initial" aria-hidden="true">${esc((c.name || '?').slice(0, 1).toUpperCase())}</span>`;
 };
-// Comprime o retrato no aparelho: quadrado 512px, WebP (JPEG se não der).
-async function compressPortrait(file) {
+// Retrato no aparelho: abre o ajustador de proporção (padrão quadrada
+// 1:1, até 512px, WebP/JPEG). Cancelar devolve null e nada é enviado.
+async function compressPortrait(file, opts) {
+  if (window.ImageRatio) {
+    return ImageRatio.pick(file, Object.assign(
+      { title: 'Retrato', defaultRatio: '1:1', maxSide: 512, quality: 0.82 }, opts || {}));
+  }
   let bmp = null, img = null, srcW, srcH, draw;
   if (window.createImageBitmap) { try { bmp = await createImageBitmap(file); } catch (e) { bmp = null; } }
   if (bmp) { srcW = bmp.width; srcH = bmp.height; draw = (ctx, sx, sy, s) => ctx.drawImage(bmp, sx, sy, s, s, 0, 0, 512, 512); }
@@ -46,6 +51,7 @@ window.portraitUpload = async (id, input) => {
   if (!file) return;
   try {
     const image = await compressPortrait(file);
+    if (!image) return; // cancelou no ajustador de proporção
     const r = current && current.npcSheet && current.id === id && window.GmPanel
       ? await GmPanel.portraitNpcSheet(current.npcCampaignId, id, image)
       : await api('/api/characters/portrait', { id, image });

@@ -791,6 +791,27 @@ body.map-open .leva2-music-mini{bottom:calc(var(--reserve-bottom,0px) + var(--ma
 .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + 76px)}
 .map-dock button{min-width:0}
 body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--map-dock-h,68px) + 76px)}
+
+/* Proporção/recorte de imagem antes de subir (image-ratio.js):
+   por cima de tudo (mapa, ficha, pop-ups), sem cobrir sem saída —
+   cancelar, Esc ou tocar fora fecha sem enviar nada. */
+.ratio-overlay{position:fixed;inset:0;z-index:1300;background:rgba(20,12,40,.72);
+  display:flex;align-items:center;justify-content:center;padding:12px}
+.ratio-card{background:var(--paper,#fff8e7);color:var(--ink);border:4px solid var(--ink);
+  border-radius:8px;box-shadow:var(--shadow);width:min(94vw,620px);
+  max-height:calc(100dvh - 24px);overflow:auto;padding:14px;text-align:center}
+.ratio-title{margin:0 0 4px;text-align:left}
+.ratio-card .muted{text-align:left;margin:4px 0 10px}
+.ratio-presets{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:8px 0 12px}
+.ratio-preset{opacity:.65}
+.ratio-preset.on{opacity:1;background:var(--yellow);color:var(--ink)}
+.ratio-preview{display:block;margin:0 auto;max-width:100%;border:3px solid var(--ink);
+  border-radius:6px;background:#111;touch-action:none;cursor:grab}
+.ratio-preview:active{cursor:grabbing}
+.ratio-zoom-label{display:flex;align-items:center;gap:10px;justify-content:center;margin-top:12px}
+.ratio-zoom{flex:1;max-width:360px;padding:0}
+.ratio-out{text-align:center!important;margin:8px 0 0!important}
+.ratio-actions{justify-content:center;margin-top:12px}
 </style>
 </head>
 <body>
@@ -953,6 +974,7 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
     <div id="trayMacros" aria-label="Macros de rolagem favorita"></div>
   </div>
 </div>
+<script src="image-ratio.js"></script>
 <script src="library.js"></script>
 <script src="spell-details.js"></script>
 <script src="rules.js"></script>

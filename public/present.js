@@ -75,9 +75,15 @@
     timer = setInterval(poll, 4000);
     poll();
   }
-  // Comprime mantendo a proporção (cena/local não é quadrado).
-  async function compressImage(file, maxSide) {
+  // Ajustador de proporção no aparelho (padrão: original da cena/local)
+  // e compressão. Cancelar devolve null e nada é enviado.
+  async function compressImage(file, maxSide, opts) {
     maxSide = maxSide || 1600;
+    if (window.ImageRatio) {
+      return ImageRatio.pick(file, Object.assign(
+        { title: 'Imagem pra apresentar', defaultRatio: 'original', maxSide: maxSide, quality: 0.85 },
+        opts || {}));
+    }
     var bmp = null, img = null, w, h, draw;
     if (window.createImageBitmap) { try { bmp = await createImageBitmap(file); } catch (e) { bmp = null; } }
     if (bmp) { w = bmp.width; h = bmp.height; draw = function (ctx, dw, dh) { ctx.drawImage(bmp, 0, 0, dw, dh); }; }
@@ -130,6 +136,7 @@
       var err = $('presentErr');
       try {
         var image = await compressImage(file, 1600);
+        if (!image) return; // cancelou no ajustador de proporção
         await api('/api/present', { campaignId: campId, image: image,
           title: $('presentTitle') ? $('presentTitle').value : '',
           caption: $('presentCaption') ? $('presentCaption').value : '' });
