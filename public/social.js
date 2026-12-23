@@ -1,14 +1,24 @@
 // CODEX — Perfil e conversas privadas (aba Conversas).
 // Cada conta tem perfil (nome, foto, bio); conversa 1x1 e grupos de
 // amizade. Só participantes leem — o servidor confere em toda rota.
-// Poll leve (4s, aba visível) atualiza selo de não lidas e a conversa
-// aberta sem redesenhar o que a pessoa está digitando.
+// Poll leve (4s com a aba visível; 15s escondida, só pra notificar)
+// atualiza selo de não lidas e a conversa aberta sem apagar o que a
+// pessoa está digitando. Mensagem nova de outra pessoa avisa na tela
+// (toast com foto/moldura, quem mandou e prévia), com som desligável
+// e notificação do navegador/PWA quando a pessoa permite — tudo
+// configurável na caixa 🔔 da aba, salvo por conta neste aparelho.
 (function () {
   'use strict';
   var chats = [], unreadTotal = 0, myProfile = null;
   var openChatId = null, openChat = null, lastMsgId = 0;
+  var openMessages = [], openReadAt = 0, pendingNew = 0;
+  var drafts = {}; // chatId -> texto não enviado (não perde ao trocar)
   var searchTimer = null, pollTimer = null, started = false;
   var groupPick = {}; // userId -> true (montando grupo novo)
+  // Detecção de mensagem nova: última mensagem conhecida por conversa.
+  // A primeira carga só monta a base (não avisa do que já estava lá).
+  var lastSeenByChat = {}, notifyReady = false;
+  var baseTitle = document.title;
 
   // Molduras/auras do avatar (o desenho é CSS: .frame-<id>).
   var FRAMES = [
@@ -71,9 +81,215 @@
   }
   function updateBadge() {
     var b = el('socialTabBadge');
-    if (!b) return;
-    b.textContent = unreadTotal > 99 ? '99+' : (unreadTotal || '');
-    b.classList.toggle('hidden', !unreadTotal);
+    if (b) {
+      b.textContent = unreadTotal > 99 ? '99+' : (unreadTotal || '');
+      b.classList.toggle('hidden', !unreadTotal);
+      b.classList.toggle('soc-badge-pop', !!unreadTotal);
+    }
+    // Não lidas também no título da aba e no ícone do app instalado.
+    document.title = unreadTotal
+      ? '(' + (unreadTotal > 99 ? '99+' : unreadTotal) + ') ' + baseTitle
+      : baseTitle;
+    try {
+      if (navigator.setAppBadge) {
+        if (unreadTotal) navigator.setAppBadge(unreadTotal);
+        else if (navigator.clearAppBadge) navigator.clearAppBadge();
+      }
+    } catch (e) { /* navegador sem selo de app: tudo bem */ }
+  }
+
+  // ---------- Notificação de mensagem ----------
+  // Preferências por conta neste aparelho: aviso na tela, som e
+  // notificação do navegador/PWA (esta só com permissão da pessoa).
+  function notifyPrefs() {
+    var prefs = { toast: true, sound: true, browser: false };
+    try {
+      var raw = localStorage.getItem('codexSocialNotify:' + (me && me.username));
+      if (raw) Object.assign(prefs, JSON.parse(raw));
+    } catch (e) { /* sem storage: vale o padrão */ }
+    return prefs;
+  }
+  function saveNotifyPrefs(prefs) {
+    try {
+      localStorage.setItem('codexSocialNotify:' + (me && me.username),
+        JSON.stringify(prefs));
+    } catch (e) { /* idem */ }
+  }
+  function browserNotifyState() {
+    if (!('Notification' in window)) return 'unsupported';
+    return Notification.permission; // granted | denied | default
+  }
+  function renderNotifyBox() {
+    var box = el('socNotifyBox');
+    if (!box || !loggedIn()) return;
+    var prefs = notifyPrefs(), state = browserNotifyState();
+    var browserBtn = state === 'unsupported'
+      ? '<span class="muted">Este navegador não mostra notificações.</span>'
+      : state === 'denied'
+        ? '<span class="muted">Notificações bloqueadas no navegador — ' +
+          'libere nas permissões do site pra ativar.</span>'
+        : '<button type="button" class="small' + (prefs.browser && state === 'granted' ? '' : ' ghost') +
+          '" id="socNotifyBrowser">' + (prefs.browser && state === 'granted'
+            ? '🔔 Notificação do navegador: ligada'
+            : '🔕 Ativar notificação do navegador') + '</button>';
+    box.innerHTML = '<h4>🔔 Notificações de mensagem</h4>' +
+      '<p class="muted" style="margin:0 0 8px">Quando chegar mensagem privada ou de grupo ' +
+      'e você não estiver olhando aquela conversa.</p>' +
+      '<div class="soc-notify-opts">' +
+      '<label class="soc-notify-opt"><input type="checkbox" id="socNotifyToast"' +
+      (prefs.toast ? ' checked' : '') + '> Aviso na tela (quem mandou + prévia)</label>' +
+      '<label class="soc-notify-opt"><input type="checkbox" id="socNotifySound"' +
+      (prefs.sound ? ' checked' : '') + '> Som ao chegar mensagem</label>' +
+      browserBtn + '</div>';
+    el('socNotifyToast').onchange = function () {
+      var p = notifyPrefs(); p.toast = this.checked; saveNotifyPrefs(p);
+    };
+    el('socNotifySound').onchange = function () {
+      var p = notifyPrefs(); p.sound = this.checked; saveNotifyPrefs(p);
+      if (this.checked) playNotifySound(); // confirma com o somzinho
+    };
+    var bb = el('socNotifyBrowser');
+    if (bb) bb.onclick = async function () {
+      var p = notifyPrefs();
+      if (p.browser && Notification.permission === 'granted') {
+        p.browser = false; saveNotifyPrefs(p); renderNotifyBox(); return;
+      }
+      try {
+        var perm = await Notification.requestPermission();
+        p.browser = perm === 'granted';
+        saveNotifyPrefs(p);
+        if (p.browser) showBrowserNotification(null, 'CODEX',
+          'Notificações ligadas: você vai saber quando chegar mensagem.');
+      } catch (e) { /* permissão negada/indisponível */ }
+      renderNotifyBox();
+    };
+  }
+  // Somzinho gerado no aparelho (sem arquivo): duas notinhas curtas.
+  var audioCtx = null;
+  function playNotifySound() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      var t = audioCtx.currentTime;
+      [880, 1318].forEach(function (freq, i) {
+        var osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+        osc.type = 'sine'; osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, t + i * 0.12);
+        gain.gain.exponentialRampToValueAtTime(0.16, t + i * 0.12 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.22);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(t + i * 0.12); osc.stop(t + i * 0.12 + 0.25);
+      });
+    } catch (e) { /* som é enfeite: nunca quebra o chat */ }
+  }
+  function toastBox() {
+    var box = el('socToasts');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'socToasts';
+      box.setAttribute('aria-live', 'polite');
+      document.body.appendChild(box);
+    }
+    return box;
+  }
+  function goToChat(chatId) {
+    var tabBtn = document.querySelector('.tabs button[data-tab="social"]');
+    if (tabBtn) tabBtn.click();
+    openConversation(chatId);
+  }
+  function showMessageToast(chat) {
+    var last = chat.lastMessage;
+    var box = toastBox();
+    var old = box.querySelector('[data-soc-toast="' + chat.id + '"]');
+    if (old) old.remove(); // mesma conversa: atualiza em vez de empilhar
+    while (box.children.length >= 3) box.firstChild.remove();
+    var toast = document.createElement('div');
+    toast.className = 'soc-toast';
+    toast.dataset.socToast = chat.id;
+    toast.setAttribute('role', 'alert');
+    var title = chat.kind === 'group'
+      ? last.author.displayName + ' · ' + chat.title
+      : last.author.displayName;
+    toast.innerHTML = avatarHtml(last.author) +
+      '<span class="soc-toast-main"><b>' + esc(title) + '</b>' +
+      '<span class="soc-toast-preview">' + esc(last.text) + '</span></span>' +
+      (chat.unread > 1 ? '<span class="join-badge">' + chat.unread + '</span>' : '') +
+      '<button type="button" class="small ghost soc-toast-x" aria-label="Fechar aviso">✕</button>';
+    toast.onclick = function () { toast.remove(); goToChat(chat.id); };
+    toast.querySelector('.soc-toast-x').onclick = function (e) {
+      e.stopPropagation(); toast.remove();
+    };
+    box.appendChild(toast);
+    setTimeout(function () { toast.remove(); }, 9000);
+  }
+  function showBrowserNotification(chat, title, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    var opts = {
+      body: body, icon: '/icon-192.png', badge: '/icon-192.png',
+      tag: chat ? 'codex-chat-' + chat.id : 'codex-social',
+      renotify: true, data: { chatId: chat ? chat.id : null }
+    };
+    var fallback = function () {
+      try {
+        var n = new Notification(title, opts);
+        n.onclick = function () {
+          window.focus(); n.close();
+          if (chat) goToChat(chat.id);
+        };
+      } catch (e) { /* alguns navegadores só via service worker */ }
+    };
+    // PWA: pelo service worker a notificação aparece mesmo com a aba
+    // em segundo plano; o clique volta pra cá (ver sw.js).
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready
+        .then(function (reg) { return reg.showNotification(title, opts); })
+        .catch(fallback);
+    } else fallback();
+  }
+  // Estou olhando esta conversa agora? (aba Conversas aberta, página
+  // visível e conversa na tela — no celular, lista aberta não conta.)
+  function viewingChat(chatId) {
+    if (document.hidden || openChatId !== chatId) return false;
+    var tab = el('tab-social');
+    if (!tab || tab.classList.contains('hidden')) return false;
+    if (window.innerWidth <= 760) {
+      var layout = el('socLayout');
+      if (!layout || !layout.classList.contains('chat-open')) return false;
+    }
+    return true;
+  }
+  // Compara a lista nova com a base: mensagem de outra pessoa que eu
+  // não estou vendo vira aviso (toast/som/navegador, conforme prefs).
+  function detectNewMessages(list) {
+    var fresh = [];
+    list.forEach(function (c) {
+      var last = c.lastMessage;
+      var prevId = lastSeenByChat[c.id] || 0;
+      if (last) lastSeenByChat[c.id] = Math.max(prevId, last.id);
+      if (!notifyReady || !last || last.ownerId === me.id) return;
+      if (last.id > prevId && c.unread > 0 && !viewingChat(c.id)) fresh.push(c);
+    });
+    // Conversa que saiu da lista (saiu do grupo etc.) sai da base.
+    Object.keys(lastSeenByChat).forEach(function (id) {
+      if (!list.some(function (c) { return c.id === Number(id); })) {
+        delete lastSeenByChat[id];
+      }
+    });
+    notifyReady = true;
+    if (!fresh.length) return;
+    var prefs = notifyPrefs();
+    if (prefs.toast && !document.hidden) fresh.forEach(showMessageToast);
+    if (prefs.sound) playNotifySound();
+    if (prefs.browser && (document.hidden || !document.hasFocus())) fresh.forEach(function (c) {
+      var last = c.lastMessage;
+      showBrowserNotification(c,
+        c.kind === 'group'
+          ? last.author.displayName + ' · ' + c.title
+          : last.author.displayName,
+        last.text);
+    });
   }
 
   // ---------- Meu perfil ----------
@@ -334,11 +550,12 @@
         ? (last.ownerId === me.id ? 'Você: ' : (c.kind === 'group' ? last.author.displayName + ': ' : '')) + last.text
         : 'Sem mensagens ainda.';
       return '<button type="button" class="soc-chat-row' + (c.id === openChatId ? ' on' : '') +
+        (c.unread ? ' has-unread' : '') +
         '" data-soc-chat="' + c.id + '">' + chatAvatar(c) +
         '<span class="soc-chat-main"><span class="soc-chat-title">' + esc(c.title) +
         (c.kind === 'group' ? ' <span class="muted">(' + c.members.length + ')</span>' : '') + '</span>' +
         '<span class="soc-chat-preview">' + esc(preview) + '</span></span>' +
-        '<span class="soc-chat-side"><span class="muted">' + whenText(c.updatedAt) + '</span>' +
+        '<span class="soc-chat-side"><span class="' + (c.unread ? 'soc-chat-time-unread' : 'muted') + '">' + whenText(c.updatedAt) + '</span>' +
         (c.unread ? '<span class="join-badge">' + (c.unread > 99 ? '99+' : c.unread) + '</span>' : '') +
         '</span></button>';
     }).join('');
@@ -351,6 +568,7 @@
     var r = await api('/api/social/chats');
     chats = r.chats; unreadTotal = r.unreadTotal;
     if (r.me) myProfile = r.me;
+    detectNewMessages(chats);
     updateBadge();
     renderChatList();
     if (renderProfileToo) renderMyProfile();
@@ -360,30 +578,94 @@
   }
 
   // ---------- Conversa aberta ----------
-  function messageHtml(m) {
-    var mine = m.ownerId === me.id;
-    var showAuthor = openChat && openChat.kind === 'group' && !mine;
-    return '<div class="soc-msg' + (mine ? ' mine' : '') + '" data-msg-id="' + m.id + '">' +
-      (showAuthor ? '<div class="soc-msg-author">' +
-        avatarHtml(m.author, 'soc-avatar-mini') + ' ' + esc(m.author.displayName) + '</div>' : '') +
-      '<div class="soc-msg-text">' + esc(m.text) + '</div>' +
-      '<div class="soc-msg-when">' + whenText(m.at) + '</div></div>';
+  function dayLabel(at) {
+    var d = new Date(at), now = new Date();
+    var yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+    if (d.toDateString() === now.toDateString()) return 'Hoje';
+    if (d.toDateString() === yesterday.toDateString()) return 'Ontem';
+    return d.toLocaleDateString('pt-BR',
+      { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
   }
+  function sameGroup(a, b) {
+    return a && b && a.ownerId === b.ownerId &&
+      new Date(a.at).toDateString() === new Date(b.at).toDateString() &&
+      Math.abs(b.at - a.at) <= 5 * 60 * 1000;
+  }
+  // Bolhas agrupadas: mensagens seguidas da mesma pessoa (até 5 min)
+  // viram um bloco só — nome no começo (grupo), foto/moldura do autor
+  // no fim do bloco, horário dentro da bolha, separador por dia e
+  // divisor onde começam as que ainda não tinha lido.
+  function renderMessages() {
+    var box = el('socMessages');
+    if (!box) return;
+    if (!openMessages.length) {
+      box.innerHTML = '<p class="muted soc-empty">Nenhuma mensagem ainda. Diga oi!</p>';
+      return;
+    }
+    var html = '', lastDay = '', dividerDone = false;
+    openMessages.forEach(function (m, i) {
+      var prev = openMessages[i - 1], next = openMessages[i + 1];
+      var day = new Date(m.at).toDateString();
+      if (day !== lastDay) {
+        html += '<div class="soc-day-sep"><span>' + esc(dayLabel(m.at)) + '</span></div>';
+        lastDay = day;
+      }
+      if (!dividerDone && openReadAt && prev &&
+          m.ownerId !== me.id && m.at > openReadAt) {
+        html += '<div class="soc-unread-sep"><span>Novas mensagens</span></div>';
+        dividerDone = true;
+      }
+      var mine = m.ownerId === me.id;
+      var first = !sameGroup(prev, m), last = !sameGroup(m, next);
+      var pos = first && last ? 'single' : first ? 'first' : last ? 'last' : 'mid';
+      var showName = openChat && openChat.kind === 'group' && !mine && first;
+      html += '<div class="soc-msg-row' + (mine ? ' mine' : '') + ' pos-' + pos +
+        '" data-msg-id="' + m.id + '">' +
+        (mine ? '' : '<span class="soc-msg-avatar">' +
+          (last ? avatarHtml(m.author, 'soc-avatar-chat') : '') + '</span>') +
+        '<div class="soc-msg' + (mine ? ' mine' : '') + '">' +
+        (showName ? '<div class="soc-msg-author">' + esc(m.author.displayName) + '</div>' : '') +
+        '<span class="soc-msg-text">' + esc(m.text) + '</span>' +
+        '<span class="soc-msg-when">' +
+        new Date(m.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) +
+        '</span></div></div>';
+    });
+    box.innerHTML = html;
+  }
+  function nearBottom(box) {
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  }
+  function updateNewPill() {
+    var pill = el('socNewPill');
+    if (!pill) return;
+    pill.textContent = '↓ ' + pendingNew +
+      (pendingNew === 1 ? ' mensagem nova' : ' mensagens novas');
+    pill.classList.toggle('hidden', !pendingNew);
+  }
+  var lastHeadSig = '';
   function renderConversationHead() {
     var head = el('socConvHead');
     if (!head || !openChat) return;
+    var sig = JSON.stringify([openChat.id, openChat.title,
+      openChat.members.map(function (m) {
+        return [m.id, m.displayName, m.online, m.frame, m.avatarUrl];
+      })]);
+    if (sig === lastHeadSig && head.innerHTML) return;
+    lastHeadSig = sig;
     var c = openChat;
     var sub = c.kind === 'group'
-      ? c.members.map(function (m) { return m.displayName; }).join(', ')
+      ? c.members.length + (c.members.length === 1 ? ' pessoa' : ' pessoas') + ' · ' +
+        c.members.map(function (m) { return m.displayName; }).join(', ')
       : (function () {
           var other = c.members.find(function (m) { return m.id !== me.id; });
-          return other ? '@' + other.username + (other.online ? ' · online agora' : '') : '';
+          return other ? '@' + other.username +
+            (other.online ? ' · 🟢 online agora' : ' · offline') : '';
         })();
     head.innerHTML =
       '<button type="button" class="small ghost soc-back" id="socBack">← Conversas</button>' +
       chatAvatar(c) +
       '<div class="soc-conv-who"><b>' + esc(c.title) + '</b>' +
-      '<div class="muted soc-conv-sub">' + esc(sub) + '</div></div>' +
+      '<div class="muted soc-conv-sub" title="' + esc(sub) + '">' + esc(sub) + '</div></div>' +
       (c.kind === 'group'
         ? '<button type="button" class="small ghost" id="socGroupManage">👥 Grupo</button>' : '');
     el('socBack').onclick = closeConversation;
@@ -459,87 +741,157 @@
       if (errBox) errBox.textContent = e.message; else alert(e.message);
     }
   }
+  function saveDraft() {
+    var input = el('socComposerInput');
+    if (input && openChatId) drafts[openChatId] = input.value;
+  }
+  function restoreDraft() {
+    var input = el('socComposerInput');
+    if (!input) return;
+    input.value = (openChatId && drafts[openChatId]) || '';
+    growComposer(); updateSendBtn();
+  }
+  function growComposer() {
+    var input = el('socComposerInput');
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 132) + 'px';
+  }
+  function updateSendBtn() {
+    var input = el('socComposerInput'), btn = el('socSend');
+    if (btn) btn.disabled = !openChatId || !input || !input.value.trim();
+  }
   async function openConversation(chatId) {
-    openChatId = chatId; lastMsgId = 0;
+    saveDraft();
+    openChatId = chatId; lastMsgId = 0; openMessages = []; pendingNew = 0; lastHeadSig = '';
+    updateNewPill();
     var wrap = el('socLayout');
     if (wrap) wrap.classList.add('chat-open');
     var box = el('socMessages');
-    if (box) box.innerHTML = '<p class="muted">Carregando conversa...</p>';
+    if (box) box.innerHTML = '<p class="muted soc-empty">Carregando conversa...</p>';
+    restoreDraft();
     try {
       var r = await api('/api/social/chats/messages?id=' + chatId);
+      if (openChatId !== chatId) return; // trocou de conversa no caminho
       openChat = r.chat;
+      openReadAt = r.chat.readAt || 0; // divisor de novas usa o marco de antes
+      openMessages = r.messages;
       renderConversationHead();
-      box.innerHTML = r.messages.length
-        ? r.messages.map(messageHtml).join('')
-        : '<p class="muted">Nenhuma mensagem ainda. Diga oi!</p>';
-      if (r.messages.length) lastMsgId = r.messages[r.messages.length - 1].id;
+      renderMessages();
+      if (r.messages.length) {
+        lastMsgId = r.messages[r.messages.length - 1].id;
+        lastSeenByChat[chatId] = Math.max(lastSeenByChat[chatId] || 0, lastMsgId);
+      }
       scrollMessages();
       await api('/api/social/chats/read', { chatId: chatId }).catch(function () {});
       loadChats(false);
       var input = el('socComposerInput');
       if (input && window.innerWidth > 760) input.focus();
     } catch (e) {
-      if (box) box.innerHTML = '<p class="err">' + esc(e.message) + '</p>';
+      if (box && openChatId === chatId) {
+        box.innerHTML = '<p class="err">' + esc(e.message) + '</p>';
+      }
     }
   }
   function closeConversation() {
+    saveDraft();
     openChatId = null; openChat = null; lastMsgId = 0;
+    openMessages = []; pendingNew = 0; updateNewPill();
     var wrap = el('socLayout');
     if (wrap) wrap.classList.remove('chat-open');
     var manage = el('socGroupManageBox');
     if (manage) manage.innerHTML = '';
+    restoreDraft();
     renderChatList();
   }
-  function scrollMessages() {
+  function markOpenRead() {
+    if (!openChatId || !viewingChat(openChatId)) return;
+    var chatId = openChatId;
+    api('/api/social/chats/read', { chatId: chatId })
+      .then(function () { loadChats(false); }).catch(function () {});
+  }
+  function scrollMessages(smooth) {
     var box = el('socMessages');
-    if (box) box.scrollTop = box.scrollHeight;
+    if (!box) return;
+    var hadPending = pendingNew > 0;
+    pendingNew = 0; updateNewPill();
+    if (hadPending) markOpenRead();
+    if (smooth && box.scrollTo) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    else box.scrollTop = box.scrollHeight;
   }
   async function sendCurrent() {
     var input = el('socComposerInput');
     var text = input.value.trim();
     if (!text || !openChatId) return;
-    input.value = '';
+    var chatId = openChatId;
+    input.value = ''; delete drafts[chatId];
+    growComposer(); updateSendBtn();
     try {
-      var r = await api('/api/social/chats/message', { chatId: openChatId, text: text });
-      appendMessages([r.message]);
+      var r = await api('/api/social/chats/message', { chatId: chatId, text: text });
+      if (openChatId === chatId) {
+        appendMessages([r.message], true);
+        scrollMessages(true);
+      }
       loadChats(false);
     } catch (e) {
-      input.value = text;
+      if (openChatId === chatId) { input.value = text; growComposer(); updateSendBtn(); }
+      else drafts[chatId] = text;
       alert(e.message);
     }
     input.focus();
   }
-  function appendMessages(msgs) {
+  // Novas mensagens entram reagrupando as bolhas. Se a pessoa rolou
+  // pra cima lendo o histórico, não puxa a tela: mostra o botão
+  // "↓ N mensagens novas" e só desce quando ela tocar (ou rolar).
+  function appendMessages(msgs, forceScroll) {
     var box = el('socMessages');
     if (!box) return;
-    var empty = box.querySelector('p.muted');
-    if (empty && !box.querySelector('.soc-msg')) box.innerHTML = '';
-    var nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    var wasNear = nearBottom(box), oldTop = box.scrollTop, added = 0;
     msgs.forEach(function (m) {
       if (m.id <= lastMsgId) return;
-      lastMsgId = m.id;
-      var div = document.createElement('div');
-      div.innerHTML = messageHtml(m);
-      box.appendChild(div.firstChild);
+      lastMsgId = m.id; added++;
+      openMessages.push(m);
+      if (openChatId) {
+        lastSeenByChat[openChatId] =
+          Math.max(lastSeenByChat[openChatId] || 0, m.id);
+      }
     });
-    if (nearBottom) scrollMessages();
+    if (!added) return;
+    renderMessages();
+    if (forceScroll || wasNear) scrollMessages();
+    else {
+      box.scrollTop = oldTop;
+      pendingNew += added; updateNewPill();
+    }
   }
 
   // ---------- Poll: não lidas + conversa aberta ----------
+  // Visível: 4s. Escondida: continua a cada 15s só pra detectar e
+  // notificar (sem marcar nada como lido com a aba em segundo plano).
   async function poll() {
-    if (!loggedIn() || document.hidden) return;
+    if (!loggedIn()) return;
     try {
       await loadChats(false);
-      if (openChatId) {
-        var r = await api('/api/social/chats/messages?id=' + openChatId + '&after=' + lastMsgId);
+      if (openChatId && !document.hidden) {
+        var chatId = openChatId;
+        var r = await api('/api/social/chats/messages?id=' + chatId + '&after=' + lastMsgId);
+        if (openChatId !== chatId) return;
         openChat = r.chat;
+        renderConversationHead();
         if (r.messages.length) {
           appendMessages(r.messages);
-          await api('/api/social/chats/read', { chatId: openChatId }).catch(function () {});
-          loadChats(false);
+          if (viewingChat(chatId) && !pendingNew) {
+            await api('/api/social/chats/read', { chatId: chatId }).catch(function () {});
+            loadChats(false);
+          }
         }
       }
     } catch (e) { /* sem rede: tenta no próximo ciclo */ }
+    finally { schedulePoll(); }
+  }
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, document.hidden ? 15000 : 4000);
   }
 
   function build() {
@@ -550,6 +902,7 @@
       '<div class="card"><h2>💬 Conversas</h2>' +
       '<p class="muted">Seu perfil, conversas privadas com outros perfis e grupos de amizade. ' +
       'Só quem participa de uma conversa lê as mensagens dela.</p>' +
+      '<div id="socNotifyBox" class="soc-notify-box"></div>' +
       '<div id="socMyProfile"></div></div>' +
       '<div class="card"><h3>🔎 Encontrar amigos</h3>' +
       '<div class="row"><input id="socSearch" type="search" inputmode="search" enterkeyhint="search" ' +
@@ -563,19 +916,38 @@
       '<p class="muted">Escolha uma conversa ao lado, ou busque um amigo pra começar.</p></div>' +
       '<div id="socGroupManageBox"></div>' +
       '<div id="socMessages" class="soc-messages" aria-live="polite"></div>' +
-      '<div class="row soc-composer"><input id="socComposerInput" maxlength="2000" ' +
-      'placeholder="Escreva uma mensagem..." enterkeyhint="send" autocomplete="off" style="flex:1">' +
-      '<button type="button" id="socSend">Enviar</button></div></div></div>';
+      '<div class="soc-new-pill-wrap"><button type="button" id="socNewPill" ' +
+      'class="small soc-new-pill hidden"></button></div>' +
+      '<div class="soc-composer">' +
+      '<textarea id="socComposerInput" rows="1" maxlength="2000" ' +
+      'placeholder="Escreva uma mensagem..." enterkeyhint="send" autocomplete="off"></textarea>' +
+      '<button type="button" id="socSend" disabled>Enviar</button></div>' +
+      '<p class="muted soc-composer-hint">Enter envia · Shift+Enter pula linha</p>' +
+      '</div></div>';
     el('socNewGroup').onclick = showGroupForm;
     el('socSend').onclick = sendCurrent;
-    el('socComposerInput').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); sendCurrent(); }
+    el('socNewPill').onclick = function () { scrollMessages(true); };
+    var input = el('socComposerInput');
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault(); sendCurrent();
+      }
+    });
+    input.addEventListener('input', function () {
+      if (openChatId) drafts[openChatId] = input.value;
+      growComposer(); updateSendBtn();
+    });
+    el('socMessages').addEventListener('scroll', function () {
+      if (pendingNew && nearBottom(this)) {
+        pendingNew = 0; updateNewPill(); markOpenRead();
+      }
     });
     el('socSearch').addEventListener('input', function () {
       clearTimeout(searchTimer);
       var q = this.value;
       searchTimer = setTimeout(function () { searchUsers(q); }, 300);
     });
+    renderNotifyBox();
   }
 
   // Pra aba ADM mostrar o avatar com a mesma moldura.
@@ -586,17 +958,27 @@
       if (!loggedIn()) return;
       loadChats(true).catch(function () {});
       searchUsers('');
+      renderNotifyBox();
       if (!started) {
         started = true;
-        pollTimer = setInterval(poll, 4000);
+        schedulePoll();
         document.addEventListener('visibilitychange', function () {
           if (!document.hidden) poll();
         });
+        // Clique na notificação (service worker) abre a conversa certa.
+        if (navigator.serviceWorker) {
+          navigator.serviceWorker.addEventListener('message', function (e) {
+            if (e.data && e.data.type === 'codex-open-chat' && e.data.chatId) {
+              goToChat(e.data.chatId);
+            }
+          });
+        }
       }
     },
     open: function () {
       build();
       if (!loggedIn()) return;
+      renderNotifyBox();
       loadChats(true).catch(function () {});
       if (!el('socSearchResults').innerHTML) searchUsers('');
     }
