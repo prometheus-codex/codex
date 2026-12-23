@@ -18,7 +18,8 @@
   function charOf(id) { return (typeof characters !== 'undefined' ? characters : []).find(c => c.id === id); }
 
   function chipLabel(c) {
-    return `<span class="chip-name">${esc(c.name)}</span><span class="chip-stats">PV ${c.hpCurrent}/${c.hpMax} · CA ${c.armorClass}</span>`;
+    const img = window.portraitImg ? portraitImg(c, 'portrait-img portrait-chip') : '';
+    return `${img}<span class="chip-name">${esc(c.name)}</span><span class="chip-stats">PV ${c.hpCurrent}/${c.hpMax} · CA ${c.armorClass}</span>`;
   }
   function refreshChips() {
     wins.forEach((w, id) => {
@@ -78,9 +79,10 @@
       if (id === exceptId || w.minimized) return;
       const c = charOf(id); if (!c) return;
       w.el.querySelector('.win-body').innerHTML =
-        `<div class="card" style="margin:8px"><h3>${esc(c.name)}</h3>
+        `<div class="card char-card" style="margin:8px">${window.portraitImg ? portraitImg(c, 'portrait-img portrait-list') : ''}
+         <div class="char-card-body"><h3>${esc(c.name)}</h3>
          <p class="muted">${esc(c.className)} nível ${c.level} · PV ${c.hpCurrent}/${c.hpMax} · CA ${c.armorClass}</p>
-         <button class="small" onclick="SheetWindows.focus(${id})">Focar esta ficha</button></div>`;
+         <button class="small" onclick="SheetWindows.focus(${id})">Focar esta ficha</button></div></div>`;
     });
   }
 
