@@ -130,7 +130,7 @@
       Math.max(300, window.innerHeight - bottomReserve() - 70));
     el.style.width = wdt + 'px'; el.style.height = hgt + 'px';
     el.style.left = Math.max(0, Math.min(pos.x != null ? pos.x : (window.innerWidth - wdt) / 2,
-      Math.max(0, window.innerWidth - 90))) + 'px';
+      Math.max(0, window.innerWidth - wdt))) + 'px';
     el.style.top = Math.max(0, Math.min(pos.y != null ? pos.y : 54,
       Math.max(0, window.innerHeight - bottomReserve() - 60))) + 'px';
     el.innerHTML = `
@@ -173,6 +173,20 @@
     const w = wins.get(id); if (!w) return;
     w.maxed = force === true ? true : !w.maxed;
     w.el.classList.toggle('maxed', w.maxed);
+    if (!w.maxed) {
+      // Restaurar nunca devolve a janela pra fora da tela (posição
+      // salva de outra largura não pode espremer/cortar a ficha).
+      const wdt = Math.min(w.w || 860, window.innerWidth - 16);
+      const hgt = Math.min(w.h || 760,
+        Math.max(300, window.innerHeight - bottomReserve() - 70));
+      w.w = wdt; w.h = hgt;
+      w.el.style.width = wdt + 'px'; w.el.style.height = hgt + 'px';
+      w.x = Math.max(0, Math.min(w.x || 0, Math.max(0, window.innerWidth - wdt)));
+      w.y = Math.max(0, Math.min(w.y || 0,
+        Math.max(0, window.innerHeight - bottomReserve() - 60)));
+      w.el.style.left = w.x + 'px'; w.el.style.top = w.y + 'px';
+      savePos(id);
+    }
   }
   function minimize(id) {
     const w = wins.get(id); if (!w || w.minimized) return;
@@ -191,6 +205,9 @@
       Math.max(8, window.innerHeight - bottomReserve() - 56))) + 'px';
     chip.style.zIndex = ++zTop;
     layer.appendChild(chip);
+    w.cx = Math.max(8, Math.min(parseFloat(chip.style.left) || 8,
+      Math.max(8, window.innerWidth - chip.offsetWidth - 8)));
+    chip.style.left = w.cx + 'px';
     w.chip = chip;
     makeDraggable(chip, chip, {
       onMove: (x, y) => { w.cx = x; w.cy = y; },

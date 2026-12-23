@@ -660,12 +660,12 @@ img{max-width:100%}
 .row>*,.grid>*{min-width:0}
 input,select,textarea{min-width:0;max-width:100%}
 button,.btnlike{max-width:100%}
-h2{max-width:100%;overflow-wrap:anywhere}
+h2{max-width:100%;overflow-wrap:break-word;word-break:normal}
 .card,.master-login,#gmPanel{overflow-wrap:anywhere}
 .skill{flex-wrap:wrap}
 .skill>span{min-width:0;overflow-wrap:anywhere}
 .skill>button{flex:none}
-.acc-head>span{min-width:0;overflow-wrap:anywhere}
+.acc-head>span{min-width:0;overflow-wrap:break-word;word-break:normal}
 details.libclass>summary{overflow-wrap:anywhere}
 .wiz-foot{flex-wrap:wrap}
 .wiz-box{max-height:100%}
@@ -812,6 +812,46 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
 .ratio-zoom{flex:1;max-width:360px;padding:0}
 .ratio-out{text-align:center!important;margin:8px 0 0!important}
 .ratio-actions{justify-content:center;margin-top:12px}
+
+/* Ficha-janela legível no celular: nome em linha própria (nunca
+   espremido letra por letra ao lado dos botões), ações quebrando
+   embaixo e conteúdo sem estourar a largura da janela. */
+.sheet-win.maxed{width:100%!important}
+.win-body{min-width:0;max-width:100%}
+.win-body>.card{max-width:100%;min-width:0}
+.sheet-top{display:flex;flex-direction:column;gap:10px;min-width:0}
+.sheet-name{display:block;width:100%;max-width:100%;margin:0;
+  overflow-wrap:break-word;word-break:normal;line-height:1.08}
+.sheet-actions{align-items:stretch}
+.sheet-head-body{flex:1;min-width:0}
+.char-card{min-width:0}
+.char-card-body h3{overflow-wrap:break-word;word-break:normal}
+.win-title-text{min-width:0}
+.chip-body{min-width:0}
+.chip-name{min-width:0}
+/* Macros quebram de linha em vez de rolarem cortadas na bandeja. */
+#trayMacros{flex-wrap:wrap;overflow:visible}
+#trayMacros>*{flex:0 1 auto;min-width:0;max-width:100%}
+#trayMacros .muted{flex:1 1 150px}
+.macro-title{white-space:normal;overflow-wrap:break-word}
+.macro-chip{white-space:normal;overflow-wrap:anywhere;text-align:left}
+@media(max-width:640px){
+  .win-body{padding-left:6px;padding-right:6px}
+  .win-body>.card{padding:12px;margin:8px 0}
+  .sheet-name{font-size:26px}
+  .sheet-actions{gap:8px}
+  .sheet-actions>button{flex:1 1 calc(50% - 8px);min-width:0}
+  .sheet-head{align-items:flex-start;flex-wrap:wrap}
+  .win-body .grid.g3{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .win-body .grid.g2{grid-template-columns:minmax(0,1fr)}
+  .win-body .stat{min-width:0;padding:9px 6px}
+  .win-body .stat .row{gap:6px}
+  .sheet-chip{padding:6px 10px 4px;gap:6px}
+  .chip-name{max-width:38vw}
+  .chip-stats{font-size:12px}
+  #diceTray .inner{min-width:0}
+  #trayInfo{min-width:0}
+}
 </style>
 </head>
 <body>

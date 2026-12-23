@@ -36,8 +36,7 @@
     var cm = current && current.readonly ? [] : charMacros(), am = accountMacros();
     var chips = cm.map(function (m) { return chipHtml(m, 'character'); }).join('') +
       am.map(function (m) { return chipHtml(m, 'account'); }).join('');
-    return '<span class="macro-title">★ Macros' +
-      (current ? ' de ' + esc(current.name) : '') + '</span>' +
+    return '<span class="macro-title">★ Macros</span>' +
       (chips || '<span class="muted">nenhuma ainda — salve uma rolagem favorita</span>') +
       '<button type="button" class="small ghost" onclick="openMacroManager()">＋ Nova / gerenciar</button>';
   }

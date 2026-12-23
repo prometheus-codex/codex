@@ -571,17 +571,18 @@ function renderSheet() {
       ? presentButtonHtml({ campaignId: activeCampaign, characterId: c.id,
           title: c.name, label: '📣 Mostrar pra mesa' })
       : '';
-  (window.__sheetBody || $('sheet')).innerHTML = `<div class="card">
-    <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}${c.npcSheet ? ' <span class="feat-badge">NPC do mestre</span>' : ''}</h2>
+  (window.__sheetBody || $('sheet')).innerHTML = `<div class="card sheet-card">
+    <div class="sheet-top"><h2 class="sheet-name">${esc(c.name)}${c.npcSheet ? ' <span class="feat-badge">NPC do mestre</span>' : ''}</h2>
+    <div class="row sheet-actions">
       <button class="small ghost" onclick="rest('short')">Descanso curto</button>
       <button class="small ghost" onclick="rest('long')">Descanso longo</button>
       <button class="small" onclick="levelUp()">Subir de nível</button>
       <button class="small ghost" onclick="openMacroManager()">★ Macros</button>
       <button class="small ghost" onclick="printSheet()" title="Vista limpa pra imprimir ou salvar em PDF pelo navegador">🖨 Imprimir / PDF</button>
       ${!c.npcSheet && !c.readonly ? `<button class="small ghost" onclick="exportCharacterJson(${c.id})" title="Baixar backup JSON desta ficha">⬇ JSON</button>` : ''}
-      <button class="small ghost" onclick="editSheet()">Editar</button></div>
+      <button class="small ghost" onclick="editSheet()">Editar</button></div></div>
     <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
-      <div><p class="muted" style="margin:0">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}</p>
+      <div class="sheet-head-body"><p class="muted" style="margin:0">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}</p>
       <div class="row" style="margin-top:6px">
         <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(c) ? 'Trocar foto' : 'Enviar foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${c.id}, this)"></label>
         ${portraitSrc(c) ? `<button class="small ghost" onclick="portraitRemove(${c.id})">Remover foto</button>` : ''}
