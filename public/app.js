@@ -395,12 +395,14 @@ async function refresh() {
     <div class="card char-card" style="margin:0">${portraitImg(ch, 'portrait-img portrait-list')}
     <div class="char-card-body"><h3>${esc(ch.name)}</h3>
     <p class="muted">${esc(ch.className)}${ch.subclass ? ' · ' + esc(ch.subclass) : ''} nível ${ch.level} · ${esc(ch.species)} · CA ${ch.armorClass} · PV ${ch.hpCurrent}/${ch.hpMax}</p>
-    <div class="row"><button class="small" onclick="openSheet(${ch.id})">Abrir ficha</button>
-    <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(ch) ? 'Trocar foto' : 'Foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${ch.id}, this)"></label>
+    <div class="row char-actions"><button class="small" onclick="openSheet(${ch.id})">Abrir ficha</button>
+    <details class="gear-menu"><summary aria-label="Opções de ${esc(ch.name)}" title="Foto, mostrar pra mesa, backup e apagar">⚙️</summary><div class="gear-pop">
+    <label class="btnlike small" style="cursor:pointer">📷 ${portraitSrc(ch) ? 'Trocar foto' : 'Enviar foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${ch.id}, this)"></label>
     ${portraitSrc(ch) ? `<button class="small ghost" onclick="portraitRemove(${ch.id})">Remover foto</button>
     ${presentButtonHtml({ characterId: ch.id, title: ch.name, label: '📣 Mostrar pra mesa' })}` : ''}
-    <button class="small ghost" onclick="exportCharacterJson(${ch.id})" title="Baixar backup JSON desta ficha">⬇ JSON</button>
-    <button class="small ghost" onclick="delChar(${ch.id})">Apagar</button></div></div></div>`).join('')
+    <button class="small ghost" onclick="exportCharacterJson(${ch.id})" title="Baixar backup JSON desta ficha">⬇ Backup JSON</button>
+    <button class="small ghost gear-danger" onclick="delChar(${ch.id})">Apagar personagem</button>
+    </div></details></div></div></div>`).join('')
     : '<p class="muted">Nenhum personagem ainda. Crie pela criação guiada, do zero ou importando um PDF.</p>';
   const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
   noteMembership(campaigns, false);
@@ -598,9 +600,7 @@ function tsNumbers(c, a) {
 function tsActive(c) { return trueStrike.armed && trueStrike.charId === c.id && hasTrueStrike(c); }
 function tsTypeLabel(a) { return trueStrike.type === 'radiante' ? 'radiante' : (a.damageType || 'da arma'); }
 function trueStrikeBar(c) {
-  if (!hasTrueStrike(c)) return `<div class="row" style="margin-bottom:8px">
-    <button class="small ghost" disabled title="Adicione o truque Golpe Certeiro nas magias para usar">Golpe Certeiro</button>
-    <span class="muted">adicione o truque Golpe Certeiro nas magias para usar com a arma equipada</span></div>`;
+  if (!hasTrueStrike(c)) return ''; // sem o truque, nada ocupando o Combate
   const cast = castAbilityOf(c), extra = tsExtraDice(c.level), on = tsActive(c);
   return `<div class="row" style="margin-bottom:8px">
     <button class="small${on ? '' : ' ghost'}" aria-pressed="${on}" onclick="toggleTrueStrike()">${on ? '⚡ Golpe Certeiro ativo' : 'Golpe Certeiro'}</button>
@@ -803,26 +803,28 @@ function renderSheet() {
           title: c.name, label: '📣 Mostrar pra mesa' })
       : '';
   (window.__sheetBody || $('sheet')).innerHTML = `<div class="card sheet-card">
-    <div class="sheet-top"><h2 class="sheet-name">${esc(c.name)}${c.npcSheet ? ' <span class="feat-badge">NPC do mestre</span>' : ''}</h2>
+    <div class="sheet-top"><div class="sheet-title-row"><h2 class="sheet-name">${esc(c.name)}${c.npcSheet ? ' <span class="feat-badge">NPC do mestre</span>' : ''}</h2>
+    <details class="gear-menu"><summary aria-label="Opções da ficha" title="Foto, editar, macros, imprimir e backup">⚙️</summary><div class="gear-pop">
+      <label class="btnlike small" style="cursor:pointer">📷 ${portraitSrc(c) ? 'Trocar foto' : 'Enviar foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${c.id}, this)"></label>
+      ${portraitSrc(c) ? `<button class="small ghost" onclick="portraitRemove(${c.id})">Remover foto</button>` : ''}
+      ${presentBtn}
+      <button class="small ghost" onclick="editSheet()">✏️ Editar ficha</button>
+      <button class="small ghost" onclick="openMacroManager()">★ Macros</button>
+      <button class="small ghost" onclick="printSheet()" title="Vista limpa pra imprimir ou salvar em PDF pelo navegador">🖨 Imprimir / PDF</button>
+      ${!c.npcSheet && !c.readonly ? `<button class="small ghost" onclick="exportCharacterJson(${c.id})" title="Baixar backup JSON desta ficha">⬇ Backup JSON</button>` : ''}
+    </div></details></div>
     <div class="row sheet-actions">
       <button class="small ghost" onclick="rest('short')">Descanso curto</button>
       <button class="small ghost" onclick="rest('long')">Descanso longo</button>
       <button class="small" onclick="levelUp()">Subir de nível</button>
-      <button class="small ghost" onclick="openMacroManager()">★ Macros</button>
-      <button class="small ghost" onclick="printSheet()" title="Vista limpa pra imprimir ou salvar em PDF pelo navegador">🖨 Imprimir / PDF</button>
-      ${!c.npcSheet && !c.readonly ? `<button class="small ghost" onclick="exportCharacterJson(${c.id})" title="Baixar backup JSON desta ficha">⬇ JSON</button>` : ''}
-      <button class="small ghost" onclick="editSheet()">Editar</button></div></div>
+    </div></div>
     <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
       <div class="sheet-head-body"><p class="muted" style="margin:0">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}</p>
       <div class="row" style="margin-top:6px">
-        <label class="btnlike small" style="cursor:pointer;margin:0">📷 ${portraitSrc(c) ? 'Trocar foto' : 'Enviar foto'}<input type="file" accept="image/*" class="hidden" onchange="portraitUpload(${c.id}, this)"></label>
-        ${portraitSrc(c) ? `<button class="small ghost" onclick="portraitRemove(${c.id})">Remover foto</button>` : ''}
-        ${presentBtn}
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
       </div></div></div>
     <p class="muted sheet-meta">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
     <p class="sheet-meta"><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
-    <p class="muted sheet-meta">Campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'} · vantagem/desvantagem e rolador livre na bandeja de dados abaixo.</p>
     <div class="sheet-stats">
       <div class="stat stat-ca" style="cursor:default"><span>CA ${c.acMode==='auto'?'(automática)':'(manual)'}</span><b>${c.armorClass}</b>
         <span class="muted stat-detail">${c.acMode==='auto'?esc(der.ac.why):'edite em Combate p/ automatizar'}</span></div>
@@ -1404,8 +1406,8 @@ function renderCampaigns() {
       <span class="folder-meta">Mestre: ${esc(c.ownerName || '')}${c.description ? '<br>' + esc(c.description) : ''}</span>
       <span class="folder-wait">${pending ? '⏳ Aguardando aprovação do mestre' : '🚫 Pedido recusado pelo mestre'}</span>
       <p class="muted">${pending
-        ? 'Seu pedido foi enviado e o mestre foi notificado. Você só entra na mesa quando ele permitir.'
-        : 'Você não entrou nesta mesa. Se quiser, peça de novo com o código do mestre.'}</p>
+        ? 'O mestre foi notificado; você entra quando ele permitir.'
+        : 'Peça de novo com o código do mestre, se quiser.'}</p>
       <div class="row"><button type="button" class="small ghost" onclick="cancelJoinRequest(${c.id})">${pending ? 'Cancelar pedido' : 'Dispensar aviso'}</button></div>
     </div>`;
     }
@@ -1492,9 +1494,11 @@ function renderCampRoom() {
         : 'Mestre: ' + esc(c.ownerName || '') + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro'}</p>
       <div class="row">
         <button onclick="setCampaignDrawer(false)">🗺 Voltar ao mapa</button>
-        <button class="ghost" onclick="openRevealed(${c.id})">Revelado pelo mestre</button>
-        <button class="ghost" onclick="exportCampaignJson(${c.id})" title="Baixar backup JSON da campanha (sem senhas; jogador baixa só o que vê)">⬇ Backup JSON</button>
-        ${c.isOwner && c.mine === false ? '' : `<button class="ghost" onclick="delCampaign(${c.id})">${c.mine ? 'Apagar campanha' : 'Sair da campanha'}</button>`}
+        <details class="gear-menu"><summary aria-label="Opções da campanha" title="Revelado, backup e sair/apagar">⚙️</summary><div class="gear-pop">
+        <button class="small ghost" onclick="openRevealed(${c.id})">📜 Revelado pelo mestre</button>
+        <button class="small ghost" onclick="exportCampaignJson(${c.id})" title="Baixar backup JSON da campanha (sem senhas; jogador baixa só o que vê)">⬇ Backup JSON</button>
+        ${c.isOwner && c.mine === false ? '' : `<button class="small ghost gear-danger" onclick="delCampaign(${c.id})">${c.mine ? 'Apagar campanha' : 'Sair da campanha'}</button>`}
+        </div></details>
       </div>
       <h3>Meus personagens nesta campanha</h3>
       <p>${characters.length ? characters.map(ch => `<label style="display:inline;font-weight:normal"><input type="checkbox" style="width:auto" ${(ch.campaignIds||[]).includes(c.id)?'checked':''} onchange="linkChar(${ch.id},${c.id},this.checked)"> ${esc(ch.name)}</label>`).join(' · ')
@@ -1513,7 +1517,7 @@ function renderCampRoom() {
         <span class="who"><b>${esc(r.username)}</b> pediu pra entrar${r.requestedAt ? ' <span class="muted">em ' + new Date(r.requestedAt).toLocaleString('pt-BR') + '</span>' : ''}</span>
         <button class="small" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'approve')">✅ Permitir</button>
         <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${r.userId}, 'deny')">Recusar</button>
-      </div>`).join('')}` : '<p class="muted">Nenhum pedido de entrada aguardando. Quem usar o código da mesa aparece aqui pra você permitir ou recusar.</p>'}
+      </div>`).join('')}` : '<p class="muted">Nenhum pedido aguardando. Quem usar o código da mesa aparece aqui.</p>'}
       <h3>Na mesa</h3>
       ${(c.members || []).length ? c.members.map(m =>
         `<div class="member-row"><span class="who">🎲 <b>${esc(m.username)}</b></span></div>`).join('')
@@ -1523,7 +1527,7 @@ function renderCampRoom() {
         <span class="who">🚫 <b>${esc(b.username)}</b></span>
         <button class="small ghost" onclick="campaignMemberAction(${c.id}, ${b.userId}, 'unban')">Desbanir</button>
       </div>`).join('')}
-      <p class="muted">Desbanir não coloca de volta na mesa: a pessoa pede de novo pelo código e você aprova de novo.</p>` : ''}
+      <p class="muted">Desbanir só libera pedir de novo pelo código.</p>` : ''}
       ${(c.members || []).length ? `<details class="ban-details">
         <summary>···</summary>
         <p class="muted" style="font-size:12px">Opções avançadas: banir tira o jogador da mesa na hora e impede ele de pedir entrada de novo pelo código.</p>
@@ -1536,12 +1540,12 @@ function renderCampRoom() {
     ${c.isOwner ? `
     <div class="card" id="campSheetsCard" aria-label="Fichas do grupo">
       <h2>👁 Fichas do grupo — acompanhamento do mestre</h2>
-      <p class="muted">Fichas dos personagens ligados, em só leitura, com PV e estado atualizados. Quem edita é o dono de cada ficha.</p>
+      <p class="muted">Só leitura, com PV atual. Quem edita é o dono da ficha.</p>
       <div id="campSheets"><p class="muted">Carregando fichas do grupo...</p></div>
     </div>
     <div class="master-login" id="campMasterCard" aria-label="Login do mestre">
       <h2>🛡️ Login do mestre</h2>
-      <p class="muted">Coloque a senha do mestre desta campanha pra liberar os seus arquivos: anotações, preparos, NPCs secretos, bestiário e o Escudo do mestre. Jogador não vê nada disso.</p>
+      <p class="muted">Senha do mestre pra liberar anotações, preparos, NPCs secretos, bestiário e o Escudo. Jogador não vê nada disso.</p>
       <div class="row">
         <input id="masterPass" type="password" autocomplete="current-password" style="flex:1;min-width:180px"
           placeholder="${c.gmPasswordSet ? 'Senha do mestre' : 'Senha do mestre (se você definiu uma)'}"
@@ -1549,8 +1553,8 @@ function renderCampRoom() {
         <button onclick="masterLogin(${c.id})">🔓 Entrar como mestre</button>
       </div>
       <p class="err" id="masterLoginErr"></p>
-      ${c.gmPasswordSet ? '<p class="muted">Depois de entrar, o escudo fica aberto enquanto você estiver usando o site — só tranca após 1 hora sem mexer em nada.</p>'
-        : '<p class="muted">Você ainda não definiu uma senha: entre e defina uma nas configurações do escudo pra proteger seus arquivos.</p>'}
+      ${c.gmPasswordSet ? '<p class="muted">Aberto enquanto você usa o site; tranca após 1 hora parado.</p>'
+        : '<p class="muted">Sem senha ainda: entre e defina uma nas configurações do escudo.</p>'}
     </div>` : ''}
     <div id="gmPanel" class="hidden" aria-label="Escudo do mestre"></div>
     <div class="card" id="campNotesCard" aria-label="Anotações da campanha">
@@ -2249,3 +2253,17 @@ function trayFreeRoll() {
 }
 $('trayRoll').onclick = trayFreeRoll;
 $('trayExpr').addEventListener('keydown', e => { if (e.key === 'Enter') trayFreeRoll(); });
+
+// Engrenagem ⚙️ (ações secundárias recolhidas): fecha ao clicar fora,
+// ao escolher uma ação e com Esc — menu pequeno, sem prender a tela.
+document.addEventListener('click', e => {
+  document.querySelectorAll('details.gear-menu[open]').forEach(d => {
+    if (!d.contains(e.target)) d.removeAttribute('open');
+    else if (e.target.closest('.gear-pop button')) d.removeAttribute('open');
+  });
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape')
+    document.querySelectorAll('details.gear-menu[open]')
+      .forEach(d => d.removeAttribute('open'));
+});

@@ -132,15 +132,16 @@
           '" id="socNotifyBrowser">' + (prefs.browser && state === 'granted'
             ? '🔔 Notificação do navegador: ligada'
             : '🔕 Ativar notificação do navegador') + '</button>';
-    box.innerHTML = '<h4>🔔 Notificações de mensagem</h4>' +
-      '<p class="muted" style="margin:0 0 8px">Quando chegar mensagem privada ou de grupo ' +
-      'e você não estiver olhando aquela conversa.</p>' +
+    var wasOpen = !!box.querySelector('details.fold[open]');
+    box.innerHTML = '<details class="fold"' + (wasOpen ? ' open' : '') +
+      '><summary>🔔 Notificações de mensagem</summary>' +
+      '<p class="muted" style="margin:0 0 8px">Quando chegar mensagem e você não estiver olhando aquela conversa.</p>' +
       '<div class="soc-notify-opts">' +
       '<label class="soc-notify-opt"><input type="checkbox" id="socNotifyToast"' +
       (prefs.toast ? ' checked' : '') + '> Aviso na tela (quem mandou + prévia)</label>' +
       '<label class="soc-notify-opt"><input type="checkbox" id="socNotifySound"' +
       (prefs.sound ? ' checked' : '') + '> Som ao chegar mensagem</label>' +
-      browserBtn + '</div>';
+      browserBtn + '</div></details>';
     el('socNotifyToast').onchange = function () {
       var p = notifyPrefs(); p.toast = this.checked; saveNotifyPrefs(p);
     };
@@ -298,10 +299,10 @@
   // jeito (pickFrame -> /api/social/profile). A épica Chamas de
   // Prometeu só entra via framesForMe(), ou seja, só pro ADM — nos
   // dois lugares (e o servidor recusa pros outros de qualquer forma).
-  function framePickerHtml() {
-    return '<div class="soc-frames"><h4>✨ Moldura do avatar</h4>' +
-      '<p class="muted" style="margin:0 0 8px">Uma aura ao redor da sua foto, ' +
-      'pra diferenciar e brincar. Aparece no perfil, nas conversas, nos grupos e na busca.</p>' +
+  function framePickerHtml(compact) {
+    return '<div class="soc-frames">' + (compact ? '' :
+      '<h4>✨ Moldura do avatar</h4>' +
+      '<p class="muted" style="margin:0 0 8px">Aura ao redor da foto, no perfil, conversas, grupos e busca.</p>') +
       '<div class="soc-frame-grid">' + framesForMe().map(function (f) {
         var preview = Object.assign({}, myProfile, { frame: f.id });
         var on = (myProfile.frame || '') === f.id;
@@ -366,16 +367,19 @@
       discordBadge(myProfile) +
       '</div></div>' +
       '<div class="row" style="margin-top:10px">' +
-      '<button type="button" class="small" id="socEditProfileBtn">✏️ Editar perfil</button>' +
-      '<label class="btnlike small" style="cursor:pointer;margin:0">📷 ' +
+      '<details class="gear-menu"><summary aria-label="Opções do perfil" title="Editar perfil e foto">⚙️</summary><div class="gear-pop">' +
+      '<button type="button" class="small ghost" id="socEditProfileBtn">✏️ Editar perfil</button>' +
+      '<label class="btnlike small" style="cursor:pointer">📷 ' +
       (myProfile.avatarUrl ? 'Trocar foto' : 'Foto do perfil') +
       '<input type="file" accept="image/*" class="hidden" id="socAvatarInput"></label>' +
       (myProfile.avatarUrl
         ? '<button type="button" class="small ghost" id="socAvatarRemove">Remover foto</button>' : '') +
-      '</div><div id="socProfileForm"></div>' +
-      framePickerHtml() +
+      '</div></details></div><div id="socProfileForm"></div>' +
+      '<details class="fold"><summary>✨ Moldura do avatar</summary>' +
+      framePickerHtml(true) + '</details>' +
+      '<details class="fold"><summary>🎮 Discord</summary>' +
       '<div id="socDiscordBox" class="soc-discord-box">' +
-      '<p class="muted" style="margin:0">🎮 Conferindo o vínculo com o Discord...</p></div>';
+      '<p class="muted" style="margin:0">Conferindo o vínculo...</p></div></details>';
     el('socEditProfileBtn').onclick = showProfileForm;
     el('socAvatarInput').onchange = function () { uploadAvatar(this); };
     var rm = el('socAvatarRemove');
@@ -956,8 +960,7 @@
     root.dataset.built = '1';
     root.innerHTML =
       '<div class="card"><h2>💬 Conversas</h2>' +
-      '<p class="muted">Seu perfil, conversas privadas com outros perfis e grupos de amizade. ' +
-      'Só quem participa de uma conversa lê as mensagens dela.</p>' +
+      '<p class="muted">Perfil, conversas privadas e grupos. Só quem participa lê.</p>' +
       '<div id="socNotifyBox" class="soc-notify-box"></div>' +
       '<div id="socMyProfile"></div></div>' +
       '<div class="card"><h3>🔎 Encontrar amigos</h3>' +

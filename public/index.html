@@ -2100,13 +2100,49 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
   .soc-frame.soc-avatar-big .soc-avatar{width:68px;height:68px}
 }
 @media(min-width:761px){.soc-back{display:none}}
+
+/* ===== Engrenagem ⚙️: ações secundárias recolhidas =====
+   O essencial fica à mostra; modificar/exportar/apagar mora num
+   menu pequeno que só abre ao tocar na engrenagenzinha. */
+.gear-menu{position:relative;display:inline-block;flex:none}
+.gear-menu>summary{list-style:none;cursor:pointer;display:grid;place-items:center;
+  width:38px;height:38px;font-size:19px;line-height:1;background:var(--panel);
+  color:var(--ink);border:3px solid var(--ink);border-radius:6px;box-shadow:3px 3px 0 var(--ink)}
+.gear-menu>summary::-webkit-details-marker{display:none}
+.gear-menu>summary:hover{filter:brightness(1.06)}
+.gear-menu[open]>summary{background:var(--yellow-soft)}
+.gear-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:360;min-width:210px;
+  display:flex;flex-direction:column;gap:6px;padding:10px;background:var(--panel);
+  border:3px solid var(--ink);border-radius:6px;box-shadow:var(--shadow-sm)}
+.gear-pop>button,.gear-pop>.btnlike{width:100%;text-align:left;margin:0}
+.gear-pop .gear-danger{color:var(--red)}
+.card-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.card-head h2{margin-right:auto}
+.char-card-body>.row.char-actions{display:flex;flex-wrap:nowrap;align-items:center;margin-top:10px}
+.char-actions>button:first-child{flex:1}
+.sheet-title-row{display:flex;align-items:flex-start;gap:10px}
+.sheet-title-row .sheet-name{flex:1;min-width:0}
+details.fold{margin:8px 0}
+details.fold>summary{cursor:pointer;font-weight:700;font-size:14px;padding:4px 0;list-style:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:'▸ ';opacity:.7}
+details.fold[open]>summary::before{content:'▾ '}
+details.hint{display:inline-block;margin:2px 0 8px}
+details.hint>summary{cursor:pointer;font-weight:700;font-size:13px;opacity:.75;list-style:none}
+details.hint>summary::-webkit-details-marker{display:none}
+details.hint p{margin:6px 0 2px;max-width:62ch}
+@media(max-width:640px){.gear-pop{min-width:190px;max-width:78vw}}
 </style>
 </head>
 <body>
 <div id="encounterBanner" class="hidden" role="alert"></div>
 <div id="campToasts" aria-live="polite"></div>
 <div class="wrap">
-<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><button id="settingsBtn" class="ghost" onclick="openSettings()" title="Configurações e tema do site">⚙️ Configurações</button><button id="installBtn" class="ghost hidden" onclick="installCodex()">📲 Instalar app</button><button id="logoutBtn" class="ghost hidden">Sair</button></header>
+<header><h1>CODEX</h1><span class="sub">fichas, campanhas e rolagens de D&amp;D 2024</span><span class="spacer"></span><span id="who"></span><details class="gear-menu" id="headerGear"><summary aria-label="Configurações e conta" title="Configurações e conta">⚙️</summary><div class="gear-pop">
+<button id="settingsBtn" class="small ghost" onclick="openSettings()">⚙️ Configurações e tema</button>
+<button id="installBtn" class="small ghost hidden" onclick="installCodex()">📲 Instalar app</button>
+<button id="logoutBtn" class="small ghost hidden">Sair da conta</button>
+</div></details></header>
 
 <section id="authCard" class="card">
   <h2>Entrar</h2>
@@ -2116,7 +2152,7 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
   </div>
   <p class="err" id="authErr"></p>
   <div class="row"><button id="loginBtn">Entrar</button><button id="registerBtn" class="ghost">Criar conta</button></div>
-  <p class="muted">Cada conta guarda até 5 personagens, suas campanhas e o feed de rolagens.</p>
+  <p class="muted">Até 5 personagens por conta, com campanhas e rolagens salvas.</p>
 </section>
 
 <main id="app" class="hidden">
@@ -2131,9 +2167,11 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
 
   <section id="tab-chars">
     <div id="charsHome">
-      <div class="card"><div class="row"><h2>Meus personagens <span class="muted" id="charCount"></span></h2>
-        <label class="btnlike small" style="cursor:pointer;margin:0" title="Importar backup JSON de ficha (cria personagem novo)">⬆ Importar ficha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCharacterJson(this)"></label>
+      <div class="card"><div class="card-head"><h2>Meus personagens <span class="muted" id="charCount"></span></h2>
         <button id="newCharBtn">＋ Novo personagem</button>
+        <details class="gear-menu"><summary aria-label="Mais opções de personagens" title="Mais opções">⚙️</summary><div class="gear-pop">
+        <label class="btnlike small" style="cursor:pointer" title="Importar backup JSON de ficha (cria personagem novo)">⬆ Importar ficha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCharacterJson(this)"></label>
+        </div></details>
       </div><div id="charList" class="grid g2"></div></div>
     </div>
     <div id="charCreate" class="hidden" aria-label="Novo personagem">
@@ -2155,10 +2193,13 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
 
   <section id="tab-campaigns" class="hidden">
     <div id="campHome">
-      <div class="card"><div class="row"><h2>Campanhas</h2>
-        <label class="btnlike small" style="cursor:pointer;margin:0" title="Importar backup JSON de campanha (cria campanha nova, você vira o mestre)">⬆ Importar campanha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCampaignJson(this)"></label>
-        <button id="newCampBtn">＋ Nova campanha</button></div>
-        <p class="muted">Cada campanha é uma pasta fechada. Toque numa pasta pra entrar direto no mapa; sala, anotações, mundo, escudo e o resto ficam na gaveta lateral, recolhida na abinha da esquerda.</p>
+      <div class="card"><div class="card-head"><h2>Campanhas</h2>
+        <button id="newCampBtn">＋ Nova campanha</button>
+        <details class="gear-menu"><summary aria-label="Mais opções de campanhas" title="Mais opções">⚙️</summary><div class="gear-pop">
+        <label class="btnlike small" style="cursor:pointer" title="Importar backup JSON de campanha (cria campanha nova, você vira o mestre)">⬆ Importar campanha (JSON)<input type="file" accept="application/json,.json" class="hidden" onchange="importCampaignJson(this)"></label>
+        </div></details></div>
+        <details class="hint"><summary>ⓘ Como funciona</summary>
+        <p class="muted">Toque numa pasta pra entrar direto no mapa. Sala, anotações, mundo e escudo ficam na gaveta lateral, recolhida na abinha da esquerda.</p></details>
         <div id="campList" class="camp-folders"></div>
       </div>
     </div>
@@ -2214,26 +2255,28 @@ html[data-theme="parchment"] .soc-msg.mine{background:#e8c877}
         <select id="libFilter" class="hidden" aria-label="Filtro da biblioteca" style="max-width:220px"></select>
         <select id="libFilter2" class="hidden" aria-label="Segundo filtro da biblioteca" style="max-width:220px"></select>
       </div>
-      <p class="muted" id="libHint">Buscando em tudo. Nomes traduzidos e resumo curto aqui; texto completo pelo link do 5etools.</p>
+      <p class="muted" id="libHint">Resumo em português aqui; texto completo pelo link do 5etools.</p>
       <div id="libResults"></div>
     </div>
   </section>
 
   <section id="tab-admin" class="hidden">
-    <div class="card"><div class="row"><h2>👑 ADM — usuários e fichas</h2>
-      <button class="small ghost" onclick="loadAdminUsers()">Atualizar</button></div>
-      <p class="muted">Só a sua conta vê esta aba. Cada conta é uma pasta: clique nela pra abrir e ver os personagens e as campanhas daquela conta, pra acompanhar em só leitura. A luzinha verde mostra quem está dentro do site agora e muda na hora em que a pessoa entra ou sai — sem recarregar a página, sem fechar pasta aberta e sem aviso nenhum, é só olhar; cinza é offline, com há quanto tempo foi visto.</p>
+    <div class="card"><div class="card-head"><h2>👑 ADM — usuários e fichas</h2>
+      <details class="gear-menu"><summary aria-label="Opções da aba ADM" title="Opções">⚙️</summary><div class="gear-pop">
+      <button class="small ghost" onclick="loadAdminUsers()">↻ Atualizar</button>
+      <button class="small ghost" onclick="adminSetAllFolders(true)">📂 Abrir todas as pastas</button>
+      <button class="small ghost" onclick="adminSetAllFolders(false)">📁 Fechar todas as pastas</button>
+      </div></details></div>
+      <details class="hint"><summary>ⓘ Como funciona</summary>
+      <p class="muted">Só a sua conta vê esta aba. Cada conta é uma pasta: clique pra ver personagens e campanhas em só leitura. Luzinha verde = online agora (muda na hora, sem aviso); cinza = offline, com há quanto tempo foi visto.</p></details>
       <div class="row"><input id="adminSearch" placeholder="Buscar usuário ou personagem..." style="flex:1"
         oninput="renderAdminUsers()"></div>
-      <div class="row"><p class="muted" id="adminTotals" style="flex:1;margin:6px 0"></p>
-        <button class="small ghost" onclick="adminSetAllFolders(true)">📂 Abrir todas</button>
-        <button class="small ghost" onclick="adminSetAllFolders(false)">📁 Fechar todas</button></div>
+      <p class="muted" id="adminTotals" style="margin:6px 0"></p>
       <div id="adminUsers"></div>
     </div>
     <div class="card"><h2>📁 Todas as campanhas do site</h2>
-      <p class="muted">Separadas aqui pra você acompanhar: entrar numa campanha alheia abre a sala
-      completa (escudo, anotação em conjunto, World Building, mapas) sem você virar membro
-      e sem nenhuma marca pros outros. A anotação privada de cada jogador continua só dele.</p>
+      <details class="hint"><summary>ⓘ Como funciona</summary>
+      <p class="muted">Entrar numa campanha alheia abre a sala completa (escudo, anotação em conjunto, World Building, mapas) sem você virar membro e sem marca pros outros. A anotação privada de cada jogador continua só dele.</p></details>
       <div class="row"><input id="adminCampSearch" placeholder="Buscar campanha, mestre ou jogador..." style="flex:1"
         oninput="renderAdminCampaigns()"></div>
       <div id="adminCampaigns"></div>

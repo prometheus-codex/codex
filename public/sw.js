@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v20';
+const CACHE_VERSION = 'codex-v21';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -20,7 +20,6 @@ const PRECACHE = [
   '/spell-details.js',
   '/rules.js',
   '/progression.js',
-  '/class-details.js',
   '/app.js',
   '/macros-backup.js',
   '/windows.js',
