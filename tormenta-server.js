@@ -32,8 +32,10 @@ const SKILLS = {
   'Pontaria': 'des', 'Reflexos': 'des', 'Religião': 'sab',
   'Sobrevivência': 'sab', 'Vontade': 'sab'
 };
-// PV inicial / PV por nível / PM por nível das 14 classes e o
-// atributo-chave de magia (null = não conjura pela classe).
+// PV inicial / PV por nível / PM por nível das classes (14 do livro
+// básico + Frade, Treinador e Ginete de suplementos) e o atributo-chave
+// de magia (null = não conjura pela classe; paladino soma CAR no PM
+// pela bênção, inventor não soma atributo-chave). Auditoria 2026-12-23.
 const CLASSES = {
   'Arcanista': { hp: 8, hpLevel: 2, pm: 6, key: 'int' },
   'Bárbaro': { hp: 24, hpLevel: 6, pm: 3, key: null },
@@ -44,11 +46,14 @@ const CLASSES = {
   'Clérigo': { hp: 16, hpLevel: 4, pm: 5, key: 'sab' },
   'Druida': { hp: 16, hpLevel: 4, pm: 4, key: 'sab' },
   'Guerreiro': { hp: 20, hpLevel: 5, pm: 3, key: null },
-  'Inventor': { hp: 12, hpLevel: 3, pm: 4, key: 'int' },
+  'Inventor': { hp: 12, hpLevel: 3, pm: 4, key: null },
   'Ladino': { hp: 12, hpLevel: 3, pm: 4, key: null },
   'Lutador': { hp: 20, hpLevel: 5, pm: 3, key: null },
   'Nobre': { hp: 16, hpLevel: 4, pm: 4, key: null },
-  'Paladino': { hp: 20, hpLevel: 5, pm: 3, key: 'car' }
+  'Paladino': { hp: 20, hpLevel: 5, pm: 3, key: 'car' },
+  'Frade': { hp: 12, hpLevel: 3, pm: 6, key: 'sab' },
+  'Treinador': { hp: 12, hpLevel: 3, pm: 4, key: null },
+  'Ginete (variante do Treinador)': { hp: 16, hpLevel: 4, pm: 4, key: null }
 };
 
 function trainedBonus(level) {
@@ -77,8 +82,10 @@ function derived(data) {
     hpMax: data.hpMaxManual != null ? data.hpMaxManual : hpFormula,
     pmMax: data.pmMaxManual != null ? data.pmMaxManual : pmFormula,
     hpFormula, pmFormula, keyAttr,
-    defense: 10 + (data.attributes.des || 0) + (data.armorBonus || 0) +
-      (data.shieldBonus || 0) + (data.defenseOther || 0),
+    // Armadura pesada não soma Destreza na Defesa (e deslocamento −3m).
+    defense: 10 + (data.armorHeavy ? 0 : (data.attributes.des || 0)) +
+      (Number(data.armorBonus) || 0) + (Number(data.shieldBonus) || 0) +
+      (data.defenseOther || 0),
     spellDc: 10 + Math.floor(data.level / 2) +
       (keyAttr ? (data.attributes[keyAttr] || 0) : 0),
     // Limite de PM por uso/rodada no padrão T20: até o nível do herói
@@ -86,7 +93,9 @@ function derived(data) {
     pmLimit: Math.max(1, data.level + (data.pmLimitBonus || 0)),
     load: (data.items || []).reduce((n, i) =>
       n + (Number(i.weightKg) || 0) * (i.qty || 0), 0),
-    loadCapacity: Math.max(0, 10 + (data.attributes.for || 0) * 5)
+    // Carga em espaços: 10 +2 por Força positiva (−1 por negativa).
+    loadCapacity: Math.max(0, 10 + ((data.attributes.for || 0) >= 0
+      ? (data.attributes.for || 0) * 2 : (data.attributes.for || 0)))
   };
 }
 
@@ -127,6 +136,8 @@ function createTormenta(ctx) {
       pmMaxManual: manualOrNull(d.pmMaxManual),
       pmBonus: int(d.pmBonus, 0, -50, 200),
       armorBonus: int(d.armorBonus, 0, -10, 30),
+      armorHeavy: !!d.armorHeavy,
+      armorPenalty: int(d.armorPenalty, 0, -30, 0),
       shieldBonus: int(d.shieldBonus, 0, -10, 30),
       defenseOther: int(d.defenseOther, 0, -20, 60),
       size: str(d.size, 30) || 'Médio',
