@@ -81,18 +81,28 @@ async function api(path, body) {
   return data;
 }
 
-// Presença: heartbeat leve a cada 25s, só com a aba visível e interação
-// recente (clique/tecla/toque/rolagem nos últimos 90s). É isso que mantém
-// o sinal verde na aba ADM e o Escudo do mestre aberto; aba parada não
-// manda nada, então presença apaga em ~2 min e o escudo tranca após 1h.
+// Presença: heartbeat leve a cada 8s com a aba aberta/visível — é o
+// "estou aqui dentro" que acende a luzinha verde na aba ADM quase na
+// hora. Interação recente (clique/tecla/toque/rolagem nos últimos 90s)
+// vai marcada como active e é só isso que renova o Escudo do mestre;
+// aba aberta e parada mantém a luz, mas o escudo tranca após 1h.
+// Fechar/esconder a aba avisa o servidor (away) e a luz apaga em ~9s.
 let lastInteraction = Date.now(), presenceTimer = null, lastHeartbeat = 0;
 function sendHeartbeat(force) {
   if (!me || document.hidden) return;
   const now = Date.now();
-  if (!force && now - lastInteraction > 90000) return;
-  if (!force && now - lastHeartbeat < 10000) return;
+  if (!force && now - lastHeartbeat < 3000) return;
   lastHeartbeat = now;
-  api('/api/presence/heartbeat', { active: true }).catch(() => {});
+  api('/api/presence/heartbeat', { active: now - lastInteraction <= 90000 }).catch(() => {});
+}
+function sendPresenceAway() {
+  if (!me) return;
+  try {
+    const blob = new Blob([JSON.stringify({ away: true })], { type: 'application/json' });
+    if (navigator.sendBeacon && navigator.sendBeacon('/api/presence/heartbeat', blob)) return;
+  } catch (e) { /* cai no fetch abaixo */ }
+  fetch('/api/presence/heartbeat', { method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json' }, body: '{"away":true}' }).catch(() => {});
 }
 function startPresence() {
   lastInteraction = Date.now();
@@ -105,9 +115,12 @@ function startPresence() {
       if (wasIdle) sendHeartbeat();
     }, { passive: true, capture: true }));
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) { lastInteraction = Date.now(); sendHeartbeat(true); }
+    if (document.hidden) sendPresenceAway();
+    else { lastInteraction = Date.now(); sendHeartbeat(true); }
   });
-  presenceTimer = setInterval(() => sendHeartbeat(), 25000);
+  addEventListener('pagehide', sendPresenceAway);
+  addEventListener('pageshow', () => sendHeartbeat(true));
+  presenceTimer = setInterval(() => sendHeartbeat(), 8000);
 }
 
 async function boot() {
@@ -130,14 +143,9 @@ async function showApp() {
   // Aba ADM só existe na tela da conta admin.
   if ($('adminTabBtn')) $('adminTabBtn').classList.toggle('hidden', !me.isAdmin);
   startPresence();
-  // Aba ADM aberta: presença atualiza sozinha a cada 20s.
-  if (me.isAdmin && !window.__adminPresenceTimer) {
-    window.__adminPresenceTimer = setInterval(() => {
-      if (!document.hidden && $('tab-admin') && !$('tab-admin').classList.contains('hidden')) {
-        loadAdminUsers().catch(() => {});
-      }
-    }, 20000);
-  }
+  // Aba ADM: luzinha de presença em tempo quase real (SSE), sem
+  // recarregar a página nem redesenhar a lista — ver startAdminPresence.
+  if (me.isAdmin) startAdminPresence();
   await refresh();
   renderLibrary('');
 }
@@ -1209,19 +1217,97 @@ window.viewCampSheet = async (campId, charId) => {
 };
 
 // ---------- Aba ADM: todos os usuários e suas fichas ----------
+let adminTotals = null; // {users, online, characters, campaigns}
+let adminClockOffset = 0; // serverTime - relógio local (pro "visto há X")
+function renderAdminTotals() {
+  if (!$('adminTotals') || !adminTotals) return;
+  const txt = adminTotals.users + ' usuário(s) · ' + (adminTotals.online || 0) +
+    ' online agora · ' + adminTotals.characters + ' ficha(s) · ' +
+    adminTotals.campaigns + ' campanha(s)';
+  if ($('adminTotals').textContent !== txt) $('adminTotals').textContent = txt;
+}
 window.loadAdminUsers = async () => {
   if (!me || !me.isAdmin) return;
+  const scrollY = window.scrollY;
   const d = await api('/api/admin/users');
   adminUsers = d.users || [];
   adminServerTime = d.serverTime || Date.now();
-  if ($('adminTotals')) $('adminTotals').textContent =
-    d.totals.users + ' usuário(s) · ' + (d.totals.online || 0) + ' online agora · ' +
-    d.totals.characters + ' ficha(s) · ' + d.totals.campaigns + ' campanha(s)';
+  adminClockOffset = adminServerTime - Date.now();
+  adminTotals = d.totals;
+  renderAdminTotals();
   renderAdminUsers();
   const c = await api('/api/admin/campaigns');
   adminCampaigns = c.campaigns || [];
   renderAdminCampaigns();
+  window.scrollTo(0, scrollY); // atualizar não joga a tela pro topo
 };
+// Presença ao vivo na aba ADM: o servidor empurra (SSE) quem entrou/
+// saiu e aqui só a luzinha de cada usuário muda NO LUGAR — a lista não
+// é redesenhada, a busca digitada e a rolagem ficam como estão, e nada
+// é notificado: é só abrir a aba e olhar. Se o SSE não firmar, cai pra
+// um retrato leve a cada 5s, também só mexendo nas luzinhas.
+let adminPresenceSource = null, adminPresencePoll = null, adminPresenceErrors = 0;
+function applyAdminPresence(snap) {
+  if (!snap || !Array.isArray(snap.users)) return;
+  adminServerTime = snap.serverTime || Date.now();
+  adminClockOffset = adminServerTime - Date.now();
+  let unknown = false;
+  for (const p of snap.users) {
+    const u = adminUsers.find(x => x.id === p.id);
+    if (!u) { unknown = true; continue; }
+    u.online = p.online; u.lastSeenAt = p.lastSeenAt;
+    const el = document.querySelector('[data-presence="' + p.id + '"]');
+    if (el) {
+      const html = presenceHtml(u);
+      if (el.innerHTML !== html) el.innerHTML = html;
+    }
+  }
+  if (adminTotals) { adminTotals.online = snap.online; renderAdminTotals(); }
+  // Conta nova criada com a aba aberta: recarrega a lista uma vez, mas
+  // só quando ele não estiver digitando na busca (não rouba o foco).
+  if (unknown && $('tab-admin') && !$('tab-admin').classList.contains('hidden')) {
+    const typing = document.activeElement &&
+      (document.activeElement.id === 'adminSearch' || document.activeElement.id === 'adminCampSearch');
+    if (!typing) loadAdminUsers().catch(() => {});
+  }
+}
+function startAdminPresence() {
+  if (adminPresenceSource || adminPresencePoll) return;
+  const startPoll = () => {
+    if (adminPresencePoll) return;
+    const tick = () => {
+      if (document.hidden) return;
+      api('/api/admin/presence').then(applyAdminPresence).catch(() => {});
+    };
+    tick();
+    adminPresencePoll = setInterval(tick, 5000);
+  };
+  if (typeof EventSource === 'undefined') { startPoll(); return; }
+  try {
+    adminPresenceSource = new EventSource('/api/admin/presence/stream');
+  } catch (e) { startPoll(); return; }
+  adminPresenceSource.addEventListener('presence', ev => {
+    adminPresenceErrors = 0;
+    try { applyAdminPresence(JSON.parse(ev.data)); } catch (e) { /* retrato ruim: ignora */ }
+  });
+  adminPresenceSource.onerror = () => {
+    // EventSource reconecta sozinho; só desiste pro poll se insistir.
+    if (++adminPresenceErrors >= 3) {
+      adminPresenceSource.close(); adminPresenceSource = null; startPoll();
+    }
+  };
+  // "visto há X" envelhece sozinho no aparelho, sem tráfego: a cada 30s
+  // só o texto das luzinhas apagadas é refeito, no lugar.
+  setInterval(() => {
+    if (document.hidden || !$('tab-admin') || $('tab-admin').classList.contains('hidden')) return;
+    adminServerTime = Date.now() + adminClockOffset;
+    for (const u of adminUsers) {
+      if (u.online) continue;
+      const el = document.querySelector('[data-presence="' + u.id + '"]');
+      if (el) { const html = presenceHtml(u); if (el.innerHTML !== html) el.innerHTML = html; }
+    }
+  }, 30000);
+}
 // Todas as campanhas do site, separadas aqui na aba ADM. Entrar numa
 // campanha alheia não adiciona o ADM como membro nem deixa marca:
 // a sala abre igual pra ele ler tudo (escudo, anotação em conjunto,
@@ -1280,7 +1366,7 @@ window.renderAdminUsers = () => {
   box.innerHTML = list.length ? list.map(u => `
     <div class="card" style="margin:10px 0">
       <div class="row"><h3 style="flex:1;margin:0">${esc(u.username)}${u.isAdmin ? ' <span class="feat-badge on">👑 ADM</span>' : ''}${u.rollControlActive ? ' <span class="feat-badge on">próximo d20 definido</span>' : ''}</h3>
-      ${presenceHtml(u)}<span class="muted">${u.characters.length} ficha(s)</span></div>
+      <span data-presence="${u.id}">${presenceHtml(u)}</span><span class="muted">${u.characters.length} ficha(s)</span></div>
       <p class="muted">${u.campaignsOwned.length ? 'Mestre de: ' + u.campaignsOwned.map(c => esc(c.name)).join(', ') + '. ' : ''}${u.campaignsJoined.length ? 'Jogando em: ' + u.campaignsJoined.map(c => esc(c.name)).join(', ') + '.' : ''}</p>
       ${u.characters.length ? u.characters.map(ch => `
       <div class="skill"><span>${portraitImg(ch, 'portrait-img portrait-chip')} <b>${esc(ch.name)}</b>
