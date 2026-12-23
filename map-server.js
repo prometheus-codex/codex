@@ -193,6 +193,10 @@ function sanitizeToken(t, user, existing) {
     hp: t.hp == null && base.hp == null ? null : num(t.hp != null ? t.hp : base.hp, 0, -999, 9999),
     hpMax: t.hpMax == null && base.hpMax == null ? null : num(t.hpMax != null ? t.hpMax : base.hpMax, 0, 0, 9999),
     icon: str(t.icon != null ? t.icon : base.icon, 8),
+    // Ligação com a ficha: monstro do bestiário / NPC do escudo / revelado.
+    monsterEn: str(t.monsterEn != null ? t.monsterEn : base.monsterEn, 80),
+    npcId: str(t.npcId != null ? t.npcId : base.npcId, 40),
+    revealed: t.revealed != null ? !!t.revealed : !!base.revealed,
     hidden: t.hidden != null ? !!t.hidden : !!base.hidden,
     locked: t.locked != null ? !!t.locked : !!base.locked
   };
@@ -248,7 +252,7 @@ function applyOps(campaign, user, ops, characters, channelId) {
         const ownChar = !!linked && linked.ownerId === user.id;
         if (!owner && !ownChar) { rejected.push('só o mestre adiciona tokens livres'); break; }
         if (m.tokens.length >= LIMITS.tokens) { rejected.push('limite de tokens'); break; }
-        if (!owner) { t.hidden = false; t.locked = false; }
+        if (!owner) { t.hidden = false; t.locked = false; t.monsterEn = ''; t.npcId = ''; t.revealed = false; }
         m.tokens = m.tokens.filter(x => x.id !== t.id);
         m.tokens.push(t); ok = true; break;
       }
@@ -274,7 +278,8 @@ function applyOps(campaign, user, ops, characters, channelId) {
           ok = true; break;
         }
         const merged = sanitizeToken(Object.assign({}, t, patch), user, t);
-        if (!owner) { merged.hidden = t.hidden; merged.locked = t.locked; }
+        if (!owner) { merged.hidden = t.hidden; merged.locked = t.locked;
+          merged.monsterEn = t.monsterEn; merged.npcId = t.npcId; merged.revealed = t.revealed; }
         Object.assign(t, merged); ok = true; break;
       }
       case 'token.remove': {
@@ -384,7 +389,14 @@ function publicMap(campaign, user, channelId, since, clientChannelsVersion) {
   }
   return Object.assign(base, {
     grid: { cell: ch.grid.cell, on: ch.grid.on },
-    tokens: ch.tokens.filter(t => owner || !t.hidden),
+    // Jogador não recebe a identidade secreta do token (monstro/NPC) —
+    // só depois que o mestre revela a ficha daquele token.
+    tokens: ch.tokens.filter(t => owner || !t.hidden).map(t => {
+      if (owner || t.revealed) return t;
+      const copy = Object.assign({}, t);
+      delete copy.monsterEn; delete copy.npcId;
+      return copy;
+    }),
     fog: ch.fog, strokes: ch.strokes, texts: ch.texts, pings: ch.pings,
     image: ch.image ? { id: ch.image.id, w: ch.image.w, h: ch.image.h,
       name: ch.image.name || '', url: '/api/map-image/' + ch.image.id } : null
