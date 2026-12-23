@@ -9,6 +9,7 @@ const mapServer = require('./map-server');
 const gmServer = require('./gm-server');
 const worldServer = require('./world-server');
 const leva2Server = require('./leva2-server');
+const socialServer = require('./social-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 
@@ -16,7 +17,7 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
-let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], seq: 1 };
+let state = { users: [], sessions: [], characters: [], campaigns: [], rolls: [], socialChats: [], seq: 1 };
 let pgPool = null;
 // Imagens de mapa hospedadas fora do JSON do estado (tabela codex_images
 // no Postgres ou pasta codex-images/ ao lado do data.json).
@@ -91,6 +92,7 @@ function isAutoPoll(p, method) {
     p === '/api/gm/encounter' || p === '/api/campaign-notes' ||
     p === '/api/admin/users' || p === '/api/admin/campaigns' ||
     p === '/api/admin/presence' || p === '/api/admin/presence/stream' ||
+    p === '/api/social/chats' || p === '/api/social/chats/messages' ||
     p.startsWith('/api/map-image/') || p.startsWith('/api/image/');
 }
 function gmShieldLocked(camp, user, token) {
@@ -144,12 +146,15 @@ async function initDb() {
       state.campaigns = state.campaigns.filter(c => c.ownerId !== target.id);
       state.sessions = state.sessions.filter(s => s.userId !== target.id);
       state.rolls = state.rolls.filter(r => r.ownerId !== target.id);
+      socialServer.purgeUser(state, target.id);
       await save();
       console.log('ADMIN_RESET: conta ' + target.username + ' apagada (' + chars + ' personagens, ' + camps + ' campanhas). Cadastre-se de novo para nascer admin e remova ADMIN_RESET.');
     } else {
       console.log('ADMIN_RESET: nenhuma conta ' + adminUsername() + ' encontrada, nada apagado.');
     }
   }
+  socialServer.ensureState(state);
+  state.users.forEach(u => socialServer.ensureProfile(u));
   await imageStore.init();
   // Migração: mapas antigos guardavam a imagem em base64 dentro do estado.
   // Move cada uma para o armazenamento de imagens e deixa só a referência.
@@ -227,7 +232,8 @@ async function migratePortrait(c) {
   } catch (e) { console.error('Migração de retrato falhou:', e.message); return false; }
 }
 function imageReferenced(imageId) {
-  return state.characters.some(c => c.portraitId === imageId) ||
+  return socialServer.avatarReferenced(state, imageId) ||
+    state.characters.some(c => c.portraitId === imageId) ||
     state.campaigns.some(camp => {
       gmServer.ensureGm(camp);
       return Object.values(camp.gmMonsterImages).includes(imageId) ||
@@ -251,6 +257,8 @@ async function cleanupImage(imageId) {
 // personagem do retrato está ligado.
 function canSeeImage(meta, user) {
   if (!user) return false;
+  // Foto de perfil é pública dentro do site (quem está logado vê).
+  if (socialServer.avatarReferenced(state, meta.id)) return true;
   if (meta.ownerId === user.id || user.isAdmin) return true;
   if (state.campaigns.some(camp => mapServer.canAccess(camp, user) &&
     mapServer.ensureChannels(camp).some(ch => {
@@ -297,7 +305,12 @@ function checkPassword(pw, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(test));
 }
 function makeUser(username, password, isAdmin) {
-  return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now(), macros: [] };
+  return { id: state.seq++, username, pass: hashPassword(password), isAdmin: !!isAdmin, rollControl: null, lastSeenAt: Date.now(), macros: [],
+    profile: { displayName: '', bio: '', avatarId: '' } };
+}
+function isOnlineUser(u) {
+  return !!(u && u.lastSeenAt && Date.now() - u.lastSeenAt <= PRESENCE_ONLINE_MS &&
+    state.sessions.some(x => x.userId === u.id));
 }
 function adminUsername() { return (process.env.ADMIN_USERNAME || 'Prometheus').trim() || 'Prometheus'; }
 function hasAdmin() { return state.users.some(u => u.isAdmin); }
@@ -660,7 +673,7 @@ async function handle(req, res) {
     const u = makeUser(name, password, bornAdmin); state.users.push(u);
     if (bornAdmin) console.log('Conta admin criada pelo cadastro: ' + u.username);
     const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/login' && req.method === 'POST') {
     const u = state.users.find(x => x.username.toLowerCase() === String(body.username || '').toLowerCase());
@@ -673,10 +686,10 @@ async function handle(req, res) {
     }
     touchActivity(u);
     const token = newSession(u.id); saveSoon(); broadcastPresence();
-    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+    return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': `codex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
   }
   if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); saveSoon(); broadcastPresence(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'codex_session=; Path=/; Max-Age=0' }); }
-  if (p === '/api/me') return send(res, 200, me ? { id: me.id, username: me.username, isAdmin: me.isAdmin, macros: sanitizeMacros(me.macros) } : { username: null });
+  if (p === '/api/me') return send(res, 200, me ? { id: me.id, username: me.username, isAdmin: me.isAdmin, macros: sanitizeMacros(me.macros), profile: socialServer.publicProfile(me, isOnlineUser) } : { username: null });
   // Heartbeat de presença: o cliente logado manda a cada ~8s com a aba
   // aberta/visível — é o "estou aqui dentro" que acende a luzinha na aba
   // ADM. Só renova o Escudo do mestre se houve interação recente
@@ -696,6 +709,69 @@ async function handle(req, res) {
   }
 
   if (needAuth()) return;
+
+  // ---------- Perfil e conversas privadas ----------
+  // Cada conta tem perfil (nome, foto, bio); conversa 1x1 e grupos de
+  // amizade. Só participantes leem/enviam — nem o ADM entra em
+  // conversa alheia (social-server confere membro em toda rota).
+  if (p.startsWith('/api/social/')) {
+    if (p === '/api/social/profile' && req.method === 'GET') {
+      const target = url.searchParams.get('id')
+        ? state.users.find(u => u.id === parseInt(url.searchParams.get('id'), 10))
+        : me;
+      if (!target) return send(res, 404, { error: 'Perfil não encontrado.' });
+      return send(res, 200, { profile: socialServer.publicProfile(target, isOnlineUser), isMe: target.id === me.id });
+    }
+    if (p === '/api/social/profile' && req.method === 'POST') {
+      socialServer.updateProfile(me, body);
+      saveSoon();
+      return send(res, 200, { profile: socialServer.publicProfile(me, isOnlineUser) });
+    }
+    if (p === '/api/social/profile/avatar' && req.method === 'POST') {
+      const prof = socialServer.ensureProfile(me);
+      const previousId = prof.avatarId;
+      if (body.image) {
+        const decoded = decodeDataUrl(body.image.dataUrl);
+        if (!decoded) return send(res, 400, { error: 'Imagem inválida (use WebP, JPEG ou PNG).' });
+        if (String(body.image.dataUrl).length > 900000) {
+          return send(res, 413, { error: 'Foto grande demais mesmo comprimida. Tente uma imagem menor.' });
+        }
+        const ref = await imageStore.put({ buffer: decoded.buffer, mime: decoded.mime,
+          w: body.image.w, h: body.image.h, name: body.image.name || ('Perfil de ' + me.username),
+          ownerId: me.id, source: 'profile' });
+        prof.avatarId = ref.id;
+      } else prof.avatarId = '';
+      saveSoon();
+      if (previousId && previousId !== prof.avatarId) cleanupImage(previousId);
+      return send(res, 200, { profile: socialServer.publicProfile(me, isOnlineUser) });
+    }
+    if (p === '/api/social/users' && req.method === 'GET') {
+      return send(res, 200, { users: socialServer.searchUsers(state, me, url.searchParams.get('q') || '', isOnlineUser) });
+    }
+    if (p === '/api/social/chats' && req.method === 'GET') {
+      const r = socialServer.listChats(state, me, isOnlineUser);
+      r.me = socialServer.publicProfile(me, isOnlineUser);
+      return send(res, 200, r);
+    }
+    if (p === '/api/social/chats/messages' && req.method === 'GET') {
+      const r = socialServer.getMessages(state, me, url.searchParams.get('id'),
+        url.searchParams.get('after'), isOnlineUser);
+      return send(res, r.error ? (r.code || 400) : 200, r);
+    }
+    if (req.method === 'POST') {
+      let r = null;
+      if (p === '/api/social/chats/direct') r = socialServer.createDirect(state, me, body.userId, isOnlineUser);
+      else if (p === '/api/social/chats/group') r = socialServer.createGroup(state, me, body, isOnlineUser);
+      else if (p === '/api/social/chats/message') r = socialServer.sendMessage(state, me, body.chatId, body.text, isOnlineUser);
+      else if (p === '/api/social/chats/read') r = socialServer.markRead(state, me, body.chatId);
+      else if (p === '/api/social/chats/members') r = socialServer.groupAction(state, me, body, isOnlineUser);
+      if (r) {
+        if (!r.error) saveSoon();
+        return send(res, r.error ? (r.code || 400) : 200, r);
+      }
+    }
+    return send(res, 404, { error: 'Rota social não encontrada.' });
+  }
 
   // Presença em tempo quase real pra aba ADM: retrato leve (só id, luz
   // e último sinal) e fluxo SSE que empurra a mudança na hora em que
