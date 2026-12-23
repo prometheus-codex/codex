@@ -86,7 +86,7 @@ function charForm(d, title) {
       spellSaveDc: $('f_spellDc').value === '' ? null : +$('f_spellDc').value,
       spellStatsManual: $('f_spellAtk').value !== '' || $('f_spellDc').value !== '',
       feats: $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean),
-      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '' };
+      skills: d.skills || {}, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '' };
     try {
       const r = await api('/api/characters', { data, campaignId: activeCampaign });
       $('modal').innerHTML = ''; await refresh(); openSheet(r.id);
@@ -216,34 +216,158 @@ window.toggleTrueStrike = () => {
 };
 window.setTrueStrikeType = v => { trueStrike.type = v; if (current) renderSheet(); };
 window.attackRoll = i => {
-  const a = current.attacks[i];
-  if (tsActive(current)) {
-    const ts = tsNumbers(current, a);
-    doRoll('Ataque: ' + a.name + ' (Golpe Certeiro)', ts.bonus);
-  } else doRoll('Ataque: ' + a.name, a.bonus);
+  const a = current.attacks[i], n = attackNumbers(current, a);
+  doRoll('Ataque: ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + ')' : ''), n.bonus);
 };
 window.damageRoll = i => {
-  const a = current.attacks[i];
-  if (tsActive(current)) {
-    const ts = tsNumbers(current, a);
-    doExpr(ts.damage, 'Dano: ' + a.name + ' (Golpe Certeiro, ' + tsTypeLabel(a) + ')');
-    // O truque vale para esse ataque: desarma depois do dano.
-    trueStrike.armed = false;
-    setTimeout(renderSheet, 50);
-  } else doExpr(a.damage, 'Dano: ' + a.name);
+  const a = current.attacks[i], n = attackNumbers(current, a);
+  const type = tsActive(current) ? ', ' + tsTypeLabel(a) : '';
+  doExpr(n.damage, 'Dano: ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + type + ')' : ''));
+  if (tsActive(current)) { trueStrike.armed = false; setTimeout(renderSheet, 50); }
 };
-// ---------- Descrições dos talentos ----------
-function featInfo(name) {
-  const key = normName(name);
-  return (typeof FEATS !== 'undefined' ? FEATS : []).find(([pt, en]) => normName(pt) === key || normName(en) === key) || null;
+// ---------- Talentos: descrição + efeito mecânico ativo ----------
+function featInfo(name) { return featEffectFor(name); }
+function featState(c) { c.featState = c.featState || {}; return c.featState; }
+// Linha do que o talento está aplicando agora nesta ficha
+function featAppliedText(c, info) {
+  if (!info || !info.effect) return '';
+  const st = featState(c);
+  switch (info.effect.kind) {
+    case 'initiative': { const i = initiativeFor(c); return `Iniciativa ${fmt(i.total)} (Des ${fmt(i.dex)} + Alerta ${fmt(i.alert)})${st.alertSwap ? ' · troca anotada com ' + st.alertSwap : ''}`; }
+    case 'hp': return `+${toughBonusFor(c)} PV no máximo (2 × nível ${c.level})`;
+    case 'resource': return `Pontos de sorte: ${luckyMaxFor(c) - (st.luckyUsed || 0)}/${luckyMaxFor(c)}`;
+    case 'spellcasting': {
+      const marked = (c.spells || []).filter(sp => sp.fromFeat);
+      const lvl1 = marked.find(sp => sp.level === 1);
+      return marked.length
+        ? `Magias do talento: ${marked.map(sp => sp.name).join(', ')}${lvl1 ? ' · uso gratuito ' + (lvl1.freeUsed ? 'usado (volta no descanso longo)' : 'disponível') : ''}`
+        : 'Marque as magias do talento na seção Magias';
+    }
+    case 'skills': return `Perícias extras: ${(st.skilledSkills || []).join(', ') || 'escolha até 3 abaixo'}`;
+    case 'saveProficiency': return st.resilientAbility
+      ? `Proficiência em resistência de ${(ABILITIES.find(([k]) => k === st.resilientAbility) || [])[1] || st.resilientAbility}`
+      : 'Escolha o atributo abaixo';
+    case 'powerAttack': return (info.effect.mode === 'ranged' ? st.sharpshooterOn : st.gwmOn)
+      ? '−5/+10 ATIVO nos ataques ' + (info.effect.mode === 'ranged' ? 'à distância' : 'corpo a corpo')
+      : '−5/+10 desligado (alterne na seção Combate)';
+    case 'concentration': return `Concentração: resistência de Constituição ${fmt(mod(c.abilities.con) + (c.saveProficiencies.con ? c.proficiencyBonus : 0))} com vantagem`;
+    default: return info.effect.label;
+  }
+}
+// Controles específicos de cada talento ativo, dentro do bloco expansível
+function featControls(c, info) {
+  if (!info || !info.effect) return '';
+  const st = featState(c);
+  switch (info.effect.kind) {
+    case 'initiative':
+      return `<div class="row"><button class="small ghost" onclick="alertSwap()">Trocar iniciativa com aliado</button>
+        ${st.alertSwap ? `<span class="muted">troca anotada com ${esc(st.alertSwap)}</span><button class="small ghost" onclick="alertSwapClear()">limpar</button>` : ''}</div>`;
+    case 'resource': {
+      const left = luckyMaxFor(c) - (st.luckyUsed || 0);
+      return `<div class="row"><span>Pontos de sorte <b>${left}/${luckyMaxFor(c)}</b></span>
+        <button class="small" ${left <= 0 ? 'disabled' : ''} onclick="spendLuck('adv')">Gastar: vantagem no meu teste</button>
+        <button class="small ghost" ${left <= 0 ? 'disabled' : ''} onclick="spendLuck('dis')">Gastar: desvantagem no ataque inimigo</button>
+        <button class="small ghost" onclick="luckAdjust(-1)">devolver</button></div>
+        <p class="muted">Gastar já deixa a bandeja em vantagem/desvantagem para a próxima rolagem. Volta tudo no descanso longo.</p>`;
+    }
+    case 'spellcasting':
+      return `<div class="row"><label style="display:inline;font-weight:normal;margin:0">Lista:
+        <select onchange="miList(this.value)" style="width:auto;padding:5px">
+          ${['Clérigo','Druida','Mago'].map(l => `<option ${st.miList === l ? 'selected' : ''}>${l}</option>`).join('')}
+        </select></label><span class="muted">marque as magias do talento na seção Magias (botão “talento”)</span></div>`;
+    case 'skills': {
+      const chosen = st.skilledSkills || [];
+      return `<div class="grid g2">${SKILLS.map(([n]) => `<label style="font-weight:normal;margin:2px 0">
+        <input type="checkbox" style="width:auto" ${chosen.includes(n) ? 'checked' : ''} ${!chosen.includes(n) && chosen.length >= 3 ? 'disabled' : ''}
+          onchange="skilledToggle('${n}', this.checked)"> ${n}</label>`).join('')}</div>
+        <p class="muted">${chosen.length}/3 escolhidas — viram proficiência na hora.</p>`;
+    }
+    case 'saveProficiency':
+      return `<div class="row"><label style="display:inline;font-weight:normal;margin:0">Atributo:
+        <select onchange="resilientPick(this.value)" style="width:auto;padding:5px">
+          <option value="">escolher…</option>
+          ${ABILITIES.map(([k, n]) => `<option value="${k}" ${st.resilientAbility === k ? 'selected' : ''}>${n}</option>`).join('')}
+        </select></label><span class="muted">+1 no atributo é manual (Editar), para não somar duas vezes</span></div>`;
+    case 'concentration':
+      return `<div class="row"><button class="small" onclick="concentrationRoll()">Rolar concentração (vantagem)</button></div>`;
+    default: return '';
+  }
 }
 function featRow(name) {
-  const info = featInfo(name);
-  const desc = info ? info[3] : 'Sem descrição cadastrada para este talento.';
-  const link = info ? ` <a href="https://5e.tools/feats.html#${encodeURIComponent(info[1].toLowerCase())}_xphb" target="_blank" rel="noopener">5etools</a>` : '';
-  const cat = info ? ` <span class="muted">(${info[2]} · ${esc(info[1])})</span>` : '';
-  return `<details class="feat"><summary><b>${esc(name)}</b>${cat}</summary>
-    <p style="margin:6px 2px 2px">${esc(desc)}${link}</p></details>`;
+  const c = current, info = featInfo(name);
+  const desc = info ? info.desc : 'Sem descrição cadastrada para este talento.';
+  const link = info ? ` <a href="https://5e.tools/feats.html#${encodeURIComponent(info.en.toLowerCase())}_xphb" target="_blank" rel="noopener">5etools</a>` : '';
+  const cat = info ? ` <span class="muted">(${info.cat} · ${esc(info.en)})</span>` : '';
+  const active = !!(info && info.effect);
+  const badge = active ? '<span class="feat-badge on">ativo</span>' : '<span class="feat-badge">descritivo</span>';
+  const applied = active ? `<p class="feat-applied">⚙ ${esc(featAppliedText(c, info))}</p>` : '';
+  return `<details class="feat"><summary><b>${esc(name)}</b>${cat} ${badge}</summary>
+    <p style="margin:6px 2px 2px">${esc(desc)}${link}</p>${applied}${featControls(c, info)}</details>`;
+}
+// Ações dos talentos ativos
+window.alertSwap = async () => {
+  const who = prompt('Trocar sua iniciativa com qual aliado voluntário? (anotação na ficha)');
+  if (who === null) return;
+  featState(current).alertSwap = who.trim(); await saveCurrent(); renderSheet();
+};
+window.alertSwapClear = async () => { featState(current).alertSwap = ''; await saveCurrent(); renderSheet(); };
+window.spendLuck = async mode => {
+  const st = featState(current);
+  if ((st.luckyUsed || 0) >= luckyMaxFor(current)) return;
+  st.luckyUsed = (st.luckyUsed || 0) + 1;
+  await saveCurrent(); setRollMode(mode); renderSheet();
+  alert('Ponto de sorte gasto — bandeja em ' + (mode === 'adv' ? 'vantagem' : 'desvantagem') + ' para a próxima rolagem.');
+};
+window.luckAdjust = async d => {
+  const st = featState(current);
+  st.luckyUsed = Math.max(0, Math.min(luckyMaxFor(current), (st.luckyUsed || 0) + d));
+  await saveCurrent(); renderSheet();
+};
+window.miList = async v => { featState(current).miList = v; await saveCurrent(); renderSheet(); };
+window.skilledToggle = async (name, on) => {
+  const st = featState(current);
+  st.skilledSkills = st.skilledSkills || [];
+  if (on && st.skilledSkills.length < 3 && !st.skilledSkills.includes(name)) st.skilledSkills.push(name);
+  if (!on) { st.skilledSkills = st.skilledSkills.filter(n => n !== name); if (current.skills[name] === 1) current.skills[name] = 0; }
+  if (on) current.skills[name] = Math.max(1, current.skills[name] || 0);
+  await saveCurrent(); await refresh();
+};
+window.resilientPick = async ab => {
+  const st = featState(current);
+  if (st.resilientAbility && st.resilientAbility !== ab) current.saveProficiencies[st.resilientAbility] = false;
+  st.resilientAbility = ab || undefined;
+  if (ab) current.saveProficiencies[ab] = true;
+  await saveCurrent(); await refresh();
+};
+window.concentrationRoll = () => {
+  const bonus = mod(current.abilities.con) + (current.saveProficiencies.con ? current.proficiencyBonus : 0);
+  postRoll({ label: 'Concentração (Conjurador de Guerra)', bonus, mode: 'adv' }, null).catch(e => alert(e.message));
+};
+// Descansos: longo reseta PV, espaços, uso gratuito do talento e sorte
+window.rest = async kind => {
+  const r = await api('/api/characters/rest', { id: current.id, kind });
+  current = r.character; await refresh();
+  alert(kind === 'long' ? 'Descanso longo: PV cheio, espaços, uso gratuito do talento e pontos de sorte de volta.' : 'Descanso curto feito.');
+};
+// Ataque poderoso −5/+10 (Atirador de Elite / Mestre em Armas Pesadas)
+function powerOn(c, a) {
+  const st = featState(c), kind = attackKind(a);
+  return (kind === 'ranged' && hasFeat(c, 'Sharpshooter') && st.sharpshooterOn)
+      || (kind === 'melee' && hasFeat(c, 'Great Weapon Master') && st.gwmOn);
+}
+function powerBar(c) {
+  const st = featState(c), parts = [];
+  if (hasFeat(c, 'Sharpshooter')) parts.push(`<button class="small${st.sharpshooterOn ? '' : ' ghost'}" aria-pressed="${!!st.sharpshooterOn}" onclick="togglePower('sharpshooterOn')">${st.sharpshooterOn ? '🎯 Atirador de Elite −5/+10 ativo' : 'Atirador de Elite −5/+10'}</button>`);
+  if (hasFeat(c, 'Great Weapon Master')) parts.push(`<button class="small${st.gwmOn ? '' : ' ghost'}" aria-pressed="${!!st.gwmOn}" onclick="togglePower('gwmOn')">${st.gwmOn ? '🪓 Mestre em Armas Pesadas −5/+10 ativo' : 'Mestre em Armas Pesadas −5/+10'}</button>`);
+  return parts.length ? `<div class="row" style="margin-bottom:8px">${parts.join('')}<span class="muted">vale nos ataques do tipo certo</span></div>` : '';
+}
+window.togglePower = async key => { const st = featState(current); st[key] = !st[key]; await saveCurrent(); renderSheet(); };
+// Números finais de um ataque: base → Golpe Certeiro → −5/+10
+function attackNumbers(c, a) {
+  let bonus = a.bonus, damage = a.damage, tags = [];
+  if (tsActive(c)) { const ts = tsNumbers(c, a); bonus = ts.bonus; damage = ts.damage; tags.push('Golpe Certeiro'); }
+  if (powerOn(c, a)) { const p = powerAttackNumbers({ bonus, damage }); bonus = p.bonus; damage = p.damage; tags.push('−5/+10'); }
+  return { bonus, damage, tags };
 }
 
 function renderSheet() {
@@ -252,6 +376,8 @@ function renderSheet() {
   const sec = sectionState(c.id);
   $('sheet').innerHTML = `<div class="card">
     <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}</h2>
+      <button class="small ghost" onclick="rest('short')">Descanso curto</button>
+      <button class="small ghost" onclick="rest('long')">Descanso longo</button>
       <button class="small" onclick="levelUp()">Subir de nível</button>
       <button class="small ghost" onclick="editSheet()">Editar</button></div>
     <p class="muted">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)} · ${esc(c.background)} · ${esc(c.alignment)}</p>
@@ -259,9 +385,11 @@ function renderSheet() {
     <p class="muted" style="margin:4px 0">Campanha ativa: ${activeCampaign ? esc((campaigns.find(x=>x.id===activeCampaign)||{}).name||'') : 'nenhuma (escolha em Campanhas)'} · vantagem/desvantagem e rolador livre na bandeja de dados abaixo.</p>
     <div class="grid g3" style="margin-top:10px">
       <div class="stat"><span>CA</span><b>${c.armorClass}</b></div>
-      <div class="stat"><span>PV</span><b>${c.hpCurrent}/${c.hpMax}</b>
+      <div class="stat"><span>PV${hasFeat(c,'Tough') ? ' (+' + toughBonusFor(c) + ' Robustez)' : ''}</span><b>${c.hpCurrent}/${c.hpMax}</b>
         <button class="small ghost" onclick="hpChange(-1)">−</button> <button class="small ghost" onclick="hpChange(1)">+</button></div>
-      <div class="stat" onclick="doRoll('Iniciativa', ${c.initiative})"><span>Iniciativa</span><b>${fmt(c.initiative)}</b></div>
+      <div class="stat" onclick="doRoll('Iniciativa', ${initiativeFor(c).total})"><span>Iniciativa</span><b>${fmt(initiativeFor(c).total)}</b>
+        <span class="muted" style="text-transform:none;letter-spacing:0">Des ${fmt(initiativeFor(c).dex)}${initiativeFor(c).alert ? ' + Alerta ' + fmt(initiativeFor(c).alert) : ''}</span>
+        ${hasFeat(c,'Alert') ? `<button class="small ghost" onclick="event.stopPropagation();alertSwap()">trocar iniciativa</button>` : ''}</div>
       <div class="stat"><span>Proficiência</span><b>${fmt(prof)}</b></div>
       <div class="stat"><span>Deslocamento</span><b style="font-size:18px">${esc(c.speed)}</b></div>
       <div class="stat" style="cursor:default"><span>Magia atk / CD ${c.spellStatsManual?'(manual)':'(automático)'}</span>
@@ -277,24 +405,27 @@ function renderSheet() {
     <div class="grid g3">${ABILITIES.map(([k,n]) => {
       const saveBonus = mod(c.abilities[k]) + (c.saveProficiencies[k] ? prof : 0);
       return `<div class="stat" onclick="doRoll('${n}', ${mod(c.abilities[k])})"><span>${n}</span><b>${c.abilities[k]} (${fmt(mod(c.abilities[k]))})</b>
-        <button class="small ghost" onclick="event.stopPropagation();doRoll('Resistência de ${n}', ${saveBonus})">Resist. ${fmt(saveBonus)}${c.saveProficiencies[k]?' ●':''}</button>
+        <button class="small ghost" onclick="event.stopPropagation();doRoll('Resistência de ${n}', ${saveBonus})">Resist. ${fmt(saveBonus)}${c.saveProficiencies[k]?' ●':''}${featState(c).resilientAbility === k ? ' (Resiliente)' : ''}</button>
         <button class="small ghost" onclick="event.stopPropagation();toggleSave('${k}')">${c.saveProficiencies[k]?'tirar prof.':'prof.'}</button></div>`;
     }).join('')}</div>`)}
     ${accSection(sec, 'pericias', 'Perícias', '● proficiente · ●● expertise', `
     <div class="grid g2"><div>${SKILLS.slice(0,9).map(skillRow).join('')}</div><div>${SKILLS.slice(9).map(skillRow).join('')}</div></div>`)}
     ${accSection(sec, 'combate', 'Combate e ataques', (c.attacks||[]).length + ' ataque(s)', `
-    ${trueStrikeBar(c)}
-    <div>${(c.attacks||[]).map((a,i)=>{ const ts = tsActive(c) ? tsNumbers(c, a) : null; return `<div class="skill"><span><b>${esc(a.name)}</b> ${fmt(ts ? ts.bonus : a.bonus)} · ${esc(ts ? ts.damage : a.damage)} ${esc(ts ? tsTypeLabel(a) : (a.damageType||''))}${ts ? ' <b>(Golpe Certeiro)</b>' : ''}</span>
+    ${trueStrikeBar(c)}${powerBar(c)}
+    <div>${(c.attacks||[]).map((a,i)=>{ const n = attackNumbers(c, a); return `<div class="skill"><span><b>${esc(a.name)}</b> <span class="muted">(${attackKind(a)==='ranged'?'distância':'corpo a corpo'})</span> ${fmt(n.bonus)} · ${esc(n.damage)} ${esc(tsActive(c) ? tsTypeLabel(a) : (a.damageType||''))}${n.tags.length ? ' <b>(' + n.tags.join(', ') + ')</b>' : ''}</span>
       <span><button class="small" onclick="attackRoll(${i})">Atacar</button>
       <button class="small ghost" onclick="damageRoll(${i})">Dano</button>
       <button class="small ghost" onclick="delAttack(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhum ataque.</p>'}</div>
-    <div class="row"><input id="atkName" placeholder="Nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><button class="small" onclick="addAttack()">Adicionar ataque</button></div>`)}
+    <div class="row"><input id="atkName" placeholder="Nome" style="flex:2"><input id="atkBonus" type="number" placeholder="+bônus" style="flex:1"><input id="atkDmg" placeholder="1d8+3" style="flex:1"><select id="atkKind" style="flex:1"><option value="melee">corpo a corpo</option><option value="ranged">distância</option></select><button class="small" onclick="addAttack()">Adicionar ataque</button></div>`)}
     ${accSection(sec, 'magias', 'Magias e espaços', (c.spells||[]).length + ' magia(s)', `
     <div class="row">${(c.spellSlots||[]).map((s,i)=>`<span class="stat" style="cursor:default"><span>${s.level}º nível</span><b>${s.max - s.used}/${s.max}</b>
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
-    <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)</p>
-    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span></span>
-      <span>${s.level>0?`<button class="small ghost" onclick="togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
+    <p class="muted">● preparada · ○ conhecida, não preparada (truques estão sempre preparados)${hasFeat(c,'Magic Initiate') ? ' · ★ magia do Iniciado em Magia, com 1 uso gratuito por descanso longo' : ''}</p>
+    ${hasFeat(c,'War Caster') ? `<div class="row"><button class="small" onclick="concentrationRoll()">Concentração (vantagem, Conjurador de Guerra)</button></div>` : ''}
+    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; return `<div class="skill"><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(s.name)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}</span>
+      <span>${s.fromFeat && s.level===1 ? `<button class="small" ${s.freeUsed ? 'disabled' : ''} onclick="useFreeSpell(${i})">usar grátis</button>` : ''}
+      ${hasFeat(c,'Magic Initiate') ? `<button class="small ghost" onclick="toggleFeatSpell(${i})">${s.fromFeat ? 'tirar do talento' : '★ talento'}</button>` : ''}
+      ${s.level>0?`<button class="small ghost" onclick="togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
       <button class="small ghost" onclick="delSpell(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhuma magia.</p>'}</div>
     <div class="row"><input id="spellName" placeholder="Nome da magia" style="flex:2"><input id="spellLevel" type="number" min="0" max="9" value="1" style="flex:1">
       <label style="display:inline;font-weight:normal;margin:0"><input id="spellPrepared" type="checkbox" checked style="width:auto"> preparada</label>
@@ -321,16 +452,18 @@ function renderSheet() {
 function skillRow([name, ab]) {
   const c = current, lvl = (c.skills || {})[name] || 0;
   const bonus = mod(c.abilities[ab]) + lvl * c.proficiencyBonus;
-  return `<div class="skill" onclick="doRoll('${name}', ${bonus})"><span>${name} <span class="muted">(${ab.toUpperCase()})</span> ${'●'.repeat(lvl)}</span>
+  return `<div class="skill" onclick="doRoll('${name}', ${bonus})"><span>${name} <span class="muted">(${ab.toUpperCase()})</span> ${'●'.repeat(lvl)}${(featState(current).skilledSkills || []).includes(name) ? ' <span class="feat-badge on">Habilidoso</span>' : ''}</span>
     <span><b>${fmt(bonus)}</b> <button class="small ghost" onclick="event.stopPropagation();cycleSkill('${name}')">prof.</button></span></div>`;
 }
 window.cycleSkill = async name => { current.skills = current.skills || {}; current.skills[name] = ((current.skills[name] || 0) + 1) % 3; await saveCurrent(); renderSheet(); };
 window.toggleSave = async k => { current.saveProficiencies[k] = !current.saveProficiencies[k]; await saveCurrent(); renderSheet(); };
 window.hpChange = async d => { current.hpCurrent += d; await saveCurrent(); renderSheet(); refresh(); };
 window.slotUse = async (i, d) => { const s = current.spellSlots[i]; s.used = Math.max(0, Math.min(s.max, s.used + d)); await saveCurrent(); renderSheet(); };
-window.addAttack = async () => { current.attacks.push({ id: 'a' + Date.now(), name: $('atkName').value || 'Ataque', bonus: +$('atkBonus').value || 0, damage: $('atkDmg').value || '1d6', damageType: '' }); await saveCurrent(); renderSheet(); };
+window.addAttack = async () => { current.attacks.push({ id: 'a' + Date.now(), name: $('atkName').value || 'Ataque', bonus: +$('atkBonus').value || 0, damage: $('atkDmg').value || '1d6', damageType: '', kind: $('atkKind').value }); await saveCurrent(); renderSheet(); };
 window.delAttack = async i => { current.attacks.splice(i, 1); await saveCurrent(); renderSheet(); };
 window.addSpell = async () => { const lvl = +$('spellLevel').value || 0; current.spells.push({ id: 's' + Date.now(), name: $('spellName').value || 'Magia', level: lvl, prepared: lvl === 0 ? true : $('spellPrepared').checked }); await saveCurrent(); renderSheet(); };
+window.useFreeSpell = async i => { const s = current.spells[i]; s.freeUsed = true; await saveCurrent(); renderSheet(); alert(s.name + ' conjurada com o uso gratuito do Iniciado em Magia (sem gastar espaço). Volta no descanso longo.'); };
+window.toggleFeatSpell = async i => { const s = current.spells[i]; if (s.fromFeat) { delete s.fromFeat; delete s.freeUsed; } else { s.fromFeat = 'Iniciado em Magia'; if (s.level === 1) s.freeUsed = false; } await saveCurrent(); renderSheet(); };
 window.togglePrepared = async i => { const s = current.spells[i]; s.prepared = s.prepared === false; await saveCurrent(); renderSheet(); };
 window.delSpell = async i => { current.spells.splice(i, 1); await saveCurrent(); renderSheet(); };
 window.addItem = async () => { current.inventory.push({ id: 'i' + Date.now(), name: $('itemName').value || 'Item', qty: 1 }); await saveCurrent(); renderSheet(); };
