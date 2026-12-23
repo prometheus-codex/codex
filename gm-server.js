@@ -26,7 +26,17 @@ const mod = s => Math.floor((s - 10) / 2);
 function ensureGm(campaign) {
   if (!Array.isArray(campaign.gmNotes)) campaign.gmNotes = [];
   if (!Array.isArray(campaign.gmNpcs)) campaign.gmNpcs = [];
+  // Pasta de fichas completas de NPC: moram na campanha, fora da conta
+  // do mestre — por isso não contam no limite de 5 personagens.
+  if (!Array.isArray(campaign.gmNpcSheets)) campaign.gmNpcSheets = [];
   if (!Array.isArray(campaign.gmSecretRolls)) campaign.gmSecretRolls = [];
+  if (!campaign.gmMonsterImages || typeof campaign.gmMonsterImages !== 'object' ||
+      Array.isArray(campaign.gmMonsterImages)) campaign.gmMonsterImages = {};
+  for (const [monsterEn, imageId] of Object.entries(campaign.gmMonsterImages)) {
+    if (!/^img_[a-zA-Z0-9_-]{6,64}$/.test(String(imageId || ''))) {
+      delete campaign.gmMonsterImages[monsterEn];
+    }
+  }
   if (!campaign.gmInitiative || typeof campaign.gmInitiative !== 'object') {
     campaign.gmInitiative = { entries: [], turnIndex: 0, round: 1 };
   }
@@ -79,6 +89,8 @@ function gmView(campaign, characters, users) {
   return {
     campaignId: campaign.id, campaignName: campaign.name,
     notes: campaign.gmNotes, npcs: campaign.gmNpcs,
+    npcSheets: campaign.gmNpcSheets,
+    monsterImages: Object.assign({}, campaign.gmMonsterImages),
     secretRolls: campaign.gmSecretRolls.slice().reverse(),
     initiative,
     party: partySummary(campaign, characters, users)
@@ -264,6 +276,14 @@ function partyAction(campaign, characters, input) {
   return { error: 'Ação de grupo desconhecida.', code: 400 };
 }
 
+function npcSheetInitiativeBonus(sheet) {
+  const dex = mod(((sheet || {}).abilities || {}).dex || 10);
+  const feats = ((sheet || {}).feats || []).map(f => String(f).toLowerCase());
+  const alert = feats.includes('alerta') || feats.includes('alert')
+    ? 2 + Math.floor(((sheet.level || 1) - 1) / 4) : 0;
+  return dex + alert;
+}
+
 // ---------- Iniciativa da cena (Escudo do mestre) ----------
 // A ordem guardada é a ordem real dos turnos; a tela gira a lista a
 // partir de quem está agindo: ao avançar, quem já foi vai pro fim da
@@ -316,6 +336,12 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
       entries.push({ id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
         bonus: n.initiativeBonus, total: rollD20() + n.initiativeBonus, secret: !n.revealed });
     }
+    for (const s of campaign.gmNpcSheets) {
+      if (input.includeNpcs === false || s.hpCurrent <= 0) continue;
+      const bonus = npcSheetInitiativeBonus(s);
+      entries.push({ id: newId('ini'), kind: 'npcSheet', refId: s.id, name: s.name,
+        bonus, total: rollD20() + bonus, secret: true });
+    }
     ini.entries = entries.slice(0, LIMITS.initiative).sort(iniCmp);
     ini.turnIndex = 0; ini.round = 1; ini.posted = null; ini.encounter = null;
     return { initiative: ini };
@@ -331,6 +357,12 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
       kind = 'npc'; refId = n.id; name = name || n.name;
       if (input.bonus == null) bonus = n.initiativeBonus;
       if (input.secret == null) secret = !n.revealed;
+    } else if (input.kind === 'npcSheet') {
+      const s = campaign.gmNpcSheets.find(x => x.id === Number(input.refId));
+      if (!s) return { error: 'Ficha de NPC não encontrada.', code: 404 };
+      kind = 'npcSheet'; refId = s.id; name = name || s.name;
+      if (input.bonus == null) bonus = npcSheetInitiativeBonus(s);
+      if (input.secret == null) secret = true;
     } else if (input.kind === 'character') {
       const p = partySummary(campaign, characters, users)
         .find(x => x.id === Number(input.refId));
@@ -461,6 +493,12 @@ function startEncounter(campaign, characters, users, input, rollD20) {
       insertEntry(ini, { id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
         bonus: n.initiativeBonus, total: rollD20() + n.initiativeBonus,
         secret: !n.revealed });
+    }
+    for (const s of campaign.gmNpcSheets) {
+      if (s.hpCurrent <= 0) continue;
+      const bonus = npcSheetInitiativeBonus(s);
+      insertEntry(ini, { id: newId('ini'), kind: 'npcSheet', refId: s.id, name: s.name,
+        bonus, total: rollD20() + bonus, secret: true });
     }
   }
   ini.encounter = {
