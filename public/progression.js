@@ -334,6 +334,7 @@ const PROGRESSION = (() => {
   const spellOptions = (cls, level, cantrip) => RULES.SPELLS
     .filter(s => s.classes.includes(cls) && (cantrip ? s.level === 0 : s.level > 0 && s.level <= maxSpellLevel(cls, level)))
     .map(s => ({ name: s.name, level: s.level,
+      label: typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name,
       desc: (s.level === 0 ? 'Truque' : 'Magia de ' + s.level + 'º nível')
         + (typeof spellDetailFor === 'function' && spellDetailFor(s.name) ? ' · ' + spellDetailFor(s.name) : '') }));
 
