@@ -418,6 +418,58 @@ const PROGRESSION = (() => {
         .map(([name, w]) => ({ name, desc: w.dmg + ' ' + w.type + ' · maestria ' + w.mastery })) });
     if (EXPERTISE_COUNT[cls] && delta(EXPERTISE_COUNT[cls]) > 0) out.push({ key:'expertise', kind:'expertise',
       title:'Especialização (expertise)', count: delta(EXPERTISE_COUNT[cls]) });
+    // Escolhas nomeadas que antes só viviam no texto da característica.
+    // O pop-up de escolhas (choices.js) mostra todas; aqui elas entram
+    // também na criação guiada e na subida de nível.
+    if (cls === 'Bárbaro' && level === 3) out.push({ key:'primalKnowledge', kind:'choice',
+      title:'Conhecimento Primal — perícia', count:1,
+      options:['Lidar com Animais','Atletismo','Intimidação','Natureza','Percepção','Sobrevivência']
+        .map(name => ({ name, desc:'Proficiência nesta perícia; durante a Fúria, testes dela podem usar Força.' })) });
+    if (cls === 'Clérigo' && level === 7) out.push({ key:'blessedStrikes', kind:'choice',
+      title:'Golpes Abençoados', count:1, options:[
+        { name:'Golpe Divino', desc:'Uma vez por turno, ao acertar com arma, causa dano radiante ou necrótico extra (cresce no 14º).' },
+        { name:'Conjuração Potente', desc:'Some Sabedoria ao dano dos seus truques de clérigo.' }] });
+    if (cls === 'Druida' && level === 7) out.push({ key:'elementalFury', kind:'choice',
+      title:'Fúria Elemental', count:1, options:[
+        { name:'Golpe Primal', desc:'Uma vez por turno, ao acertar com arma ou Forma Selvagem, causa dano de frio, fogo, elétrico ou trovejante extra (cresce no 15º).' },
+        { name:'Conjuração Potente', desc:'Some Sabedoria ao dano dos seus truques de druida.' }] });
+    if (cls === 'Druida' && [2,4,8].includes(level)) out.push({ key:'wildShapeForms', kind:'choice',
+      title:'Formas de Forma Selvagem conhecidas', count: level === 2 ? 4 : 2, allowCustom:true,
+      subtitle:'Formas de fera conhecidas até este nível; anote outras com o mestre.',
+      options:['Lobo','Pantera','Urso-pardo','Cavalo','Aranha gigante','Sapo gigante','Águia','Crocodilo','Tigre','Elefante']
+        .filter(name => !(chosen.wildShapeForms || []).includes(name))
+        .map(name => ({ name, desc:'Forma conhecida de Forma Selvagem (confirme o ND permitido neste nível).' })) });
+    if (cls === 'Artífice' && [2,6,10,14].includes(level)) out.push({ key:'infusionPlans', kind:'choice',
+      title:'Planos de replicar item mágico', count: level === 2 ? 4 : 2, allowCustom:true,
+      subtitle:'Planos conhecidos; quantos itens ficam ativos sobe com o nível.',
+      options:['Armadura +1','Escudo +1','Arma +1','Varinha de segredos','Mochila de carga','Botas élficas','Manto de proteção','Anel de natação','Lanterna reveladora','Corda de escalada','Óculos noturnos','Amuleto da saúde']
+        .filter(name => !(chosen.infusionPlans || []).includes(name))
+        .map(name => ({ name, desc:'Plano de item mágico replicável (confirme disponibilidade neste nível).' })) });
+    if (cls === 'Bruxo' && [11,13,15,17].includes(level)) {
+      const circle = { 11:6, 13:7, 15:8, 17:9 }[level];
+      out.push({ key:'mysticArcanum' + circle, kind:'choice',
+        title:'Arcano Místico — magia de ' + circle + 'º nível', count:1,
+        options: RULES.SPELLS.filter(s => s.classes.includes('Bruxo') && s.level === circle)
+          .map(s => ({ name:s.name, desc:'Magia de ' + circle + 'º nível, 1×/descanso longo sem espaço de pacto.' })) });
+    }
+    if (cls === 'Mago' && level === 18) {
+      [1,2].forEach(circle => out.push({ key:'spellMastery' + circle, kind:'choice',
+        title:'Maestria de Magias — ' + circle + 'º nível', count:1,
+        options: RULES.SPELLS.filter(s => s.classes.includes('Mago') && s.level === circle)
+          .map(s => ({ name:s.name, desc:'Conjurável sem gastar espaço no nível base.' })) }));
+    }
+    if (cls === 'Mago' && level === 20) out.push({ key:'signatureSpells', kind:'choice',
+      title:'Magias Assinatura — 3º nível', count:2,
+      options: RULES.SPELLS.filter(s => s.classes.includes('Mago') && s.level === 3)
+        .map(s => ({ name:s.name, desc:'Sempre preparada; 1×/descanso curto ou longo sem espaço.' })) });
+    if (cls === 'Patrulheiro' && level === 2) out.push({ key:'deftExplorerLanguages', kind:'choice',
+      title:'Explorador Hábil — idiomas', count:2, min:0, required:false, allowCustom:true,
+      options:['Élfico','Anão','Halfling','Gnômico','Orc','Dracônico','Celestial','Infernal','Silvestre','Subterrâneo']
+        .map(name => ({ name, desc:'Idioma extra.' })) });
+    if (cls === 'Ladino' && level === 1) out.push({ key:'thievesCantLanguage', kind:'choice',
+      title:'Gíria de Ladrão — idioma extra', count:1, min:0, required:false, allowCustom:true,
+      options:['Élfico','Anão','Halfling','Gnômico','Orc','Dracônico','Celestial','Infernal','Silvestre','Subterrâneo']
+        .map(name => ({ name, desc:'Idioma extra além da Gíria de Ladrão.' })) });
     // Magias: truques e preparadas/conhecidas que aumentam neste nível
     const c = RULES.CLASSES[cls];
     if (c && c.cast && level > 1) {
@@ -429,9 +481,20 @@ const PROGRESSION = (() => {
       if (cls === 'Mago') dPrep = Math.max(dPrep, 2); // grimório: +2 magias por nível
       const newCircle = maxSpellLevel(cls, level) > maxSpellLevel(cls, level - 1);
       if (newCircle) dPrep = Math.max(dPrep, 1);
-      if (dPrep > 0) out.push({ key:'spells', kind:'spells',
-        title: cls === 'Mago' ? 'Magias novas no grimório' : 'Magias novas (preparadas/conhecidas)', count:dPrep,
-        options: spellOptions(cls, level, false).filter(o => !(ctx.knownSpells || []).includes(o.name)) });
+      if (dPrep > 0) {
+        const secrets = cls === 'Bardo' && [10,14,18].includes(level);
+        const opts = secrets
+          ? RULES.SPELLS.filter(s => s.level > 0 && s.level <= maxSpellLevel(cls, level))
+              .map(s => ({ name:s.name, level:s.level,
+                label: typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name,
+                desc:'Segredos Mágicos: magia de ' + s.level + 'º nível de qualquer lista.' }))
+          : spellOptions(cls, level, false);
+        out.push({ key:'spells', kind:'spells',
+          title: cls === 'Mago' ? 'Magias novas no grimório'
+            : secrets ? 'Segredos Mágicos / magias novas'
+            : 'Magias novas (preparadas/conhecidas)', count:dPrep,
+          options: opts.filter(o => !(ctx.knownSpells || []).includes(o.name)) });
+      }
     }
     return out;
   }
@@ -503,20 +566,39 @@ const PROGRESSION = (() => {
         if (names.length) { addFeature('Nível ' + level + ' — Especialização: ' + names.join(', ')); notes.push('expertise ' + names.join(', ')); }
         continue;
       }
-      if (key === 'spells' || key === 'cantrips') {
+      if (key === 'spells' || key === 'cantrips' || key.startsWith('mysticArcanum')
+          || key.startsWith('spellMastery') || key === 'signatureSpells') {
         c.spells = c.spells || [];
         names.forEach(n => {
           if (c.spells.some(s => s.name === n)) return;
           const s = RULES.SPELLS.find(x => x.name === n);
           c.spells.push({ id:'s' + Math.random().toString(36).slice(2, 8), name:n, level: s ? s.level : (key === 'cantrips' ? 0 : 1), prepared:true });
         });
-        if (names.length) notes.push((key === 'cantrips' ? 'truque ' : 'magias ') + names.join(', '));
+        if (key !== 'spells' && key !== 'cantrips') {
+          c.choices[key] = [...new Set([...(c.choices[key] || []), ...names])];
+          const special = key.startsWith('mysticArcanum') ? 'Arcano Místico'
+            : key.startsWith('spellMastery') ? 'Maestria de Magias' : 'Magias Assinatura';
+          if (names.length) {
+            addFeature('Nível ' + level + ' — ' + special + ': ' + names.join(', '));
+            notes.push(special + ': ' + names.join(', '));
+          }
+        } else if (names.length) {
+          notes.push((key === 'cantrips' ? 'truque ' : 'magias ') + names.join(', '));
+        }
         continue;
+      }
+      if (key === 'primalKnowledge') {
+        c.skills = c.skills || {};
+        names.forEach(n => { c.skills[n] = Math.max(1, c.skills[n] || 0); });
       }
       // escolhas genéricas: estilo, ordem, invocações, metamagia, manobras, maestria
       c.choices[key] = [...new Set([...(c.choices[key] || []), ...names])];
       const label = { style:'Estilo de Luta', order: c.className === 'Clérigo' ? 'Ordem Divina' : 'Ordem Primal',
-        invocations:'Invocações Místicas', metamagic:'Metamagia', maneuvers:'Manobras', mastery:'Maestria em Armas' }[key] || key;
+        invocations:'Invocações Místicas', metamagic:'Metamagia', maneuvers:'Manobras', mastery:'Maestria em Armas',
+        primalKnowledge:'Conhecimento Primal', blessedStrikes:'Golpes Abençoados',
+        elementalFury:'Fúria Elemental', wildShapeForms:'Formas de Forma Selvagem',
+        infusionPlans:'Planos de item mágico', deftExplorerLanguages:'Idiomas do Explorador Hábil',
+        thievesCantLanguage:'Idioma extra' }[key] || key;
       if (names.length) { addFeature('Nível ' + level + ' — ' + label + ': ' + names.join(', ')); notes.push(label + ': ' + names.join(', ')); }
       if (key === 'style') { c.feats = c.feats || []; names.forEach(n => { if (!c.feats.includes(n)) c.feats.push(n); }); }
     }
