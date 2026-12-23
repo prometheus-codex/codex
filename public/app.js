@@ -36,13 +36,16 @@ async function compressPortrait(file) {
   });
   return { dataUrl, w: 512, h: 512, name: file.name };
 }
+window.compressPortrait = compressPortrait;
 window.portraitUpload = async (id, input) => {
   const file = input.files && input.files[0];
   input.value = '';
   if (!file) return;
   try {
     const image = await compressPortrait(file);
-    const r = await api('/api/characters/portrait', { id, image });
+    const r = current && current.npcSheet && current.id === id && window.GmPanel
+      ? await GmPanel.portraitNpcSheet(current.npcCampaignId, id, image)
+      : await api('/api/characters/portrait', { id, image });
     const ch = characters.find(x => x.id === id);
     if (ch) { ch.portraitId = r.portraitId; ch.portrait = ''; }
     if (current && current.id === id) { current.portraitId = r.portraitId; current.portrait = ''; }
@@ -53,7 +56,9 @@ window.portraitUpload = async (id, input) => {
 window.portraitRemove = async id => {
   if (!confirm('Remover a foto deste personagem?')) return;
   try {
-    await api('/api/characters/portrait', { id, image: null });
+    if (current && current.npcSheet && current.id === id && window.GmPanel) {
+      await GmPanel.portraitNpcSheet(current.npcCampaignId, id, null);
+    } else await api('/api/characters/portrait', { id, image: null });
     const ch = characters.find(x => x.id === id);
     if (ch) { ch.portraitId = ''; ch.portrait = ''; }
     if (current && current.id === id) { current.portraitId = ''; current.portrait = ''; }
@@ -110,7 +115,7 @@ async function refresh() {
   const cp = await api('/api/campaigns'); campaigns = cp.campaigns;
   renderCampaigns();
   if (openCampaignId) renderCampRoom();
-  if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; if (window.__sheetBody) renderSheet(); } }
+  if (current) { const fresh = characters.find(x => x.id === current.id); if (fresh) { current = fresh; if (window.__sheetBody) renderSheet(); } else if (current.npcSheet && window.__sheetBody) renderSheet(); }
   if (window.SheetWindows) SheetWindows.refreshChips();
   if (me.isAdmin && $('tab-admin') && !$('tab-admin').classList.contains('hidden')) {
     loadAdminUsers().catch(() => {});
@@ -139,9 +144,10 @@ window.exitCharCreate = () => {
 $('newCharBtn').onclick = () => showCharCreate();
 $('charCreateBack').onclick = () => exitCharCreate();
 // target: 'charCreateForm' na tela de novo personagem; 'modal' ao editar ficha.
-function charForm(d, title, target) {
+function charForm(d, title, target, opts) {
   d = d || {};
   target = target || 'charCreateForm';
+  opts = opts || {}; // opts.npcCampaignId: ficha completa de NPC na pasta do Escudo
   const ab = d.abilities || { str:10, dex:10, con:10, int:10, wis:10, cha:10 };
   $(target).innerHTML = `<div class="card"><h2>${title}</h2>
   <div class="grid g3">
@@ -178,6 +184,14 @@ function charForm(d, title, target) {
       lineage: d.lineage, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
       concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration };
     try {
+      if (opts.npcCampaignId && window.GmPanel) {
+        const r = opts.npcSheetId
+          ? await GmPanel.updateNpcSheet(opts.npcCampaignId, opts.npcSheetId, data)
+          : await GmPanel.createNpcSheet(opts.npcCampaignId, data);
+        $(target).innerHTML = '';
+        if (r.character && window.SheetWindows) SheetWindows.openData(r.character, { readonly: false });
+        return;
+      }
       const r = await api('/api/characters', { data, campaignId: activeCampaign });
       $(target).innerHTML = ''; exitCharCreate(); await refresh(); openSheet(r.id);
     } catch (e) { $('f_err').textContent = e.message; }
@@ -199,7 +213,12 @@ $('pdfInput').onchange = async e => {
 
 // ---------- Ficha ----------
 window.openSheet = id => { current = characters.find(c => c.id === id); showTray(!!current); restoreTray(); renderSheet(); $('sheet').scrollIntoView({ behavior: 'smooth' }); };
-async function saveCurrent() { if (!current || current.readonly) return; await api('/api/characters/update', { id: current.id, data: current }); }
+async function saveCurrent() {
+  if (!current || current.readonly) return;
+  // Ficha completa de NPC salva na pasta da campanha (Escudo), não na conta.
+  if (current.npcSheet && window.GmPanel) { await GmPanel.saveNpcSheet(current); return; }
+  await api('/api/characters/update', { id: current.id, data: current });
+}
 
 // ---------- Acordeão da ficha (estado por personagem, na sessão) ----------
 const SECTION_DEFAULTS_MOBILE = { atributos:false, pericias:true, combate:true, magias:false, inventario:false, talentos:false, notas:false };
@@ -444,7 +463,9 @@ window.rest = async kind => {
     if (ans === null) return;
     hitDice = Math.max(0, Math.min(avail, parseInt(ans, 10) || 0));
   }
-  const r = await api('/api/characters/rest', { id: current.id, kind, hitDice });
+  const r = current.npcSheet && window.GmPanel
+    ? await GmPanel.npcSheetAction(current, 'rest', { kind, hitDice })
+    : await api('/api/characters/rest', { id: current.id, kind, hitDice });
   current = r.character; await refresh();
   alert(kind === 'long' ? 'Descanso longo: PV cheio, espaços, recursos, uso gratuito do talento e sorte de volta; metade dos dados de vida recuperada.'
     : 'Descanso curto feito' + (r.diceSpent ? ': ' + r.diceSpent + ' dado(s) de vida, +' + r.healed + ' PV.' : '.'));
@@ -479,7 +500,7 @@ function renderSheet() {
   const prof = c.proficiencyBonus;
   const sec = sectionState(c.id);
   (window.__sheetBody || $('sheet')).innerHTML = `<div class="card">
-    <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}</h2>
+    <div class="row"><h2 style="flex:1;margin:0">${esc(c.name)}${c.npcSheet ? ' <span class="feat-badge">NPC do mestre</span>' : ''}</h2>
       <button class="small ghost" onclick="rest('short')">Descanso curto</button>
       <button class="small ghost" onclick="rest('long')">Descanso longo</button>
       <button class="small" onclick="levelUp()">Subir de nível</button>
@@ -625,7 +646,12 @@ window.autoSpellStats = async () => {
   await saveCurrent(); await refresh();
 };
 window.saveNotes = async () => { current.features = $('features').value; current.notes = $('notes').value; current.feats = $('featsIn').value.split(',').map(s => s.trim()).filter(Boolean); await saveCurrent(); await refresh(); alert('Salvo.'); };
-window.editSheet = () => { const c = current; charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)', 'modal'); };
+window.editSheet = () => {
+  const c = current;
+  if (c.npcSheet) { charForm(c, 'Editar ficha completa de NPC', 'modal',
+    { npcCampaignId: c.npcCampaignId, npcSheetId: c.id }); return; }
+  charForm(c, 'Editar — salvar cria a ficha atualizada (apague a antiga se duplicar)', 'modal');
+};
 // ---------- Subida de nível guiada: características automáticas + escolhas ----------
 let LU = null;
 function luPlan(c) {
@@ -747,7 +773,9 @@ window.luConfirm = async () => {
     : confirm('Subir de nível com PV pela média? (Cancelar = rolar o dado de vida)') ? 'avg' : 'roll';
   const picks = LU.picks, level = LU.level;
   try {
-    const r = await api('/api/characters/levelup', { id: current.id, mode });
+    const r = current.npcSheet && window.GmPanel
+      ? await GmPanel.npcSheetAction(current, 'levelup', { mode })
+      : await api('/api/characters/levelup', { id: current.id, mode });
     current = r.character;
     const notes = PROGRESSION.applyPicks(current, level, picks);
     RULES.refreshAutoAttacks(current);
@@ -846,7 +874,14 @@ window.rollControl = async kind => {
 async function postRoll(payload, outEl) {
   // Acompanhando ficha alheia não se rola por ela.
   if (current && current.readonly && !payload.freeRoller) return null;
-  const r = await api('/api/roll', Object.assign({ campaignId: activeCampaign, characterName: current && !current.readonly ? current.name : me.username }, payload));
+  // Rolagem de ficha de NPC é secreta: não revela o NPC no feed.
+  const npcRoll = current && current.npcSheet && !payload.freeRoller;
+  let gmToken = '';
+  if (npcRoll) { try { gmToken = sessionStorage.getItem('gmToken:' + current.npcCampaignId) || ''; } catch (e) {} }
+  const r = await api('/api/roll', Object.assign({
+    campaignId: npcRoll ? current.npcCampaignId : activeCampaign,
+    characterName: current && !current.readonly ? current.name : me.username,
+    secret: !!npcRoll, gmToken }, payload));
   showTray(true); updateTray(r.roll, r.crit, r.fumble);
   if (outEl) outEl.innerHTML = `<div class="big">${r.roll.total}</div><p style="text-align:center">${esc(r.roll.label)} · ${esc(r.roll.detail)}</p>`;
   loadFeed();
@@ -1140,6 +1175,29 @@ function renderLibFilter() {
     ? fill($('libFilter2'), 1, libTab === 'Magia' ? 'Escola' : 'Tipo', libFilter2)
     : fill($('libFilter2'), 99, '', '');
 }
+
+// Monstros separados por nível de poder: faixas de ND com cabeçalho,
+// ordenados pelo ND exato e depois pelo nome. O filtro continua por ND
+// exato e por tipo.
+function monsterCr(e) {
+  const raw = ((e.tag || '').split('·')[0] || '').trim().replace(/^ND\s*/i, '');
+  if (!raw) return 999;
+  if (raw.includes('/')) {
+    const [a, b] = raw.split('/').map(Number);
+    return b ? a / b : 999;
+  }
+  const n = parseFloat(raw.replace(',', '.'));
+  return isNaN(n) ? 999 : n;
+}
+function monsterPowerBand(e) {
+  const cr = monsterCr(e);
+  if (cr < 1) return 'ND 0 a 1/2 · ameaça leve';
+  if (cr <= 4) return 'ND 1 a 4 · ameaça comum';
+  if (cr <= 10) return 'ND 5 a 10 · ameaça séria';
+  if (cr <= 16) return 'ND 11 a 16 · ameaça maior';
+  if (cr <= 20) return 'ND 17 a 20 · ameaça lendária';
+  return 'ND 21+ · ameaça mítica';
+}
 function renderLibrary(q) {
   const nq = libNorm(q);
   const match = e => (!nq || e._ix.includes(nq))
@@ -1181,6 +1239,25 @@ function renderLibrary(q) {
       const l = lvl(e), s = school(e);
       if (l !== lastLvl) { html += `<h3>${l === 0 ? 'Truques' : l === 99 ? 'Outras magias' : 'Magias de ' + l + 'º nível'}</h3>`; lastLvl = l; lastSchool = null; }
       if (s && s !== lastSchool) { html += `<p class="muted" style="margin:8px 0 2px"><b>${esc(s)}</b></p>`; lastSchool = s; }
+      html += libRow(e, false);
+    });
+    $('libResults').innerHTML = hits.length ? html + libMore(all.length, hits.length)
+      : '<p class="muted">Nada encontrado nesta aba. Tente a aba Tudo.</p>';
+    return;
+  }
+  if (libTab === 'Monstro') {
+    all = all.slice().sort((a, b) => monsterCr(a) - monsterCr(b) ||
+      a.pt.localeCompare(b.pt, 'pt-BR'));
+    const hits = all.slice(0, libLimit);
+    const totals = {};
+    all.forEach(e => { const band = monsterPowerBand(e); totals[band] = (totals[band] || 0) + 1; });
+    let lastBand = null, html = '';
+    hits.forEach(e => {
+      const band = monsterPowerBand(e);
+      if (band !== lastBand) {
+        html += `<h3>${esc(band)} <span class="muted">(${totals[band]})</span></h3>`;
+        lastBand = band;
+      }
       html += libRow(e, false);
     });
     $('libResults').innerHTML = hits.length ? html + libMore(all.length, hits.length)
