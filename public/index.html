@@ -1849,9 +1849,54 @@ html[data-theme="neon"] .camp-toast,html[data-theme="neon"] .camp-folder .folder
 .soc-profile-who h3{margin:2px 0 2px}
 .soc-avatar{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none;
   border:3px solid var(--ink);background:var(--yellow-soft);color:var(--ink)}
-.soc-avatar-big{width:84px;height:84px}
 .soc-avatar-initial{display:inline-grid;place-items:center;font-weight:800;font-size:20px}
-.soc-avatar-big.soc-avatar-initial{font-size:36px}
+/* Moldura/aura ao redor do avatar: anel girando + brilho, cada
+   moldura com suas cores. Sem moldura, só o anel do tema. */
+.soc-frame{position:relative;display:inline-grid;place-items:center;flex:none;
+  border-radius:50%;padding:3px;line-height:0}
+.soc-frame .soc-avatar{position:relative;z-index:1}
+.soc-frame.soc-avatar-big{padding:5px}
+.soc-frame.soc-avatar-big .soc-avatar{width:84px;height:84px}
+.soc-frame.soc-avatar-big .soc-avatar-initial{font-size:36px}
+.soc-frame.soc-avatar-mini{padding:2px;vertical-align:middle}
+.soc-frame.soc-avatar-mini .soc-avatar{width:22px;height:22px;border-width:2px}
+.soc-frame.soc-avatar-mini .soc-avatar-initial{font-size:11px}
+.soc-frame[class*="frame-"]::before{content:"";position:absolute;inset:0;
+  border-radius:50%;animation:soc-frame-spin 6s linear infinite}
+.soc-frame[class*="frame-"] .soc-avatar{border-color:rgba(0,0,0,.55)}
+@keyframes soc-frame-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+  .soc-frame[class*="frame-"]::before{animation:none}}
+.frame-dourada::before{background:conic-gradient(#8a5a00,#ffd94d,#fff3b0,#e0a800,#8a5a00)}
+.frame-dourada{box-shadow:0 0 12px 2px rgba(255,201,40,.75)}
+.frame-neon::before{background:conic-gradient(#00e5ff,#ff2fb3,#7c4dff,#00e5ff)}
+.frame-neon{box-shadow:0 0 14px 3px rgba(0,229,255,.65),0 0 22px 4px rgba(255,47,179,.4)}
+.frame-fogo::before{background:conic-gradient(#5c0e00,#ff3d00,#ff9100,#ffd600,#ff3d00,#5c0e00);
+  animation-duration:2.6s}
+.frame-fogo{box-shadow:0 0 14px 3px rgba(255,87,34,.8)}
+.frame-gelo::before{background:conic-gradient(#b3e5fc,#ffffff,#4fc3f7,#e1f5fe,#b3e5fc);
+  animation-duration:9s}
+.frame-gelo{box-shadow:0 0 12px 3px rgba(129,212,250,.85)}
+.frame-sombra::before{background:conic-gradient(#000,#3a2a5a,#12081f,#5e35b1,#000);
+  animation-duration:8s}
+.frame-sombra{box-shadow:0 0 14px 4px rgba(40,10,80,.9)}
+.frame-natureza::before{background:conic-gradient(#1b5e20,#66bb6a,#c0ca33,#2e7d32,#1b5e20);
+  animation-duration:10s}
+.frame-natureza{box-shadow:0 0 12px 3px rgba(102,187,106,.75)}
+.frame-arcana::before{background:conic-gradient(#4a148c,#ab47bc,#ffd54f,#7b1fa2,#4a148c);
+  animation-duration:4.5s}
+.frame-arcana{box-shadow:0 0 14px 3px rgba(171,71,188,.8)}
+.soc-frames{margin-top:14px}
+.soc-frames h4,.soc-discord-box h4{margin:0 0 6px}
+.soc-frame-grid{display:flex;flex-wrap:wrap;gap:8px}
+.soc-frame-pick{display:flex;flex-direction:column;align-items:center;gap:5px;
+  padding:9px 7px;min-width:78px;font-size:13px;text-transform:none;letter-spacing:0}
+.soc-frame-pick.on{outline:3px solid var(--ink);outline-offset:1px}
+.soc-discord-box{margin-top:14px;border:3px dashed var(--ink);border-radius:10px;
+  padding:12px}
+.soc-discord-box code{overflow-wrap:anywhere}
+.soc-discord-badge{margin:6px 0 0;font-size:14px}
+.soc-msg-author .soc-frame{margin-right:2px}
 .soc-online{display:inline-block;width:11px;height:11px;border-radius:50%;
   background:var(--green);border:2px solid var(--ink);margin-left:6px;vertical-align:middle}
 .soc-user-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
@@ -1897,7 +1942,7 @@ html[data-theme="neon"] .soc-chat-row.on{background:var(--yellow-soft)}
   .soc-layout.chat-open .soc-conv-card{display:block}
   .soc-messages{max-height:46vh}
   .soc-msg{max-width:88%}
-  .soc-avatar-big{width:68px;height:68px}
+  .soc-frame.soc-avatar-big .soc-avatar{width:68px;height:68px}
 }
 @media(min-width:761px){.soc-back{display:none}}
 </style>
