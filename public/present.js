@@ -56,7 +56,9 @@
     if (document.visibilityState === 'hidden') return;
     if (!window.me && !document.getElementById('app')) return;
     var app = document.getElementById('app');
-    if (app && app.classList.contains('hidden')) return; // deslogado
+    var t20 = document.getElementById('tormentaApp');
+    if (app && app.classList.contains('hidden') &&
+        !(t20 && !t20.classList.contains('hidden'))) return; // deslogado/divisão
     try {
       var d = await api('/api/present');
       var list = (d.presentations || []).filter(function (p) { return !dismissed(p.id); });
