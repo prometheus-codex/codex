@@ -144,10 +144,19 @@
       ctx.globalAlpha = t.hidden ? 0.55 : 1;
       ctx.fillStyle = t.color;
       ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#141414'; ctx.lineWidth = 3; ctx.stroke();
-      ctx.fillStyle = '#fff';
-      ctx.font = '700 ' + clamp(rr * 0.95, 12, 44) + 'px "Comic Neue", sans-serif';
-      ctx.fillText(t.icon || (t.name || '?').trim().charAt(0).toUpperCase(), cx, cy + 1);
+      const tokenImg = t.imageId && opts.tokenImages ? opts.tokenImages[t.imageId] : null;
+      if (tokenImg && tokenImg.complete && tokenImg.naturalWidth) {
+        ctx.save();
+        ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.clip();
+        ctx.drawImage(tokenImg, cx - rr, cy - rr, rr * 2, rr * 2);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#fff';
+        ctx.font = '700 ' + clamp(rr * 0.95, 12, 44) + 'px "Comic Neue", sans-serif';
+        ctx.fillText(t.icon || (t.name || '?').trim().charAt(0).toUpperCase(), cx, cy + 1);
+      }
+      ctx.strokeStyle = '#141414'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = 1;
       // nome
       const nfs = clamp(14 * s, 10, 20);
@@ -250,6 +259,17 @@
     pendingRemote: null, lastMoveSent: 0, panel: '', panelPos: null, panelDismissed: '', sheetPos: null
   };
   let overlay, canvas, ctx, statusEl, panelEl, titleEl, sheetEl;
+  const tokenImageCache = {};
+  function ensureTokenImages() {
+    for (const t of M.tokens) {
+      if (!t.imageId || tokenImageCache[t.imageId]) continue;
+      const img = new Image();
+      img.onload = () => requestDraw();
+      img.onerror = () => { img.dataset.failed = '1'; };
+      img.src = '/api/image/' + t.imageId;
+      tokenImageCache[t.imageId] = img;
+    }
+  }
 
   function buildOverlay() {
     overlay = document.createElement('div');
@@ -345,8 +365,10 @@
     if (M.dirty || M.pings.length) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ensureTokenImages();
       renderScene(ctx, scene(), M.view, {
         isOwner: M.isOwner, selectedId: M.selectedId, measure: M.measure,
+        tokenImages: tokenImageCache,
         fogPreview: M.fogPreview, fogMode: M.fogMode, draftStroke: M.draftStroke, now
       });
       M.dirty = false;
@@ -780,7 +802,11 @@
           ${M.isOwner && (sel.monsterEn || sel.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${sel.id}')">${sel.revealed ? '🙈 Esconder ficha' : '👁 Revelar ficha'}</button>` : ''}
           ${M.isOwner ? `<button class="small ghost" onclick="mapToggleTokenFlag('locked')">${sel.locked ? 'Destravar' : 'Travar'}</button>
           <button class="small ghost" onclick="mapToggleTokenFlag('hidden')">${sel.hidden ? 'Mostrar' : 'Esconder'}</button>` : ''}
-          <button class="small ghost" onclick="mapDeleteToken()">Apagar</button></div>`;
+          <button class="small ghost" onclick="mapDeleteToken()">Apagar</button></div>
+        ${M.isOwner && sel.monsterEn ? `<div class="row" style="margin-top:8px">
+          <label class="btnlike small" style="cursor:pointer;margin:0">🖼 ${sel.imageId ? 'Trocar imagem do monstro' : 'Enviar imagem do monstro'}<input type="file" accept="image/*" class="hidden" onchange="mapMonsterImage('${sel.id}', this)"></label>
+          ${sel.imageId ? `<button class="small ghost" onclick="mapMonsterImageRemove('${sel.id}')">Remover imagem</button>` : ''}
+          <span class="muted">vale pra todos os tokens deste monstro e pro bestiário</span></div>` : ''}`;
     } else if (M.tool === 'fog') {
       html = M.isOwner
         ? `<div class="row"><button class="small${M.fogMode === 'cover' ? '' : ' ghost'}" onclick="mapSetFogMode('cover')">Cobrir</button>
@@ -992,14 +1018,52 @@
     applyPopupPos(sheetEl, 'sheetPos');
     makePopupDraggable(sheetEl, sheetEl.querySelector('.map-panel-head'), 'sheetPos');
   }
+  function tokenImageHtml(t, size) {
+    return t.imageId ? `<p style="margin:6px 0"><img src="/api/image/${esc(t.imageId)}" alt="Imagem de ${esc(t.name)}" style="width:${size || 96}px;height:${size || 96}px;object-fit:cover;border-radius:50%;border:3px solid var(--ink)"></p>` : '';
+  }
   function tokenSheetFooter(t) {
     const mine = typeof me !== 'undefined' && me && t.ownerId === me.id;
     if (!M.isOwner && !mine) return '';
     return `<div class="row" style="margin-top:10px">
       <button class="small ghost" onclick="mapEditToken('${t.id}')">✏️ Editar token</button>
       ${M.isOwner && (t.monsterEn || t.npcId) ? `<button class="small ghost" onclick="mapToggleTokenRevealed('${t.id}')">${t.revealed ? '🙈 Esconder ficha dos jogadores' : '👁 Revelar ficha pros jogadores'}</button>` : ''}
+      ${M.isOwner && t.monsterEn ? `<label class="btnlike small" style="cursor:pointer;margin:0">🖼 ${t.imageId ? 'Trocar imagem do monstro' : 'Enviar imagem do monstro'}<input type="file" accept="image/*" class="hidden" onchange="mapMonsterImage('${t.id}', this)"></label>
+      ${t.imageId ? `<button class="small ghost" onclick="mapMonsterImageRemove('${t.id}')">Remover imagem</button>` : ''}` : ''}
     </div>`;
   }
+  async function setMonsterImage(t, image) {
+    let gmToken = '';
+    try { gmToken = sessionStorage.getItem('gmToken:' + M.campaignId) || ''; } catch (e) {}
+    const r = await api('/api/gm/monster-image', {
+      campaignId: M.campaignId, monsterEn: t.monsterEn, image, gmToken });
+    for (const token of M.tokens) {
+      if (token.monsterEn === t.monsterEn) token.imageId = r.imageId || '';
+    }
+    ensureTokenImages(); renderPanel(); requestDraw();
+    if (sheetEl && !sheetEl.classList.contains('hidden')) openTokenSheet(t);
+    setStatus(r.imageId ? 'imagem do monstro atualizada 🖼' : 'imagem removida; voltou o ícone do tipo');
+    return r;
+  }
+  window.mapMonsterImage = async (id, input) => {
+    const t = M.tokens.find(x => x.id === id);
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!t || !file) return;
+    try {
+      const image = await window.compressPortrait(file);
+      await setMonsterImage(t, image);
+    } catch (e) {
+      alert(e.status === 423 ? 'Desbloqueie o Escudo do mestre pra trocar a imagem do monstro.' : e.message);
+    }
+  };
+  window.mapMonsterImageRemove = async id => {
+    const t = M.tokens.find(x => x.id === id);
+    if (!t || !confirm('Remover a imagem personalizada deste monstro? Volta o ícone do tipo.')) return;
+    try { await setMonsterImage(t, null); }
+    catch (e) {
+      alert(e.status === 423 ? 'Desbloqueie o Escudo do mestre pra remover a imagem do monstro.' : e.message);
+    }
+  };
   window.mapEditToken = id => {
     closeTokenSheet();
     M.selectedId = id; M.panel = ''; M.panelDismissed = '';
@@ -1029,6 +1093,13 @@
         '&tokenId=' + encodeURIComponent(t.id));
     } catch (e) {
       showTokenSheet(t.name, '<p class="muted">' + esc(e.message) + '</p>' + tokenSheetFooter(t));
+      return;
+    }
+    if (d.kind === 'npc-sheet' && d.character && window.SheetWindows) {
+      closeTokenSheet();
+      try { activeCampaign = M.campaignId; } catch (e) {}
+      SheetWindows.openData(d.character, { readonly: false });
+      requestDraw();
       return;
     }
     if (d.kind === 'character' && d.character && window.SheetWindows) {
@@ -1080,7 +1151,7 @@
       const actions = (st[11] || []).map(a =>
         esc(a[0]) + (a[1] != null ? ' +' + a[1] : '') + (a[2] != null ? ' CD ' + a[2] : '') +
         (a[3] ? ' · ' + esc(a[3]) : '')).join(' · ');
-      showTokenSheet(m.pt, `<p style="margin:4px 0"><span class="muted">${esc(m.tag)}</span></p>
+      showTokenSheet(m.pt, tokenImageHtml(t) + `<p style="margin:4px 0"><span class="muted">${esc(m.tag)}</span></p>
         <div class="ts-stats"><span>CA ${st[0]}</span>
         <span>PV do token ${t.hp == null ? st[1] : t.hp}/${t.hpMax == null ? st[1] : t.hpMax}</span>
         <span>${sizes[st[2]] || st[2]}</span>
@@ -1092,7 +1163,7 @@
         <div class="row"><a class="small" target="_blank" rel="noopener" href="https://5e.tools/${esc(m.path)}">Ficha completa ↗</a></div>` + tokenSheetFooter(t));
       return;
     }
-    showTokenSheet(d.name || t.name, `<div class="ts-stats">
+    showTokenSheet(d.name || t.name, tokenImageHtml(t) + `<div class="ts-stats">
       ${d.hpMax != null ? `<span>PV ${d.hp == null ? '?' : d.hp}/${d.hpMax}</span>` : ''}</div>
       <p class="muted">${M.isOwner ? 'Token livre, sem ficha ligada. Monstros do bestiário e NPCs do escudo já nascem com ficha.' : 'Sem ficha revelada pra este token.'}</p>` + tokenSheetFooter(t));
   }
