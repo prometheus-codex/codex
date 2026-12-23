@@ -811,7 +811,14 @@ function renderLibFilter() {
   const fill = (sel, idx, label, cur) => {
     if (!sel) return '';
     const vals = [...new Set(LIB.filter(e => libTab && e.cat === libTab && e.tag)
-      .map(e => (e.tag.split('·')[idx] || '').trim()))].filter(Boolean);
+      .map(e => (e.tag.split('·')[idx] || '').trim()))].filter(Boolean)
+      .sort((a, b) => { // truque < 1º < 2º...; ND 0 < 1/8 < 1/4 < 1/2 < 1...
+        const num = v => v === 'Truque' ? 0 : v.startsWith('ND ')
+          ? (v.includes('/') ? parseFloat(v.slice(3).split('/')[0]) / parseFloat(v.slice(3).split('/')[1]) : parseFloat(v.slice(3)))
+          : parseFloat(v);
+        const na = num(a), nb = num(b);
+        return (!isNaN(na) && !isNaN(nb) && na !== nb) ? na - nb : a.localeCompare(b, 'pt-BR');
+      });
     const show = libTab && vals.length > 1 && vals.length <= 40;
     sel.classList.toggle('hidden', !show);
     if (!show) return '';
