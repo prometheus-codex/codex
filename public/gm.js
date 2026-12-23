@@ -186,7 +186,8 @@
         ' · ' + esc(p.ownerName) + '</span><br><span class="muted">PV ' + p.hpCurrent + '/' + p.hpMax +
         (p.hpTemp ? ' (+' + p.hpTemp + ' temp)' : '') + ' · CA ' + p.armorClass +
         (p.conditions.length ? ' · ' + esc(p.conditions.join(', ')) : '') +
-        (p.concentration ? ' · concentrando: ' + esc(p.concentration) : '') + '</span></span></div>';
+        (p.concentration ? ' · concentrando: ' + esc(p.concentration) : '') + '</span></span>' +
+        '<button class="small" onclick="viewCampSheet(' + campId + ',' + p.id + ')">👁 Ver ficha</button></div>';
     }).join('') +
     '<div class="row"><input id="gmPartyAmt" type="number" value="1" min="0" style="width:90px" aria-label="Quantidade">' +
     '<button class="small" onclick="GmPanel.partyHp(\'damage\')">Dano em grupo</button>' +
@@ -412,7 +413,8 @@
       '<button class="small" onclick="GmPanel.newNpc()">Adicionar NPC secreto</button></div>' +
       '<p class="muted">Depois ajuste PV, CA, ataque e notas no cartão dele. Rolagem dele é secreta.</p></div>' +
       d.npcs.map(npcCard).join('') +
-      '<h3>Grupo ligado — atalhos</h3>' + partyHtml(d) +
+      '<h3>Grupo ligado — fichas e atalhos do mestre</h3>' +
+      '<p class="muted">👁 Ver ficha abre a ficha do jogador em só leitura, pra acompanhar PV e estado. Quem edita é o dono.</p>' + partyHtml(d) +
       '<h3>Iniciativa e encontro</h3>' + initiativeHtml(d) +
       '<h3>Bestiário — monstros pro mapa</h3>' + bestiaryHtml() +
       '<h3>Rolagens secretas</h3>' + secretRollsHtml(d) +
