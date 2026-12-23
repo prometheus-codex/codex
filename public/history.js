@@ -43,6 +43,27 @@
       '<br><span class="muted">' + esc(r.detail) + ' = ' + r.total + ' · ' + when + '</span></span></div>';
   }
 
+  // Reserva de espaço no fim da página: mede a altura REAL da faixa/
+  // gaveta de rolagens (celular) e da bandeja de dados e publica em
+  // variáveis CSS. O CSS usa isso pra nada ficar por cima de conteúdo
+  // nem de botão, qualquer que seja a largura/altura da tela.
+  function syncReserve() {
+    var mobile = window.innerWidth <= 1100;
+    var hh = (panel && !panel.classList.contains('hidden') && mobile)
+      ? panel.offsetHeight : 0;
+    var tray = document.getElementById('diceTray');
+    var th = (tray && !tray.classList.contains('hidden')) ? tray.offsetHeight : 0;
+    var root = document.documentElement.style;
+    root.setProperty('--history-h', hh + 'px');
+    root.setProperty('--tray-h', th + 'px');
+  }
+  window.addEventListener('resize', syncReserve);
+  if (window.ResizeObserver) {
+    var reserveObserver = new ResizeObserver(syncReserve);
+    var trayEl = document.getElementById('diceTray');
+    if (trayEl) reserveObserver.observe(trayEl);
+  }
+
   function build() {
     panel = document.createElement('aside');
     panel.id = 'rollHistory';
@@ -63,6 +84,7 @@
         '<button type="submit" id="rhSend">Enviar</button>' +
       '</form>';
     document.body.appendChild(panel);
+    if (window.ResizeObserver) reserveObserver.observe(panel);
     listEl = panel.querySelector('#rhList');
     titleEl = panel.querySelector('#rhCamp');
     latestEl = panel.querySelector('#rhLatest');
@@ -74,6 +96,7 @@
       var open = panel.classList.toggle('open');
       document.body.classList.toggle('history-open', open);
       toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      syncReserve();
     };
     panel.querySelector('#rhClear').onclick = function (ev) {
       ev.stopPropagation();
@@ -160,8 +183,8 @@
 
   function refresh(force) {
     if (!panel) build();
-    if (!loggedIn()) { panel.classList.add('hidden'); panel.classList.remove('open'); document.body.classList.remove('has-history','history-open'); return; }
-    panel.classList.remove('hidden'); document.body.classList.add('has-history');
+    if (!loggedIn()) { panel.classList.add('hidden'); panel.classList.remove('open'); document.body.classList.remove('has-history','history-open'); syncReserve(); return; }
+    panel.classList.remove('hidden'); document.body.classList.add('has-history'); syncReserve();
     if (fetching && !force) return;
     fetching = true;
     var cid = campId();
