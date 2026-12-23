@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v28';
+const CACHE_VERSION = 'codex-v29';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -32,7 +32,8 @@ const PRECACHE = [
   '/leva2.js',
   '/social.js',
   '/call.js',
-  '/leva3.js'
+  '/leva3.js',
+  '/tormenta.js'
   // libdata-*.js e class-details.js NÃO entram no precache: são
   // ~390 KB que só quem abre a Biblioteca/Escudo usa. Eles entram
   // no cache em tempo de uso (cache-first abaixo), então cada
