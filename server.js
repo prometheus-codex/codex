@@ -588,10 +588,53 @@ async function handle(req, res) {
   }
   if (p === '/api/campaigns' && req.method === 'POST') {
     if (!body.name) return send(res, 400, { error: 'Nome da campanha obrigatório.' });
-    const c = { id: state.seq++, ownerId: me.id, name: String(body.name).slice(0, 80), description: String(body.description || '').slice(0, 500), memberIds: [] };
+    // O mestre define a senha do Escudo já na criação: é ela que libera
+    // as configurações de mestre/Escudo dentro da campanha. Pode ser a
+    // mesma senha do login dele no site ou outra — e pode trocar depois
+    // nas configurações do escudo.
+    const gmPassword = String(body.gmPassword || '');
+    if (gmPassword.length < 4) return send(res, 400, { error: 'Defina a senha de mestre da campanha (pelo menos 4 caracteres). É ela que libera o Escudo do mestre.' });
+    const c = { id: state.seq++, ownerId: me.id, name: String(body.name).slice(0, 80), description: String(body.description || '').slice(0, 500), memberIds: [],
+      gmPasswordHash: hashPassword(gmPassword),
+      playerNotes: {}, sharedNote: { text: '', updatedBy: null, updatedByName: '', updatedAt: null } };
     mapServer.ensureCode(c);
     state.campaigns.push(c); saveSoon();
-    return send(res, 200, { id: c.id, code: c.code });
+    return send(res, 200, { id: c.id, code: c.code, gmPasswordSet: true });
+  }
+  // ---------- Anotações da campanha: privada + em conjunto ----------
+  // Privada: só o dono vê/edita (nem outro jogador, nem o mestre, nem o
+  // ADM — a resposta só traz a anotação de quem pediu). Em conjunto:
+  // todos da campanha veem/editam, com autor e horário da última edição.
+  if (p === '/api/campaign-notes' && req.method === 'GET') {
+    const camp = state.campaigns.find(c => c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    camp.playerNotes = camp.playerNotes || {};
+    camp.sharedNote = camp.sharedNote || { text: '', updatedBy: null, updatedByName: '', updatedAt: null };
+    const mine = camp.playerNotes[me.id] || { text: '', updatedAt: null };
+    return send(res, 200, {
+      private: { text: mine.text || '', updatedAt: mine.updatedAt || null },
+      shared: { text: camp.sharedNote.text || '',
+        updatedByName: camp.sharedNote.updatedByName || '',
+        updatedAt: camp.sharedNote.updatedAt || null } });
+  }
+  if (p === '/api/campaign-notes' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    const text = String(body.text || '').slice(0, 20000);
+    const at = new Date().toISOString();
+    camp.playerNotes = camp.playerNotes || {};
+    camp.sharedNote = camp.sharedNote || { text: '', updatedBy: null, updatedByName: '', updatedAt: null };
+    if (body.kind === 'private') {
+      camp.playerNotes[me.id] = { text, updatedAt: at };
+      saveSoon();
+      return send(res, 200, { ok: true, kind: 'private', updatedAt: at });
+    }
+    if (body.kind === 'shared') {
+      camp.sharedNote = { text, updatedBy: me.id, updatedByName: me.username, updatedAt: at };
+      saveSoon();
+      return send(res, 200, { ok: true, kind: 'shared', updatedAt: at, updatedByName: me.username });
+    }
+    return send(res, 400, { error: 'Tipo de anotação inválido.' });
   }
   if (p === '/api/campaigns/join' && req.method === 'POST') {
     const code = String(body.code || '').trim().toUpperCase();
