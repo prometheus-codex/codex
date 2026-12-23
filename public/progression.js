@@ -100,12 +100,12 @@ const PROGRESSION = (() => {
     'Artífice':{1:[['Conjuração','Magias de artífice com Inteligência; truques e magias preparadas da lista.'],['Magia de Funileiro','Truques e truques de oficina com ferramentas de funileiro.']],
       2:[['Replicar Item Mágico','Aprende planos e cria itens mágicos temporários (infusões) após descanso longo.']],
       3:[SUB],4:[ASI],5:[['Característica de subclasse','A subclasse avança (5º nível).']],
-      6:[['Mais planos','Mais itens replicáveis conhecidos e ativos.']],7:[['Lampejo de Genialidade','Some Inteligência a um teste ou resistência, reação, usos por descanso longo.']],
-      8:[ASI],9:[['Característica de subclasse','A subclasse avança (9º nível).']],10:[['Adepto de Itens Mágicos','Sintonia extra e itens comuns mais baratos/rápidos de fabricar.']],
-      11:[['Item Armazenador de Magia','Guarda uma magia num item para outro conjurar.']],12:[ASI],
-      14:[['Mestre de Itens Mágicos','Mais sintonias e ignora requisitos de classe/raça/nível de itens.']],
+      6:[['Mais planos','Mais itens replicáveis conhecidos e ativos.']],7:[['Lampejo de Genialidade','Reação: soma o modificador de Inteligência a um teste de atributo ou resistência seu ou de uma criatura a até 9 m. Usos = modificador de Inteligência por descanso longo.']],
+      8:[ASI],9:[['Característica de subclasse','A subclasse avança (9º nível).']],10:[['Adepto de Itens Mágicos','Pode sintonizar até quatro itens mágicos. Fabricar item mágico comum custa metade do ouro e um quarto do tempo.']],
+      11:[['Item Armazenador de Magia','Ao fim de um descanso longo, guarda uma magia de artífice de 1º ou 2º nível com tempo de conjuração de uma ação numa arma simples/marcial ou foco de conjuração. Quem empunha o item pode conjurar a magia usando seu modificador de Inteligência, um número de vezes igual ao dobro dele.']],12:[ASI],
+      14:[['Mestre de Itens Mágicos','Pode sintonizar até cinco itens mágicos e ignora requisitos de classe, espécie e nível para sintonizar ou usar itens mágicos.']],
       15:[['Característica de subclasse','A subclasse avança (15º nível).']],16:[ASI],
-      18:[['Mestre de Itens Mágicos (maior)','Ainda mais itens sintonizados ao mesmo tempo.']],19:[ASI],
+      18:[['Mestre de Itens Mágicos (maior)','Pode sintonizar até seis itens mágicos ao mesmo tempo.']],19:[ASI],
       20:[['Alma do Artífice','Bônus em resistências por item sintonizado e evita cair a 0 PV gastando uma infusão.']]},
     'Bárbaro':{1:[['Fúria','Ação bônus: resistência a dano físico, +dano corpo a corpo com Força, vantagem em Força; usos por descanso longo.'],['Defesa sem Armadura','Sem armadura, CA = 10 + Destreza + Constituição (escudo pode).'],['Maestria em Armas','Propriedade de maestria de 2 armas simples/marciais.']],
       2:[['Sentido de Perigo','Vantagem em resistências de Destreza contra efeitos que você vê.'],['Ataque Imprudente','Vantagem nos seus ataques com Força neste turno; ataques contra você com vantagem até o próximo turno.']],
@@ -146,7 +146,7 @@ const PROGRESSION = (() => {
       6:[['Característica de subclasse','A subclasse avança (6º nível).']],
       7:[['Golpes Abençoados','Escolha: +1d8 radiante nos ataques com arma ou +Sabedoria no dano dos truques.']],8:[ASI],
       10:[['Intervenção Divina','Conjura uma magia de clérigo de até 5º nível sem espaço nem componentes, 1×/descanso longo.']],
-      12:[ASI],14:[['Golpes Abençoados Aprimorados','O bônus dos Golpes Abençoados aumenta.']],16:[ASI],
+      12:[ASI],14:[['Golpes Abençoados Aprimorados','Ao causar dano com Golpes Abençoados, você ou um aliado a até 18 m ganha PV temporários iguais ao dobro do modificador de Sabedoria.']],16:[ASI],
       17:[['Característica de subclasse','A subclasse avança (17º nível).']],19:[ASI],
       20:[['Intervenção Divina Maior','Intervenção Divina pode ser Desejo, com recarga maior.']]},
     'Druida':{1:[['Conjuração','Magias de druida com Sabedoria; prepara da lista inteira.'],['Idioma Druídico','Fala o idioma secreto dos druidas e conhece Falar com Animais.'],['Ordem Primal','Escolha Mago (truque extra e bônus em Arcanismo/Natureza) ou Guardião (armadura média e armas marciais).']],
@@ -156,7 +156,7 @@ const PROGRESSION = (() => {
       7:[['Fúria Elemental','Escolha: +1d8 elemental nos ataques com arma ou +Sabedoria no dano dos truques.']],8:[ASI],
       10:[['Característica de subclasse','A subclasse avança (10º nível).']],12:[ASI],
       14:[['Característica de subclasse','A subclasse avança (14º nível).']],
-      15:[['Fúria Elemental Aprimorada','O bônus da Fúria Elemental aumenta.']],16:[ASI],
+      15:[['Fúria Elemental Aprimorada','Ao causar dano com Fúria Elemental, você ou um aliado a até 18 m ganha PV temporários iguais ao dobro do modificador de Sabedoria.']],16:[ASI],
       18:[['Magias de Fera','Conjura magias mesmo em Forma Selvagem.']],19:[ASI],
       20:[['Arquidruida','Forma Selvagem ilimitada e converte usos em espaços de magia.']]},
     'Feiticeiro':{1:[['Conjuração','Magias de feiticeiro com Carisma.'],['Feitiçaria Inata','Ação bônus por 1 minuto: CD das magias +1 e vantagem em ataques de magia; 2×/descanso longo.']],
@@ -212,7 +212,7 @@ const PROGRESSION = (() => {
       6:[['Característica de subclasse','A subclasse avança (6º nível).'],['Golpes Potencializados','Ataques desarmados contam como mágicos e podem causar dano de força.']],
       7:[['Evasão','Dano nenhum em resistência de Destreza bem-sucedida (metade se falhar).']],8:[ASI],
       9:[['Movimento Acrobático','Corre por paredes e sobre líquidos sem cair.']],
-      10:[['Foco Aprimorado','Rajada/Defesa/Passo ganham efeitos extras.'],['Autorrestauração','Remove Enfeitiçado/Amedrontado/Envenenado e não sofre efeitos de comida/bebida.']],
+      10:[['Foco Aprimorado','Rajada de Golpes faz três ataques desarmados; Defesa Paciente também concede PV temporários iguais a dois dados de Artes Marciais; Passo do Vento também move um aliado voluntário próximo junto com você.'],['Autorrestauração','Remove Enfeitiçado/Amedrontado/Envenenado e não sofre efeitos de comida/bebida.']],
       11:[['Característica de subclasse','A subclasse avança (11º nível).']],12:[ASI],
       13:[['Desviar Energia','Desviar Ataques funciona contra qualquer tipo de dano.']],
       14:[['Sobrevivente Disciplinado','Proficiência em todas as resistências; gasta Foco para refazer uma que falhou.']],
@@ -346,7 +346,12 @@ const PROGRESSION = (() => {
     const delta = table => countAt(table, level) - countAt(table, level - 1);
     if (level === 3) out.push({ key:'subclass', kind:'subclass', title:'Subclasse (3º nível)', count:1,
       options:(typeof SUBCLASS_INFO !== 'undefined' ? SUBCLASS_INFO.filter(([c]) => c === cls) : [])
-        .map(([, pt, en, s]) => ({ name: pt, desc: s + ' (' + en + ')' })) });
+        .map(([, pt, en, s]) => {
+          const d = typeof SUBCLASS_DETAILS !== 'undefined' ? SUBCLASS_DETAILS[cls + '|' + pt] : null;
+          const lvls = d ? Object.keys(d.features).sort((a, b) => a - b)
+            .map(l => l + 'º: ' + d.features[l].map(([n]) => n).join(', ')).join(' · ') : '';
+          return { name: pt, desc: (d ? d.overview : s) + ' (' + en + ')' + (lvls ? ' Habilidades — ' + lvls + '.' : '') };
+        }) });
     if (asiLevels(cls).includes(level)) out.push({ key:'asi' + level, kind:'asi',
       title: level === 19 ? 'Dádiva Épica ou Talento (19º nível)' : 'Talento ou Aumento de Atributo (' + level + 'º nível)', count:1, epic: level === 19 });
     const styleAt = { 'Guerreiro':1, 'Paladino':2, 'Patrulheiro':2 }[cls];
@@ -416,9 +421,16 @@ const PROGRESSION = (() => {
     c.features = c.features || '';
     const addFeature = line => { if (!c.features.includes(line)) c.features += (c.features ? '\n' : '') + line; };
     featuresForLevel(c.className, level).forEach(([name, desc]) => {
-      if (name === 'Subclasse' || name.startsWith('Aumento de Atributo')) return;
+      if (name === 'Subclasse' || name.startsWith('Característica de subclasse') || name.startsWith('Aumento de Atributo')) return;
       addFeature('Nível ' + level + ' — ' + name + ': ' + desc);
     });
+    const subName = (picks.subclass && picks.subclass[0]) || c.subclass;
+    const subDet = subName && typeof SUBCLASS_DETAILS !== 'undefined'
+      ? SUBCLASS_DETAILS[c.className + '|' + subName] : null;
+    if (subDet && subDet.features[level]) {
+      subDet.features[level].forEach(([name, desc]) =>
+        addFeature('Nível ' + level + ' — ' + subName + ': ' + name + ': ' + desc));
+    }
     if (picks.subclass && picks.subclass[0]) {
       c.subclass = picks.subclass[0];
       const info = (typeof SUBCLASS_INFO !== 'undefined' ? SUBCLASS_INFO : []).find(([cl, pt]) => cl === c.className && pt === c.subclass);
