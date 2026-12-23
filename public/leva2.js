@@ -557,7 +557,10 @@
   }
   async function pollLive() {
     var app = el('app');
-    if (!app || app.classList.contains('hidden') || document.hidden) return;
+    var t20app = document.getElementById('tormentaApp');
+    if ((!app || app.classList.contains('hidden')) &&
+        !(t20app && !t20app.classList.contains('hidden'))) return;
+    if (document.hidden) return;
     try {
       var d = await api('/api/leva2/live');
       var playing = (d.campaigns || []).filter(function (c) { return c.music && c.music.playing; });
