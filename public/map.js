@@ -135,6 +135,53 @@
   function conditionIcons(conditions) {
     return (conditions || []).filter(c => CONDITION_ICONS[c]).map(c => CONDITION_ICONS[c]);
   }
+  // Parede bloqueia visão? (porta fechada sim, aberta/janela não)
+  function wallBlocksVision(w) {
+    return !!w && (w.kind === 'wall' || (w.kind === 'door' && !w.open));
+  }
+  // Polígono de visão simplificado (mesma regra do servidor): raios em
+  // leque + cantos das paredes, parando na parede ou no raio de visão.
+  function visibilityPolygon(x, y, radius, walls) {
+    const blockers = (walls || []).filter(wallBlocksVision);
+    const angles = [];
+    for (let i = 0; i < 72; i++) angles.push(i / 72 * Math.PI * 2);
+    for (const w of blockers) {
+      for (const pt of [[w.x1, w.y1], [w.x2, w.y2]]) {
+        if (Math.hypot(pt[0] - x, pt[1] - y) > radius * 1.5) continue;
+        const a = Math.atan2(pt[1] - y, pt[0] - x);
+        angles.push(a - 0.0015, a, a + 0.0015);
+      }
+    }
+    angles.sort((a, b) => a - b);
+    return angles.map(a => {
+      const dx = Math.cos(a), dy = Math.sin(a);
+      let best = radius;
+      for (const w of blockers) {
+        const ex = w.x2 - w.x1, ey = w.y2 - w.y1;
+        const den = dx * ey - dy * ex;
+        if (!den) continue;
+        const t = ((w.x1 - x) * ey - (w.y1 - y) * ex) / den;
+        const u = ((w.x1 - x) * dy - (w.y1 - y) * dx) / den;
+        if (t > 0 && t < best && u >= 0 && u <= 1) best = t;
+      }
+      return [x + dx * best, y + dy * best];
+    });
+  }
+  // Assistente de grade (cliente): imagem + colunas/linhas -> célula.
+  function alignGrid(imageW, imageH, cols, rows) {
+    const c = Math.max(1, Math.round(+cols || 1));
+    const r = Math.max(1, Math.round(+rows || 1));
+    const cell = Math.round(((imageW / c + imageH / r) / 2) * 10) / 10;
+    return { cell: clamp(cell || 70, 24, 200), offsetX: 0, offsetY: 0, cols: c, rows: r };
+  }
+  function gridFromPoints(p1, p2, squaresX, squaresY) {
+    const sx = Math.max(1, +squaresX || 1), sy = Math.max(1, +squaresY || sx);
+    const cellX = Math.abs(p2.x - p1.x) / sx, cellY = Math.abs(p2.y - p1.y) / sy;
+    const cell = clamp(Math.round(((cellX || cellY) + (cellY || cellX)) / 2 * 10) / 10 || 70, 24, 200);
+    const mod = v => ((v % cell) + cell) % cell;
+    return { cell, offsetX: Math.round(mod(p1.x) * 10) / 10,
+      offsetY: Math.round(mod(p1.y) * 10) / 10 };
+  }
 
   // ---------- iluminação dinâmica + dano (helpers puros) ----------
   // Tipos de dano em português minúsculo (contrato com o servidor).
@@ -229,15 +276,37 @@
     ctx.strokeStyle = theme.border; ctx.lineWidth = 3;
     ctx.strokeRect(sx(0), sy(0), boardW * s, boardH * s);
 
-    // Grade (só linhas visíveis)
+    // Grade (só o visível), com offset do alinhamento e forma hexágono
     if (scene.grid.on && cell * s >= 8) {
       ctx.strokeStyle = img ? theme.gridImg : theme.grid;
       ctx.lineWidth = 1;
+      const ox = ((scene.grid.offsetX || 0) % cell + cell) % cell;
+      const oy = ((scene.grid.offsetY || 0) % cell + cell) % cell;
       ctx.beginPath();
-      const gx0 = Math.max(0, Math.floor(view.x / cell) * cell);
-      const gy0 = Math.max(0, Math.floor(view.y / cell) * cell);
-      for (let x = gx0; x <= Math.min(boardW, viewX2); x += cell) { ctx.moveTo(sx(x), sy(Math.max(0, view.y))); ctx.lineTo(sx(x), sy(Math.min(boardH, viewY2))); }
-      for (let y = gy0; y <= Math.min(boardH, viewY2); y += cell) { ctx.moveTo(sx(Math.max(0, view.x)), sy(y)); ctx.lineTo(sx(Math.min(boardW, viewX2)), sy(y)); }
+      if (scene.grid.shape === 'hex') {
+        // Hexágonos de topo chato, raio = meia célula, só os visíveis.
+        const R = cell / 2, wStep = R * 1.5, hStep = Math.sqrt(3) * R;
+        const col0 = Math.max(0, Math.floor((view.x - ox) / wStep) - 1);
+        const col1 = Math.min(Math.ceil(boardW / wStep) + 1, Math.ceil((viewX2 - ox) / wStep) + 1);
+        const row0 = Math.max(0, Math.floor((view.y - oy) / hStep) - 1);
+        const row1 = Math.min(Math.ceil(boardH / hStep) + 1, Math.ceil((viewY2 - oy) / hStep) + 1);
+        for (let col = col0; col <= col1; col++) {
+          for (let row = row0; row <= row1; row++) {
+            const cx = ox + col * wStep, cy = oy + row * hStep + (col % 2 ? hStep / 2 : 0);
+            for (let k = 0; k < 6; k++) {
+              const a = Math.PI / 3 * k;
+              const px = sx(cx + R * Math.cos(a)), py = sy(cy + R * Math.sin(a));
+              if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+            }
+            ctx.closePath();
+          }
+        }
+      } else {
+        const gx0 = ox + Math.floor((Math.max(0, view.x) - ox) / cell) * cell;
+        const gy0 = oy + Math.floor((Math.max(0, view.y) - oy) / cell) * cell;
+        for (let x = gx0; x <= Math.min(boardW, viewX2); x += cell) { ctx.moveTo(sx(x), sy(Math.max(0, view.y))); ctx.lineTo(sx(x), sy(Math.min(boardH, viewY2))); }
+        for (let y = gy0; y <= Math.min(boardH, viewY2); y += cell) { ctx.moveTo(sx(Math.max(0, view.x)), sy(y)); ctx.lineTo(sx(Math.min(boardW, viewX2)), sy(y)); }
+      }
       ctx.stroke();
     }
 
@@ -407,6 +476,14 @@
         ctx.fillStyle = theme.accent; ctx.font = '700 11px sans-serif';
         ctx.fillText(t.locked ? '🔒' : '👁', cx + rr * 0.78, cy - rr * 0.78);
       }
+      const roundsLeft = Object.values(t.conditionRounds || {})
+        .filter(n => n > 0);
+      if (roundsLeft.length) {
+        ctx.fillStyle = '#141414';
+        ctx.beginPath(); ctx.arc(cx - rr * 0.78, cy - rr * 0.78, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = theme.accent; ctx.font = '700 10px sans-serif';
+        ctx.fillText('⏳' + Math.min.apply(null, roundsLeft), cx - rr * 0.78, cy - rr * 0.78);
+      }
     }
 
     // Névoa por cima dos tokens (jogador: opaca; mestre: translúcida)
@@ -426,6 +503,85 @@
       ctx.fillRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
       ctx.strokeStyle = theme.accent; ctx.lineWidth = 2;
       ctx.strokeRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
+    }
+
+    // Telhado/copa: cobre o que está embaixo (mestre vê translúcido;
+    // jogador com token dentro nem recebe o retângulo do servidor).
+    for (const r of scene.roofs || []) {
+      if (r.x + r.w < view.x || r.x > viewX2 || r.y + r.h < view.y || r.y > viewY2) continue;
+      ctx.globalAlpha = opts.isOwner ? 0.45 : 0.97;
+      ctx.fillStyle = r.color || '#5b3a1e';
+      ctx.fillRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = theme.border; ctx.lineWidth = 2;
+      if (opts.isOwner) ctx.setLineDash([7, 5]);
+      ctx.strokeRect(sx(r.x), sy(r.y), r.w * s, r.h * s);
+      ctx.setLineDash([]);
+      if (r.label) {
+        ctx.fillStyle = '#fff'; ctx.font = '700 ' + clamp(15 * s, 11, 20) + 'px "Comic Neue", sans-serif';
+        ctx.fillText('🏠 ' + r.label, sx(r.x + r.w / 2), sy(r.y + r.h / 2));
+      }
+    }
+    if (opts.wallDraft) {
+      const d = opts.wallDraft;
+      ctx.strokeStyle = theme.accent; ctx.lineWidth = 5; ctx.setLineDash([8, 5]);
+      ctx.beginPath(); ctx.moveTo(sx(d.x1), sy(d.y1)); ctx.lineTo(sx(d.x2), sy(d.y2)); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // Paredes/portas/janelas
+    for (const w of scene.walls || []) {
+      if (!inView((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2,
+        Math.hypot(w.x2 - w.x1, w.y2 - w.y1) / 2 + cell)) continue;
+      const isDoor = w.kind === 'door', isWindow = w.kind === 'window';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = w.secret ? '#7b2cbf' : isWindow ? '#4cc9f0'
+        : isDoor ? (w.open ? '#2a9d3f' : '#b5651d') : '#141414';
+      ctx.lineWidth = clamp(cell * 0.14 * s, 3, 10);
+      ctx.setLineDash(w.secret ? [7, 5] : isWindow ? [3, 6] : []);
+      ctx.beginPath(); ctx.moveTo(sx(w.x1), sy(w.y1));
+      if (isDoor && w.open) {
+        // Porta aberta: folha girada a partir da dobradiça (x1,y1).
+        const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+        const a = Math.atan2(w.y2 - w.y1, w.x2 - w.x1) + Math.PI / 2.4;
+        ctx.lineTo(sx(w.x1 + Math.cos(a) * len), sy(w.y1 + Math.sin(a) * len));
+      } else ctx.lineTo(sx(w.x2), sy(w.y2));
+      ctx.stroke(); ctx.setLineDash([]);
+      if (isDoor) {
+        const mx = sx((w.x1 + w.x2) / 2), my = sy((w.y1 + w.y2) / 2);
+        ctx.fillStyle = theme.labelBg;
+        ctx.beginPath(); ctx.arc(mx, my, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = theme.border; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = theme.labelInk; ctx.font = '700 12px sans-serif';
+        ctx.fillText(w.open ? '🚪' : '🔒', mx, my + 1);
+      }
+    }
+    // Pins (oculto só chega pro mestre; marca 🔒 pra ele lembrar)
+    for (const p of scene.pins || []) {
+      if (!inView(p.x, p.y, cell)) continue;
+      const cx = sx(p.x), cy = sy(p.y);
+      const selected = opts.selectedPinId === p.id;
+      ctx.fillStyle = p.color || '#d62828';
+      ctx.beginPath(); ctx.arc(cx, cy - 14, selected ? 16 : 13, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy - 6); ctx.lineTo(cx + 8, cy - 6); ctx.lineTo(cx, cy + 8);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = selected ? theme.accent : '#141414'; ctx.lineWidth = selected ? 3.5 : 2;
+      ctx.beginPath(); ctx.arc(cx, cy - 14, selected ? 16 : 13, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = '13px sans-serif';
+      ctx.fillText(p.icon || '📌', cx, cy - 13);
+      if (p.hidden) {
+        ctx.fillStyle = '#141414'; ctx.font = '700 11px sans-serif';
+        ctx.fillText('🔒', cx + 14, cy - 24);
+      }
+      if (s >= 0.45 && p.title) {
+        ctx.font = '700 12px "Comic Neue", sans-serif';
+        const tw = ctx.measureText(p.title).width + 10;
+        ctx.fillStyle = theme.labelBg;
+        ctx.fillRect(cx - tw / 2, cy + 10, tw, 18);
+        ctx.strokeStyle = theme.border; ctx.lineWidth = 1.5;
+        ctx.strokeRect(cx - tw / 2, cy + 10, tw, 18);
+        ctx.fillStyle = theme.labelInk; ctx.fillText(p.title, cx, cy + 19);
+      }
     }
 
     // Iluminação dinâmica: escurece tudo fora da união visão+ luz.
@@ -448,16 +604,38 @@
       const steps = opts.isOwner
         ? [[0.6, 0.10], [0.3, 0.20], [0, 0.34]]
         : [[0.6, 0.32], [0.3, 0.58], [0, 0.94]];
+      // Com paredes, a visão vira polígono (raios até as paredes);
+      // luz continua círculo. Sem paredes, círculo como antes.
+      const hasWalls = (scene.walls || []).some(wallBlocksVision);
+      const polys = hasWalls ? circles.filter(c => c.kind === 'vision')
+        .map(c => visibilityPolygon(c.x, c.y, c.r, scene.walls)) : [];
+      const lightCirclesOnly = hasWalls
+        ? circles.filter(c => c.kind === 'light') : circles;
       for (const [pad, alpha] of steps) {
         ctx.beginPath();
         ctx.rect(0, 0, W, H);
-        for (const c of circles) {
+        for (const c of lightCirclesOnly) {
           const r = (c.r + pad * cell) * s;
           ctx.moveTo(sx(c.x) + r, sy(c.y));
           ctx.arc(sx(c.x), sy(c.y), r, 0, Math.PI * 2);
         }
+        for (const poly of polys) {
+          poly.forEach((pt, i) => i ? ctx.lineTo(sx(pt[0]), sy(pt[1]))
+            : ctx.moveTo(sx(pt[0]), sy(pt[1])));
+          ctx.closePath();
+        }
         ctx.fillStyle = 'rgba(' + (theme.dark || '10,10,30') + ',' + alpha + ')';
         ctx.fill('evenodd');
+      }
+      // Área já explorada (lembrada): véu claro sobre a escuridão.
+      if (!opts.isOwner && (scene.explored || []).length) {
+        ctx.fillStyle = 'rgba(255,240,200,.16)';
+        for (const key of scene.explored) {
+          const parts = key.split(',');
+          const ex = +parts[0] * cell, ey = +parts[1] * cell;
+          if (ex + cell < view.x || ex > viewX2 || ey + cell < view.y || ey > viewY2) continue;
+          ctx.fillRect(sx(ex), sy(ey), cell * s, cell * s);
+        }
       }
       // Contorno tracejado discreto: ajuda a ajustar visão/luz.
       ctx.save();
@@ -532,6 +710,53 @@
       }
     }
 
+    // Clima do canal (visual): partículas determinísticas pelo relógio,
+    // teto baixo pra não pesar no celular. Imagem animada (gif/webp)
+    // já anima sozinha no drawImage acima.
+    if (scene.weather) {
+      const tNow = (opts.now || Date.now()) / 1000;
+      const N = 80;
+      const rnd = i => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+      ctx.save();
+      if (scene.weather === 'chuva') {
+        ctx.strokeStyle = 'rgba(120,180,255,.55)'; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 0; i < N; i++) {
+          const x = ((rnd(i) + tNow * 0.06) % 1) * W;
+          const y = ((rnd(i + 99) + tNow * 0.55) % 1) * H;
+          ctx.moveTo(x, y); ctx.lineTo(x - 4, y + 14);
+        }
+        ctx.stroke();
+      } else if (scene.weather === 'neve' || scene.weather === 'brasas' ||
+          scene.weather === 'vagalumes') {
+        for (let i = 0; i < N; i++) {
+          const fall = scene.weather === 'neve' ? 0.05 : -0.03;
+          const x = ((rnd(i) + Math.sin(tNow * 0.7 + i) * 0.012 + 1) % 1) * W;
+          const y = (((rnd(i + 99) + tNow * fall) % 1) + 1) % 1 * H;
+          const blink = scene.weather === 'vagalumes'
+            ? 0.25 + 0.75 * Math.abs(Math.sin(tNow * 1.6 + i * 2.1)) : 0.85;
+          ctx.globalAlpha = blink;
+          ctx.fillStyle = scene.weather === 'neve' ? '#ffffff'
+            : scene.weather === 'brasas' ? '#ff9f43' : '#d8f26e';
+          ctx.beginPath();
+          ctx.arc(x, y, scene.weather === 'neve' ? 2.4 : 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (scene.weather === 'nevoa') {
+        for (let i = 0; i < 7; i++) {
+          const y = ((rnd(i + 7) + tNow * 0.008) % 1) * H;
+          const x = ((rnd(i + 31) + tNow * 0.015) % 1.4 - 0.2) * W;
+          const g = ctx.createRadialGradient(x, y, 0, x, y, W * 0.32);
+          g.addColorStop(0, 'rgba(220,228,240,.20)');
+          g.addColorStop(1, 'rgba(220,228,240,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
     // Pings (anel expandindo, somem em ~3s)
     const now = opts.now || Date.now();
     for (const p of scene.pings) {
@@ -552,7 +777,8 @@
 
   const api_ = { clamp, planCompression, simplifyPoints, subtractRect, measureInfo, measurePathInfo, strokeBBox, renderScene,
     TEMPLATE_DEFS, CONDITION_ICONS, templateLabel, pointInTemplate, templateHandlePos, conditionIcons,
-    DAMAGE_TYPES, parseDamageTypes, lightCircles };
+    DAMAGE_TYPES, parseDamageTypes, lightCircles,
+    wallBlocksVision, visibilityPolygon, alignGrid, gridFromPoints };
   if (typeof module !== 'undefined' && module.exports) module.exports = api_;
   if (typeof document === 'undefined') return;
   window.CodexMap = api_;
@@ -565,7 +791,13 @@
     channelId: null, channelName: '', channels: [], activeChannelId: null,
     channelsVersion: 0, following: true, queueChannelId: null,
     ai: { style: 'masmorra', description: '', busy: false, preview: null, error: '' },
-    grid: { cell: 70, on: true }, tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [], targets: [],
+    grid: { cell: 70, on: true, offsetX: 0, offsetY: 0, shape: 'square' },
+    tokens: [], fog: [], strokes: [], texts: [], pings: [], templates: [], targets: [],
+    pins: [], walls: [], roofs: [], weather: '', explored: [], turn: null,
+    selectedPinId: null, wallKind: 'wall', wallSecret: false, roofMode: false,
+    wallDraft: null, alignPick: null, condRounds: 0,
+    mass: { dc: 15, attr: 'dex', damage: '8d6', damageType: 'fogo',
+      onSuccess: 'half', label: '', busy: false, result: null, error: '' },
     image: null, imageEl: null, characters: [],
     view: { x: 0, y: 0, scale: 1, w: 300, h: 300 },
     tool: 'token', color: COLORS[1], fogMode: 'cover', snap: true,
@@ -670,7 +902,15 @@
         <button data-tool="target"><span>🎯</span>Alvo</button>
         <button data-tool="ping"><span>📍</span>Ponteiro</button>
         <button data-tool="text"><span>💬</span>Texto</button>
-      </div>`;
+        <button data-tool="pin"><span>📌</span>Pin</button>
+        <button data-tool="wall"><span>🧱</span>Parede</button>
+      </div>
+      <div id="mapTurnBanner" role="status" aria-live="polite" class="hidden"
+        style="position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:30;
+        max-width:92%;padding:7px 14px;border:3px solid var(--ink);border-radius:999px;
+        background:var(--yellow-soft,#fff3bf);color:var(--ink);font-weight:700;
+        font-size:14px;text-align:center;box-shadow:2px 2px 0 var(--ink);
+        pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>`;
     document.body.appendChild(overlay);
     canvas = overlay.querySelector('#mapCanvas');
     ctx = canvas.getContext('2d');
@@ -772,6 +1012,8 @@
     return {
       grid: M.grid, tokens: M.tokens, fog: M.fog, strokes: M.strokes,
       texts: M.texts, pings: M.pings, templates: M.templates, targets: M.targets,
+      pins: M.pins, walls: M.walls, roofs: M.roofs, weather: M.weather,
+      explored: M.explored,
       dynamicLight: M.dynamicLight,
       image: M.image ? { w: M.image.w, h: M.image.h, el: M.imageEl } : null
     };
@@ -793,12 +1035,13 @@
     if (!M.open) return;
     const now = Date.now();
     M.pings = M.pings.filter(p => now - p.at < 3200);
-    if (M.dirty || M.pings.length) {
+    if (M.dirty || M.pings.length || M.weather) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ensureTokenImages();
       renderScene(ctx, scene(), M.view, {
         isOwner: M.isOwner, selectedId: M.selectedId, selectedTemplateId: M.selectedTemplateId,
+        selectedPinId: M.selectedPinId, wallDraft: M.wallDraft,
         dynamicLight: M.dynamicLight, myUserId: myId(), myCharIds: myCharIds(),
         measure: M.measure,
         tokenImages: tokenImageCache,
@@ -806,7 +1049,8 @@
       });
       M.dirty = false;
     }
-    if (M.pings.length) M.raf = requestAnimationFrame(frame); // anima só o ping
+    // Anima só ping/clima; parado, não redesenha (celular agradece).
+    if (M.pings.length || M.weather) M.raf = requestAnimationFrame(frame);
   }
   function resizeCanvas() {
     const r = canvas.getBoundingClientRect();
@@ -841,10 +1085,47 @@
   function snapPos(p, size) {
     if (!M.snap) return p;
     const cell = M.grid.cell, off = (size % 2 === 0) ? 0 : cell / 2;
+    const ox = M.grid.offsetX || 0, oy = M.grid.offsetY || 0;
     return {
-      x: Math.round((p.x - off) / cell) * cell + off,
-      y: Math.round((p.y - off) / cell) * cell + off
+      x: Math.round((p.x - ox - off) / cell) * cell + ox + off,
+      y: Math.round((p.y - oy - off) / cell) * cell + oy + off
     };
+  }
+  function pinAt(w) {
+    for (let i = M.pins.length - 1; i >= 0; i--) {
+      const p = M.pins[i];
+      if (Math.hypot(w.x - p.x, w.y - (p.y - 14 / M.view.scale)) <= 30 / M.view.scale) return p;
+    }
+    return null;
+  }
+  function doorAt(w) {
+    for (let i = M.walls.length - 1; i >= 0; i--) {
+      const wall = M.walls[i];
+      if (wall.kind !== 'door') continue;
+      const mx = (wall.x1 + wall.x2) / 2, my = (wall.y1 + wall.y2) / 2;
+      if (Math.hypot(w.x - mx, w.y - my) <= 32 / M.view.scale) return wall;
+    }
+    return null;
+  }
+  // Banner de turno + aviso "sua vez" (a partir da iniciativa postada).
+  let lastTurnSeq = null;
+  function updateTurnBanner(turn) {
+    M.turn = turn || null;
+    const el = overlay && overlay.querySelector('#mapTurnBanner');
+    if (!el) return;
+    if (!turn || !turn.current) { el.classList.add('hidden'); el.textContent = ''; return; }
+    const mine = turn.current.charId != null &&
+      myCharIds().map(String).includes(String(turn.current.charId));
+    el.textContent = (mine ? '⭐ SUA VEZ, ' : '⚔ Vez de ') + turn.current.name +
+      ' · rodada ' + turn.round +
+      (turn.next ? ' · próximo: ' + turn.next.name : '');
+    el.style.background = mine ? '#ffe066' : '';
+    el.classList.remove('hidden');
+    if (mine && turn.seq !== lastTurnSeq) {
+      setStatus('⭐ sua vez! (' + turn.current.name + ', rodada ' + turn.round + ')');
+      if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) {} }
+    }
+    lastTurnSeq = turn.seq;
   }
   function tokenAt(w) {
     for (let i = M.tokens.length - 1; i >= 0; i--) {
@@ -946,6 +1227,7 @@
           chanId !== M.channelId) return;
       if (d.unchanged) {
         updateChannels(d);
+        updateTurnBanner(d.turn);
         if (!M.queue.length) setStatus('sincronizado');
         maybeFollowMaster(d);
         return;
@@ -1006,6 +1288,9 @@
     updateChannels(d);
     M.grid = d.grid; M.tokens = d.tokens; M.fog = d.fog;
     M.strokes = d.strokes; M.texts = d.texts; M.templates = d.templates || []; M.targets = d.targets || [];
+    M.pins = d.pins || []; M.walls = d.walls || []; M.roofs = d.roofs || [];
+    M.weather = d.weather || ''; M.explored = d.explored || [];
+    updateTurnBanner(d.turn);
     const known = new Set(M.pings.map(p => p.id));
     for (const p of d.pings || []) if (!known.has(p.id)) { p.at = Date.now(); M.pings.push(p); } // anima a partir da chegada (polling atrasa)
     if (d.characters) M.characters = d.characters;
@@ -1048,7 +1333,9 @@
     M.selectedId = null; M.selectedTemplateId = null;
     M.channelId = null; M.channelName = ''; M.channels = []; M.activeChannelId = null;
     M.channelsVersion = 0; M.following = true; M.ai.preview = null; M.ai.error = ''; M.ai.busy = false;
-    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = []; M.image = null; M.imageEl = null;
+    M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = [];
+    M.pins = []; M.walls = []; M.roofs = []; M.weather = ''; M.explored = []; M.selectedPinId = null; M.wallDraft = null; M.image = null; M.imageEl = null;
+    updateTurnBanner(null);
     M.dynamicLight = false; M.atk.result = null; M.atk.error = ''; M.atk.busy = false;
     titleEl.textContent = 'Mapa · ' + M.campaignName;
     setMapTop(false); // entra no mapa limpo: gaveta de cima recolhida
@@ -1124,6 +1411,7 @@
     M.channelId = channelId;
     M.version = 0; M.imageVersion = -1; M.selectedId = null; M.selectedTemplateId = null; M.panel = '';
     M.tokens = []; M.fog = []; M.strokes = []; M.texts = []; M.pings = []; M.templates = []; M.targets = [];
+    M.pins = []; M.walls = []; M.roofs = []; M.weather = ''; M.explored = []; M.selectedPinId = null; M.wallDraft = null;
     M.image = null; M.imageEl = null; M.ai.preview = null; M.ai.error = '';
     M.dynamicLight = false; M.atk.result = null; M.atk.error = '';
     setStatus('carregando canal…');
@@ -1296,11 +1584,20 @@
     const active = t.conditions || [];
     const editable = canEditConditions(t);
     const desc = (typeof RULES !== 'undefined' && RULES.CONDITIONS) || {};
+    const rounds = t.conditionRounds || {};
     const chips = Object.keys(CONDITION_ICONS).map(name =>
       `<button class="small${active.includes(name) ? '' : ' ghost'}" ${editable ? '' : 'disabled'}
-        title="${esc(desc[name] || name)}" onclick="mapToggleCondition('${name}')">${CONDITION_ICONS[name]} ${name}</button>`).join('');
+        title="${esc(desc[name] || name)}" onclick="mapToggleCondition('${name}')">${CONDITION_ICONS[name]} ${name}${rounds[name] ? ' ⏳' + rounds[name] : ''}</button>`).join('');
     return `<div style="margin-top:8px"><span class="muted">Condições${editable ? '' : ' (só o mestre ou o dono do token marca)'}</span>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${chips}</div></div>`;
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${chips}</div>
+      ${editable ? `<div class="row" style="margin-top:6px;flex-wrap:wrap">
+        <label style="margin:0">Duração ao aplicar
+          <input type="number" min="0" max="100" value="${M.condRounds || 0}" style="width:64px"
+            onchange="mapCondRounds(this.value)"> rodadas (0 = até tirar na mão)</label>
+        ${M.isOwner ? '<button class="small ghost" onclick="mapConditionsTick()">⏭ Avançar 1 rodada (condições)</button>' : ''}
+      </div>
+      <p class="muted" style="margin:4px 0 0">Com duração, a condição expira sozinha quando a rodada
+        da iniciativa vira (ou no botão acima).</p>` : ''}</div>`;
   }
   // ---------- visão/luz/defesa + ataque mirado (painel do token) ----------
   function isMyToken(t) {
@@ -1437,6 +1734,54 @@
       ${attackResultHtml()}
     </div>`;
   }
+  // Resistência em massa na área do modelo selecionado (só mestre):
+  // servidor rola cada token contra a CD e aplica metade/inteiro.
+  function massSaveHtml(tpl) {
+    const inside = M.tokens.filter(t => pointInTemplate(tpl, t.x, t.y, M.grid.cell));
+    const m = M.mass;
+    const attrs = [['str', 'FOR'], ['dex', 'DES'], ['con', 'CON'],
+      ['int', 'INT'], ['wis', 'SAB'], ['cha', 'CAR']];
+    let result = '';
+    if (m.error) result = `<p style="margin:8px 0 0"><b>⚠ ${esc(m.error)}</b></p>`;
+    else if (m.result) {
+      result = `<div role="status" style="margin-top:8px;border:3px solid var(--ink);
+        border-radius:8px;background:var(--yellow-soft);color:var(--ink);padding:8px 10px">
+        <b>${esc(m.result.label)}</b> · CD ${m.result.dc} ${esc(m.result.attr.toUpperCase())}
+        · dano rolado <b>${m.result.damageRolled}</b> (${esc(m.result.damageDetail)})<br>` +
+        m.result.rows.map(r => `${r.success ? '✅' : '❌'} <b>${esc(r.name)}</b>
+          d20 [${r.die}]${r.bonus >= 0 ? '+' : ''}${r.bonus} = ${r.total} ·
+          dano <b>${r.damage}</b>${r.mitigation ? ' (' + esc(r.mitigation) + ')' : ''}
+          ${r.hp != null ? '· PV ' + r.hp + (r.hpMax != null ? '/' + r.hpMax : '') : ''}`)
+          .join('<br>') + '</div>';
+    }
+    return `<div style="margin-top:10px;border-top:2px dashed var(--ink);padding-top:8px">
+      <div class="map-panel-title">💥 Resistência em massa nesta área</div>
+      <p class="muted" style="margin:0">${inside.length} token(s) dentro:
+        ${inside.length ? inside.map(t => esc(t.name)).join(', ') : 'nenhum — mova o modelo sobre os tokens'}.</p>
+      <div class="row" style="margin-top:6px;flex-wrap:wrap">
+        <label style="margin:0;flex:1;min-width:120px">Nome
+          <input value="${esc(m.label)}" placeholder="ex.: Bola de Fogo" style="width:100%"
+            oninput="mapMassField('label',this.value)"></label>
+        <label style="margin:0">CD <input type="number" min="1" max="40" value="${m.dc}"
+          style="width:64px" oninput="mapMassField('dc',this.value)"></label>
+        <label style="margin:0">Atributo <select onchange="mapMassField('attr',this.value)">
+          ${attrs.map(([v, l]) => `<option value="${v}" ${m.attr === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select></label>
+        <label style="margin:0">Dano <input value="${esc(m.damage)}" placeholder="8d6"
+          style="width:76px" oninput="mapMassField('damage',this.value)"></label>
+        <label style="margin:0">Tipo <input value="${esc(m.damageType)}" placeholder="fogo"
+          list="mtDamageTypes" style="width:90px" oninput="mapMassField('damageType',this.value)"></label>
+        <label style="margin:0">No sucesso <select onchange="mapMassField('onSuccess',this.value)">
+          <option value="half" ${m.onSuccess === 'half' ? 'selected' : ''}>metade</option>
+          <option value="none" ${m.onSuccess === 'none' ? 'selected' : ''}>nada</option>
+          </select></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="small" onclick="mapMassSave()" ${m.busy || !inside.length ? 'disabled' : ''}>
+          ${m.busy ? 'Rolando…' : '🎲 Rolar resistência de todos'}</button>
+        <span class="muted">bônus da ficha/token; PV aplicado na hora</span>
+      </div>${result}</div>`;
+  }
   function templateAt(w) {
     for (let i = M.templates.length - 1; i >= 0; i--) {
       if (pointInTemplate(M.templates[i], w, M.grid.cell, 12 / M.view.scale)) return M.templates[i];
@@ -1517,6 +1862,34 @@
                 ? 'ligada — você enxerga na visão do seu token e nas luzes do mapa'
                 : 'desligada'} (quem liga é o mestre).</span>`}
         </div>
+        ${M.isOwner ? `<div class="row" style="margin-top:8px;flex-wrap:wrap">
+          <label style="margin:0">Forma <select onchange="mapGridShape(this.value)">
+            <option value="square" ${M.grid.shape !== 'hex' ? 'selected' : ''}>Quadrada</option>
+            <option value="hex" ${M.grid.shape === 'hex' ? 'selected' : ''}>Hexagonal</option></select></label>
+          <label style="margin:0">Clima <select onchange="mapWeather(this.value)">
+            ${[['', 'Nenhum'], ['chuva', '🌧 Chuva'], ['neve', '❄️ Neve'],
+              ['nevoa', '🌫 Névoa'], ['brasas', '🔥 Brasas'], ['vagalumes', '✨ Vagalumes']]
+              .map(([v, l]) => `<option value="${v}" ${M.weather === v ? 'selected' : ''}>${l}</option>`).join('')}
+            </select></label>
+          <label style="margin:0">Offset X <input id="mgOffX" type="number" value="${M.grid.offsetX || 0}" style="width:64px"></label>
+          <label style="margin:0">Y <input id="mgOffY" type="number" value="${M.grid.offsetY || 0}" style="width:64px"></label>
+          <button class="small ghost" onclick="mapGridOffset()">Aplicar offset</button>
+        </div>
+        <div style="margin-top:8px;border-top:2px dashed var(--ink);padding-top:8px">
+          <div class="map-panel-title">🎯 Alinhar grade à imagem</div>
+          <div class="row" style="flex-wrap:wrap">
+            <label style="margin:0">Colunas <input id="mgCols" type="number" min="1" max="500" value="30" style="width:70px"></label>
+            <label style="margin:0">Linhas <input id="mgRows" type="number" min="1" max="500" value="20" style="width:70px"></label>
+            <button class="small" onclick="mapAlignGrid()" ${M.image ? '' : 'disabled'}>Alinhar pela imagem</button>
+          </div>
+          <div class="row" style="margin-top:6px;flex-wrap:wrap">
+            <label style="margin:0">Quadrados entre 2 pontos
+              <input id="mgAlignSquares" type="number" min="1" max="500" value="10" style="width:70px"></label>
+            <button class="small ghost" onclick="mapAlignPick()">${M.alignPick ? 'Toque no 2º ponto…' : '📍 Marcar 2 pontos no mapa'}</button>
+          </div>
+          <p class="muted" style="margin:6px 0 0">Informe quantos quadrados a imagem tem, ou toque em dois
+            cantos conhecidos da grade desenhada na imagem. Célula e offset são calculados e salvos.</p>
+        </div>` : ''}
         ${M.isOwner ? `<div class="row" style="margin-top:8px">
           <label class="btnlike" style="cursor:pointer;margin:0">🖼 ${M.image ? 'Trocar' : 'Importar'} imagem do mapa<input id="mgFile" type="file" accept="image/*" class="hidden"></label>
           ${M.image ? '<button class="small ghost" onclick="mapRemoveImage()">Remover imagem</button>' : ''}
@@ -1559,6 +1932,7 @@
           <button class="small ghost" onclick="mapTplClear(false)">Apagar meus modelos</button>
           ${M.isOwner ? '<button class="small ghost" onclick="mapTplClear(true)">Apagar todos</button>' : ''}
         </div>
+        ${M.isOwner && tpl ? massSaveHtml(tpl) : ''}
         <p class="muted" style="margin:6px 0 0">${tpl
           ? (editable ? 'Arraste o modelo pra mover' + (cur.kind === 'sphere' || cur.kind === 'cylinder' ? '.' : '; arraste a alça ↻ pra girar.')
             : 'Modelo de outro jogador — só ele ou o mestre mexe/apaga. Toque numa área vazia pra colocar o seu.')
@@ -1595,6 +1969,38 @@
           <label class="btnlike small" style="cursor:pointer;margin:0">🖼 ${sel.imageId ? 'Trocar imagem do monstro' : 'Enviar imagem do monstro'}<input type="file" accept="image/*" class="hidden" onchange="mapMonsterImage('${sel.id}', this)"></label>
           ${sel.imageId ? `<button class="small ghost" onclick="mapMonsterImageRemove('${sel.id}')">Remover imagem</button>` : ''}
           <span class="muted">vale pra todos os tokens deste monstro e pro bestiário</span></div>` : ''}`;
+    } else if (M.tool === 'pin') {
+      const pin = M.pins.find(p => p.id === M.selectedPinId);
+      html = M.isOwner
+        ? `<p class="muted" style="margin:0">Toque no mapa pra colocar um pin ligado a tópico do mundo,
+            NPC, handout ou texto. Toque num pin pra abrir/editar. Pin oculto só você vê.</p>
+          <div class="row" style="margin-top:8px;flex-wrap:wrap">
+            <span class="muted">${M.pins.length} pin(s) neste canal</span>
+            ${pin ? `<button class="small ghost" onclick="mapPinEdit('${pin.id}')">✏️ Editar “${esc(pin.title)}”</button>
+              <button class="small ghost" onclick="mapPinToggleHidden('${pin.id}')">${pin.hidden ? '👁 Mostrar' : '🙈 Ocultar'}</button>
+              <button class="small ghost" onclick="mapPinDelete('${pin.id}')">Apagar pin</button>` : ''}
+          </div>`
+        : '<p class="muted" style="margin:0">Toque num pin 📌 pra ver o que o mestre marcou aqui.</p>';
+    } else if (M.tool === 'wall') {
+      html = M.isOwner
+        ? `<div class="row" style="flex-wrap:wrap">
+            ${[['wall', '🧱 Parede'], ['door', '🚪 Porta'], ['window', '🪟 Janela']]
+              .map(([k, l]) => `<button class="small${!M.roofMode && M.wallKind === k ? '' : ' ghost'}"
+                onclick="mapWallKind('${k}')">${l}</button>`).join('')}
+            <button class="small${M.roofMode ? '' : ' ghost'}" onclick="mapRoofMode()">🏠 Telhado</button>
+            <label style="margin:0;font-weight:normal"><input type="checkbox" style="width:auto"
+              ${M.wallSecret ? 'checked' : ''} onchange="mapWallSecret(this.checked)"> secreta (só você vê)</label>
+          </div>
+          <div class="row" style="margin-top:8px;flex-wrap:wrap">
+            <span class="muted">${M.walls.length} parede(s) · ${M.roofs.length} telhado(s)</span>
+            <button class="small ghost" onclick="mapWallsClear()">Apagar paredes</button>
+            <button class="small ghost" onclick="mapRoofsClear()">Apagar telhados</button>
+          </div>
+          <p class="muted" style="margin:6px 0 0">${M.roofMode
+            ? 'Arraste um retângulo: o telhado cobre o mapa e some pro jogador com token dentro.'
+            : 'Arraste pra desenhar o segmento (encaixa na grade). Com a iluminação dinâmica ligada, ' +
+              'parede e porta fechada bloqueiam a visão; janela não. Toque numa porta pra abrir/fechar.'}</p>`
+        : '<p class="muted" style="margin:0">Toque numa porta 🚪 pra abrir/fechar. Paredes são do mestre.</p>';
     } else if (M.tool === 'fog') {
       html = M.isOwner
         ? `<div class="row"><button class="small${M.fogMode === 'cover' ? '' : ' ghost'}" onclick="mapSetFogMode('cover')">Cobrir</button>
@@ -1642,7 +2048,8 @@
     if (html) {
       const titles = { ai: '✨ Mapa IA', add: '♟ Novo token', settings: '⚙️ Grade e mapa',
         fog: '🌫 Névoa', draw: '✏️ Desenhar', measure: '📏 Medir', area: '📐 Modelo de área',
-        ping: '📍 Ponteiro', text: '💬 Texto', target: '🎯 Alvo' };
+        ping: '📍 Ponteiro', text: '💬 Texto', target: '🎯 Alvo',
+        pin: '📌 Pins', wall: '🧱 Paredes e telhado' };
       const selTpl = M.tool === 'area' && M.templates.find(t => t.id === M.selectedTemplateId);
       const title = M.panel ? (titles[M.panel] || 'Mapa')
         : selTpl ? '📐 ' + templateLabel(selTpl)
@@ -1830,11 +2237,210 @@
     const t = M.tokens.find(x => x.id === M.selectedId);
     if (!t || !CONDITION_ICONS[name] || !canEditConditions(t)) return;
     const conds = (t.conditions || []).slice();
+    const rounds = Object.assign({}, t.conditionRounds || {});
     const i = conds.indexOf(name);
-    if (i >= 0) conds.splice(i, 1); else conds.push(name);
-    t.conditions = conds;
-    queueOp({ type: 'token.update', id: t.id, patch: { conditions: conds } });
+    if (i >= 0) { conds.splice(i, 1); delete rounds[name]; }
+    else {
+      conds.push(name);
+      if (M.condRounds > 0) rounds[name] = M.condRounds;
+      else delete rounds[name];
+    }
+    t.conditions = conds; t.conditionRounds = rounds;
+    queueOp({ type: 'token.update', id: t.id,
+      patch: { conditions: conds, conditionRounds: rounds } });
     renderPanel(); requestDraw();
+  };
+  window.mapCondRounds = v => { M.condRounds = clamp(parseInt(v, 10) || 0, 0, 100); };
+  window.mapConditionsTick = async () => {
+    try {
+      const r = await api('/api/campaign-map/ops', { campaignId: M.campaignId,
+        channelId: M.channelId, ops: [{ type: 'conditions.tick' }] });
+      const expired = (r.results && r.results[0] && r.results[0].expired) || [];
+      setStatus(expired.length
+        ? '⏳ expirou: ' + expired.map(e => e.condition + ' de ' + e.token).join(', ')
+        : '⏭ rodada avançada nas condições');
+      poll(true);
+    } catch (e) { setStatus(e.message); }
+  };
+  // ---------- pins / paredes / telhado / clima / grade ----------
+  window.mapWeather = v => {
+    M.weather = v;
+    queueOp({ type: 'weather.set', weather: v });
+    renderPanel(); requestDraw();
+  };
+  window.mapGridShape = v => {
+    M.grid.shape = v === 'hex' ? 'hex' : 'square';
+    queueOp({ type: 'grid.set', shape: M.grid.shape });
+    renderPanel(); requestDraw();
+  };
+  window.mapGridOffset = () => {
+    M.grid.offsetX = parseFloat(document.getElementById('mgOffX').value) || 0;
+    M.grid.offsetY = parseFloat(document.getElementById('mgOffY').value) || 0;
+    queueOp({ type: 'grid.set', offsetX: M.grid.offsetX, offsetY: M.grid.offsetY });
+    requestDraw();
+  };
+  window.mapAlignGrid = () => {
+    if (!M.image) return;
+    const cols = parseInt(document.getElementById('mgCols').value, 10) || 30;
+    const rows = parseInt(document.getElementById('mgRows').value, 10) || 20;
+    const a = alignGrid(M.image.w, M.image.h, cols, rows);
+    M.grid.cell = a.cell; M.grid.offsetX = 0; M.grid.offsetY = 0;
+    queueOp({ type: 'grid.set', align: { cols, rows } });
+    setStatus('🎯 grade alinhada: célula ' + a.cell + 'px (' + cols + '×' + rows + ')');
+    renderPanel(); requestDraw();
+  };
+  window.mapAlignPick = () => {
+    M.alignPick = M.alignPick ? null : { squares:
+      parseInt((document.getElementById('mgAlignSquares') || {}).value, 10) || 10,
+      p1: null };
+    M.panel = '';
+    setStatus(M.alignPick
+      ? '📍 toque no 1º canto conhecido da grade na imagem'
+      : 'alinhamento por pontos cancelado');
+    renderPanel();
+  };
+  function pinForm(pin, w) {
+    const title = prompt('Título do pin:', pin ? pin.title : '');
+    if (!title || !title.trim()) return null;
+    const text = prompt('Texto do pin (o que aparece ao clicar):', pin ? pin.text || '' : '');
+    if (text === null) return null;
+    const link = prompt('Ligar a (opcional): world:ID, npc:ID ou handout:ID — deixe vazio pra só texto:',
+      pin ? (pin.worldTopicId ? 'world:' + pin.worldTopicId
+        : pin.npcId ? 'npc:' + pin.npcId
+        : pin.handoutId ? 'handout:' + pin.handoutId : '') : '');
+    if (link === null) return null;
+    const out = { title: title.trim().slice(0, 80), text: (text || '').slice(0, 2000),
+      worldTopicId: '', npcId: '', handoutId: '' };
+    const m = String(link || '').trim().match(/^(world|npc|handout):(.+)$/i);
+    if (m) {
+      if (m[1].toLowerCase() === 'world') out.worldTopicId = m[2].trim();
+      else if (m[1].toLowerCase() === 'npc') out.npcId = m[2].trim();
+      else out.handoutId = m[2].trim();
+    }
+    if (w) { out.x = w.x; out.y = w.y; }
+    return out;
+  }
+  function placePin(w) {
+    const data = pinForm(null, w);
+    if (!data) return;
+    const pin = Object.assign({ id: uid('pin'), icon: '📌', color: M.color,
+      hidden: false }, data);
+    M.pins.push(pin); M.selectedPinId = pin.id;
+    queueOp({ type: 'pin.add', pin });
+    renderPanel(); requestDraw();
+  }
+  window.mapPinEdit = id => {
+    const pin = M.pins.find(p => p.id === id);
+    if (!pin || !M.isOwner) return;
+    const data = pinForm(pin, null);
+    if (!data) return;
+    Object.assign(pin, data);
+    queueOp({ type: 'pin.update', id: pin.id, patch: data });
+    renderPanel(); requestDraw();
+  };
+  window.mapPinToggleHidden = id => {
+    const pin = M.pins.find(p => p.id === id);
+    if (!pin || !M.isOwner) return;
+    pin.hidden = !pin.hidden;
+    queueOp({ type: 'pin.update', id: pin.id, patch: { hidden: pin.hidden } });
+    setStatus(pin.hidden ? '📌 pin oculto (só você vê)' : '📌 pin visível pra mesa');
+    renderPanel(); requestDraw();
+  };
+  window.mapPinDelete = id => {
+    const pin = M.pins.find(p => p.id === id);
+    if (!pin || !confirm('Apagar o pin "' + pin.title + '"?')) return;
+    M.pins = M.pins.filter(p => p.id !== id);
+    if (M.selectedPinId === id) M.selectedPinId = null;
+    queueOp({ type: 'pin.delete', id });
+    closeTokenSheet();
+    renderPanel(); requestDraw();
+  };
+  async function openPin(pin) {
+    M.selectedPinId = pin.id;
+    let extra = '';
+    if (pin.worldTopicId) {
+      extra = '<p class="muted">Carregando tópico do mundo…</p>';
+      showTokenSheet('📌 ' + pin.title,
+        (pin.text ? '<p style="white-space:pre-wrap">' + esc(pin.text) + '</p>' : '') + extra +
+        pinFooter(pin));
+      try {
+        const d = await api('/api/world?campaignId=' + M.campaignId);
+        const topic = (d.topics || []).find(t => t.id === pin.worldTopicId);
+        extra = topic
+          ? '<h4 style="margin:8px 0 4px">' + esc(topic.title) + '</h4>' +
+            (topic.imageId ? '<p><img src="/api/image/' + esc(topic.imageId) +
+              '" alt="" style="max-width:100%;border:3px solid var(--ink);border-radius:8px"></p>' : '') +
+            '<p style="white-space:pre-wrap">' + esc(topic.text || '') + '</p>'
+          : '<p class="muted">Tópico ligado não está visível pra você.</p>';
+      } catch (e) { extra = '<p class="muted">' + esc(e.message) + '</p>'; }
+      if (M.selectedPinId === pin.id) {
+        showTokenSheet('📌 ' + pin.title,
+          (pin.text ? '<p style="white-space:pre-wrap">' + esc(pin.text) + '</p>' : '') +
+          extra + pinFooter(pin));
+      }
+      return;
+    }
+    const linkLine = pin.npcId ? '<p class="muted">👤 NPC ligado (veja no Escudo/Revelado).</p>'
+      : pin.handoutId ? '<p class="muted">🖼 Handout ligado (veja nos handouts da campanha).</p>' : '';
+    showTokenSheet('📌 ' + pin.title,
+      (pin.text ? '<p style="white-space:pre-wrap">' + esc(pin.text) + '</p>' : '') +
+      linkLine + pinFooter(pin));
+  }
+  function pinFooter(pin) {
+    if (!M.isOwner) return '';
+    return `<div class="row" style="margin-top:10px">
+      <button class="small ghost" onclick="mapPinEdit('${pin.id}')">✏️ Editar</button>
+      <button class="small ghost" onclick="mapPinToggleHidden('${pin.id}')">${pin.hidden ? '👁 Mostrar' : '🙈 Ocultar'}</button>
+      <button class="small ghost" onclick="mapPinDelete('${pin.id}')">Apagar</button></div>`;
+  }
+  window.mapWallKind = k => { M.wallKind = k; M.roofMode = false; renderPanel(); };
+  window.mapRoofMode = () => { M.roofMode = !M.roofMode; renderPanel(); };
+  window.mapWallSecret = v => { M.wallSecret = !!v; };
+  window.mapWallsClear = () => {
+    if (!confirm('Apagar todas as paredes/portas/janelas deste canal?')) return;
+    M.walls = [];
+    queueOp({ type: 'walls.clear' });
+    renderPanel(); requestDraw();
+  };
+  window.mapRoofsClear = () => {
+    if (!confirm('Apagar todos os telhados deste canal?')) return;
+    M.roofs = [];
+    queueOp({ type: 'roofs.clear' });
+    renderPanel(); requestDraw();
+  };
+  window.mapToggleDoor = id => {
+    const wall = M.walls.find(w => w.id === id);
+    if (!wall) return;
+    wall.open = !wall.open;
+    queueOp({ type: 'door.toggle', id: wall.id, open: wall.open });
+    setStatus(wall.open ? '🚪 porta aberta' : '🔒 porta fechada');
+    requestDraw();
+  };
+  // ---------- resistência em massa (área selecionada) ----------
+  window.mapMassField = (field, value) => {
+    if (['label', 'attr', 'damage', 'damageType', 'onSuccess'].includes(field)) {
+      M.mass[field] = value;
+    } else if (field === 'dc') M.mass.dc = clamp(parseInt(value, 10) || 10, 1, 40);
+  };
+  window.mapMassSave = async () => {
+    const tpl = M.templates.find(t => t.id === M.selectedTemplateId);
+    if (!tpl || M.mass.busy) return;
+    M.mass.busy = true; M.mass.error = ''; M.mass.result = null;
+    renderPanel();
+    try {
+      const r = await api('/api/campaign-map/ops', { campaignId: M.campaignId,
+        channelId: M.channelId, ops: [{ type: 'combat.save',
+          templateId: tpl.id, dc: M.mass.dc, attr: M.mass.attr,
+          damage: M.mass.damage, damageType: M.mass.damageType,
+          onSuccess: M.mass.onSuccess, label: M.mass.label || tpl.label || '' }] });
+      if (r.rejected && r.rejected.length) throw new Error(r.rejected[0]);
+      M.mass.result = r.results && r.results[0];
+      setStatus('💥 resistência rolada pra ' +
+        (M.mass.result ? M.mass.result.rows.length : 0) + ' token(s)');
+      if (window.RollHistory && window.RollHistory.refresh) window.RollHistory.refresh();
+      poll(true);
+    } catch (e) { M.mass.error = e.message; }
+    finally { M.mass.busy = false; renderPanel(); requestDraw(); }
   };
   // ---------- alvo + régua com caminho ----------
   window.mapSetTarget = tokenId => {
@@ -2232,6 +2838,51 @@
     }
     const w = screenToWorld(px, py);
     const tool = M.tool;
+    if (M.alignPick) {
+      if (!M.alignPick.p1) {
+        M.alignPick.p1 = { x: w.x, y: w.y };
+        setStatus('📍 1º ponto marcado — toque no 2º (' +
+          M.alignPick.squares + ' quadrados de distância)');
+      } else {
+        const squares = M.alignPick.squares;
+        const g = gridFromPoints(M.alignPick.p1, w, squares, squares);
+        M.grid.cell = g.cell; M.grid.offsetX = g.offsetX; M.grid.offsetY = g.offsetY;
+        queueOp({ type: 'grid.set', alignPoints: {
+          p1: M.alignPick.p1, p2: { x: w.x, y: w.y },
+          squaresX: squares, squaresY: squares } });
+        M.alignPick = null;
+        setStatus('🎯 grade alinhada pelos pontos: célula ' + g.cell +
+          'px, offset ' + g.offsetX + ',' + g.offsetY);
+        renderPanel(); requestDraw();
+      }
+      M.gesture = { kind: 'none' };
+      return;
+    }
+    if (tool === 'pin') {
+      const hit = pinAt(w);
+      if (hit) { openPin(hit); renderPanel(); requestDraw(); }
+      else if (M.isOwner) placePin(w);
+      else setStatus('pins são colocados pelo mestre — toque num pin pra ler');
+      M.gesture = { kind: 'none' };
+      return;
+    }
+    if (tool === 'wall') {
+      const door = doorAt(w);
+      if (door && !M.roofMode) { window.mapToggleDoor(door.id); M.gesture = { kind: 'none' }; return; }
+      if (!M.isOwner) {
+        M.gesture = { kind: 'pan', px, py, viewX: M.view.x, viewY: M.view.y };
+        return;
+      }
+      if (M.roofMode) {
+        M.gesture = { kind: 'roof', start: w };
+        M.fogPreview = { x: w.x, y: w.y, w: 0, h: 0 };
+        return;
+      }
+      const start = snapPos(w, 2); // canto da grade (parede na borda)
+      M.wallDraft = { x1: start.x, y1: start.y, x2: start.x, y2: start.y };
+      M.gesture = { kind: 'wall' };
+      return;
+    }
     if (tool === 'ping') {
       const ping = { id: uid('p'), x: w.x, y: w.y, color: M.color, name: (typeof me !== 'undefined' && me) ? me.username : '', at: Date.now() };
       M.pings.push(ping);
@@ -2313,6 +2964,18 @@
       return;
     }
     if (tool === 'token' || tool === 'hand') {
+      const pin = pinAt(w);
+      if (pin) {
+        openPin(pin); renderPanel(); requestDraw();
+        M.gesture = { kind: 'none' };
+        return;
+      }
+      const door = doorAt(w);
+      if (door) {
+        window.mapToggleDoor(door.id);
+        M.gesture = { kind: 'none' };
+        return;
+      }
       const t = tokenAt(w);
       if (t) {
         M.selectedId = t.id; M.panel = '';
@@ -2390,11 +3053,21 @@
       M.measure.difficult = M.measureDifficult;
       M.measure.speed = M.measureSpeed;
       requestDraw();
-    } else if (g.kind === 'fog') {
+    } else if (g.kind === 'fog' || g.kind === 'roof') {
       M.fogPreview = {
         x: Math.min(g.start.x, w.x), y: Math.min(g.start.y, w.y),
         w: Math.abs(w.x - g.start.x), h: Math.abs(w.y - g.start.y)
       };
+      requestDraw();
+    } else if (g.kind === 'wall' && M.wallDraft) {
+      const end = snapPos(w, 2);
+      // Parede reta: trava no eixo dominante se perto dele.
+      M.wallDraft.x2 = end.x; M.wallDraft.y2 = end.y;
+      if (Math.abs(end.x - M.wallDraft.x1) > Math.abs(end.y - M.wallDraft.y1) * 3) {
+        M.wallDraft.y2 = M.wallDraft.y1;
+      } else if (Math.abs(end.y - M.wallDraft.y1) > Math.abs(end.x - M.wallDraft.x1) * 3) {
+        M.wallDraft.x2 = M.wallDraft.x1;
+      }
       requestDraw();
     } else if (g.kind === 'template') {
       const tpl = M.templates.find(x => x.id === g.id);
@@ -2462,6 +3135,30 @@
           queueOp({ type: 'fog.set', rects: M.fog });
         }
         M.fogPreview = null;
+      } else if (g.kind === 'wall' && M.wallDraft) {
+        const d = M.wallDraft;
+        M.wallDraft = null;
+        if (Math.hypot(d.x2 - d.x1, d.y2 - d.y1) >= 4) {
+          const wall = { id: uid('w'), kind: M.wallKind, x1: d.x1, y1: d.y1,
+            x2: d.x2, y2: d.y2, open: false, secret: M.wallSecret };
+          M.walls.push(wall);
+          queueOp({ type: 'wall.add', wall });
+          setStatus(M.wallKind === 'door' ? '🚪 porta colocada (toque nela pra abrir)'
+            : M.wallKind === 'window' ? '🪟 janela colocada' : '🧱 parede colocada');
+          renderPanel();
+        }
+      } else if (g.kind === 'roof' && M.fogPreview && M.fogPreview.w < 4) {
+        M.fogPreview = null;
+      } else if (g.kind === 'roof' && M.fogPreview &&
+          M.fogPreview.w >= 4 && M.fogPreview.h >= 4) {
+        const label = prompt('Nome do telhado/copa (opcional):', '') || '';
+        const roof = Object.assign({ id: uid('roof'), label: label.slice(0, 60),
+          color: '#5b3a1e' }, M.fogPreview);
+        M.roofs.push(roof);
+        queueOp({ type: 'roof.add', roof });
+        M.fogPreview = null;
+        setStatus('🏠 telhado colocado — some pro jogador com token dentro');
+        renderPanel();
       } else if (g.kind === 'measure' && M.measure) {
         const moved = Math.hypot(e.clientX - (canvas.getBoundingClientRect().left + g.px),
           e.clientY - (canvas.getBoundingClientRect().top + g.py)) > 8;
