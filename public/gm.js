@@ -138,12 +138,35 @@
     }).join('');
     var ini = '';
     if (d.initiative && d.initiative.entries.length) {
-      ini = '<div class="card gm-revealed-card"><h3>⚔ Iniciativa — rodada ' +
-        d.initiative.round + '</h3>' + d.initiative.entries.map(function (e) {
+      var myIds = [];
+      try {
+        myIds = (typeof characters !== 'undefined' ? characters : [])
+          .map(function (c) { return String(c.id); });
+      } catch (e) {}
+      var cur = d.turn && d.turn.current;
+      var mine = cur && cur.charId != null &&
+        myIds.indexOf(String(cur.charId)) >= 0;
+      ini = '<div class="card gm-revealed-card" role="status"><h3>' +
+        (mine ? '⭐ SUA VEZ, ' + esc(cur.name) + '!'
+          : '⚔ Vez de ' + esc(cur ? cur.name : '?')) +
+        ' — rodada ' + d.initiative.round + '</h3>' +
+        (d.turn && d.turn.next
+          ? '<p class="muted" style="margin:0 0 6px">Próximo: ' +
+            esc(d.turn.next.name) + '</p>' : '') +
+        d.initiative.entries.map(function (e) {
           return '<div class="skill' + (e.current ? ' gm-turn' : '') + '"><span>' +
             (e.current ? '▶ ' : '') + '<b>' + (e.total == null ? '?' : e.total) +
-            '</b> · ' + esc(e.name) + '</span></div>';
+            '</b> · ' + esc(e.name) +
+            (e.groupName ? ' <span class="muted">(grupo ' + esc(e.groupName) + ')</span>' : '') +
+            (e.legendaryMax ? ' <span class="muted">lendárias ' +
+              (e.legendaryMax - (e.legendaryUsed || 0)) + '/' + e.legendaryMax + '</span>' : '') +
+            (e.lair ? ' <span class="muted">· covil</span>' : '') +
+            '</span></div>';
         }).join('') + '</div>';
+      if (mine && renderRevealed._lastTurn !== d.initiative.round + ':' + cur.name) {
+        renderRevealed._lastTurn = d.initiative.round + ':' + cur.name;
+        if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) {} }
+      }
     }
     show(head('Revelado pelo mestre — ' + d.campaignName,
       'Só aparece aqui o que o mestre publicou para o grupo.') +
@@ -315,6 +338,95 @@
     '<button class="small ghost" onclick="GmPanel.partyCond(\'remove\')">Tirar condição</button></div>' +
     '<p class="muted">Vale só pros personagens marcados. Dano respeita PV temporário; quem concentrava aparece no aviso pra rolar o teste.</p>';
   }
+  // Resistência em massa a partir do escudo: tokens do canal ativo ou
+  // modelo de área; a rolagem/aplicação é op do mapa (servidor rola).
+  var massResult = null;
+  function massSaveHtml(d) {
+    var mc = d.mapChannel || { tokens: [], templates: [], name: '' };
+    var attrs = [['str', 'FOR'], ['dex', 'DES'], ['con', 'CON'],
+      ['int', 'INT'], ['wis', 'SAB'], ['cha', 'CAR']];
+    var tokenChecks = mc.tokens.length ? mc.tokens.map(function (t) {
+      return '<label style="display:inline-block;font-weight:normal;margin:0 8px 4px 0">' +
+        '<input type="checkbox" class="gm-mass-token" value="' + esc(t.id) +
+        '" style="width:auto"> ' + esc(t.name) +
+        (t.hp != null ? ' <span class="muted">PV ' + t.hp +
+          (t.hpMax != null ? '/' + t.hpMax : '') + '</span>' : '') +
+        (t.hidden ? ' 🙈' : '') + '</label>';
+    }).join('') : '<span class="muted">Sem tokens no canal ativo do mapa.</span>';
+    var tplOpts = '<option value="">— tokens marcados acima —</option>' +
+      (mc.templates || []).map(function (t) {
+        return '<option value="' + esc(t.id) + '">' + esc(t.label || t.kind) +
+          ' (' + esc(t.kind) + ' ' + t.size + ' quad.)</option>';
+      }).join('');
+    var result = '';
+    if (massResult) {
+      result = '<div role="status" style="margin-top:8px"><b>' +
+        esc(massResult.label) + '</b> · CD ' + massResult.dc + ' ' +
+        esc(String(massResult.attr).toUpperCase()) + ' · dano rolado <b>' +
+        massResult.damageRolled + '</b> (' + esc(massResult.damageDetail) + ')<br>' +
+        massResult.rows.map(function (r) {
+          return (r.success ? '✅' : '❌') + ' <b>' + esc(r.name) + '</b> d20 [' +
+            r.die + ']' + (r.bonus >= 0 ? '+' : '') + r.bonus + ' = ' + r.total +
+            ' · dano <b>' + r.damage + '</b>' +
+            (r.mitigation ? ' (' + esc(r.mitigation) + ')' : '') +
+            (r.hp != null ? ' · PV ' + r.hp : '');
+        }).join('<br>') + '</div>';
+    }
+    return '<div class="card gm-card"><b>💥 Resistência em massa / área</b>' +
+      '<p class="muted" style="margin:4px 0">Canal ativo: ' + esc(mc.name || '—') +
+      '. Marque os tokens ou escolha um modelo de área do mapa; o servidor rola ' +
+      'cada um contra a CD e aplica metade/inteiro (resistências do token contam).</p>' +
+      '<div>' + tokenChecks + '</div>' +
+      '<div class="row" style="flex-wrap:wrap">' +
+      '<input id="gmMassLabel" placeholder="Nome (ex.: Bola de Fogo)" style="flex:1;min-width:130px">' +
+      '<label style="margin:0">CD <input id="gmMassDc" type="number" value="15" min="1" max="40" style="width:64px"></label>' +
+      '<label style="margin:0">Atributo <select id="gmMassAttr">' +
+      attrs.map(function (a) {
+        return '<option value="' + a[0] + '"' + (a[0] === 'dex' ? ' selected' : '') +
+          '>' + a[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label style="margin:0">Dano <input id="gmMassDamage" value="8d6" style="width:76px"></label>' +
+      '<label style="margin:0">Tipo <input id="gmMassType" value="fogo" style="width:90px"></label>' +
+      '<label style="margin:0">No sucesso <select id="gmMassOnSuccess">' +
+      '<option value="half">metade</option><option value="none">nada</option></select></label>' +
+      '<label style="margin:0;flex:1;min-width:160px">Área <select id="gmMassTemplate" style="width:100%">' +
+      tplOpts + '</select></label></div>' +
+      '<div class="row"><button class="small" onclick="GmPanel.massSave()">' +
+      '🎲 Rolar resistência de todos</button></div>' + result + '</div>';
+  }
+  // Resumo do combate a partir dos eventos registrados (massa, grupo,
+  // NPC, PV no mapa, eventos manuais).
+  function combatSummaryHtml(d) {
+    var c = d.combat || { rows: [], events: 0 };
+    if (!c.events) {
+      return '<div class="card gm-card"><b>📊 Resumo do combate</b>' +
+        '<p class="muted" style="margin:4px 0">Nada registrado ainda — dano em massa, ' +
+        'dano/cura em grupo, PV de NPC e PV ajustado no mapa entram aqui sozinhos.</p></div>';
+    }
+    var rows = c.rows.map(function (r) {
+      return '<div class="skill"><span><b>' + esc(r.name) + '</b></span><span>' +
+        'causou <b>' + r.dealt + '</b> · levou <b>' + r.taken + '</b>' +
+        (r.healed ? ' · curou/recebeu <b>' + r.healed + '</b>' : '') +
+        (r.downs ? ' · 💀 caiu ' + r.downs + '×' : '') + '</span></div>';
+    }).join('');
+    var log = (c.log || []).slice(0, 12).map(function (ev) {
+      return '<div class="skill"><span>' +
+        (ev.kind === 'down' ? '💀' : ev.kind === 'heal' ? '💚' : '💥') + ' ' +
+        esc(ev.source ? ev.source + ' → ' : '') + esc(ev.target || '') +
+        (ev.amount ? ' <b>' + ev.amount + '</b>' : '') +
+        ' <span class="muted">' + esc(ev.label || '') +
+        (ev.round ? ' · rodada ' + ev.round : '') + '</span></span></div>';
+    }).join('');
+    return '<div class="card gm-card"><b>📊 Resumo do combate</b> ' +
+      '<span class="muted">rodada ' + c.round + ' · dano total ' + c.totalDamage +
+      ' · cura ' + c.totalHealing + ' · quedas ' + c.totalDowns +
+      ' · ' + c.events + ' evento(s)</span>' + rows +
+      '<h4 style="margin:10px 0 4px">Últimos eventos</h4>' + log +
+      '<div class="row"><button class="small ghost" onclick="GmPanel.combatRecord()">' +
+      '+ Registrar dano manual</button>' +
+      '<button class="small ghost" onclick="GmPanel.combatClear()">' +
+      'Limpar resumo</button></div></div>';
+  }
   function initiativeHtml(d) {
     var ini = d.initiative || { entries: [], turnIndex: 0, round: 1 };
     var enc = ini.encounter;
@@ -332,7 +444,28 @@
         '<input type="number" value="' + e.total + '" aria-label="Total" ' +
         'onchange="GmPanel.initiativeUpdate(\'' + esc(e.id) + '\',this.value)"> · <b>' +
         esc(e.name) + '</b> <span class="muted">(' + (e.bonus >= 0 ? '+' : '') + e.bonus + ')' +
-        (e.secret ? ' · secreto' : '') + (acted ? ' · já foi' : '') + '</span></span>' +
+        (e.secret ? ' · secreto' : '') + (acted ? ' · já foi' : '') +
+        (e.groupName ? ' · grupo ' + esc(e.groupName) : '') + '</span>' +
+        '<br><span class="muted">' +
+        (e.legendaryMax
+          ? '👑 lendárias ' + (e.legendaryMax - (e.legendaryUsed || 0)) + '/' + e.legendaryMax +
+            ' <button class="small ghost" onclick="GmPanel.initiativeUse(\'legendaryUse\',\'' +
+            esc(e.id) + '\')">usar</button> '
+          : '') +
+        (e.lair
+          ? '🏰 covil ' + (e.lairUsed ? '(usado)' :
+            '<button class="small ghost" onclick="GmPanel.initiativeUse(\'lairUse\',\'' +
+            esc(e.id) + '\')">usar</button>') + ' '
+          : '') +
+        (e.reactionUsed ? '↩ reação usada'
+          : '<button class="small ghost" onclick="GmPanel.initiativeUse(\'reactionUse\',\'' +
+            esc(e.id) + '\')">↩ reação</button>') +
+        ' <button class="small ghost" title="Ações lendárias/covil/grupo" ' +
+        'onclick="GmPanel.initiativeTraits(\'' + esc(e.id) + '\')">👑</button>' +
+        (e.groupId
+          ? ' <button class="small ghost" onclick="GmPanel.initiativeUngroup(\'' +
+            esc(e.id) + '\')">desagrupar</button>' : '') +
+        '</span></span>' +
         '<span><button class="small ghost" title="Subir" onclick="GmPanel.initiativeMove(\'' +
         esc(e.id) + '\',\'up\')">↑</button>' +
         '<button class="small ghost" title="Descer" onclick="GmPanel.initiativeMove(\'' +
@@ -390,7 +523,16 @@
       '<input id="gmIniTotal" type="number" placeholder="total" style="width:72px" aria-label="Total (opcional)">' +
       '<label style="display:inline;font-weight:normal;margin:0">' +
       '<input type="checkbox" id="gmIniSecret" style="width:auto"> secreto</label>' +
+      '<input id="gmIniGroup" placeholder="grupo (opcional)" style="width:130px" aria-label="Grupo">' +
+      '<label style="margin:0">👑 <input id="gmIniLegendary" type="number" min="0" max="10" value="0" ' +
+      'style="width:56px" aria-label="Ações lendárias"></label>' +
+      '<label style="display:inline;font-weight:normal;margin:0">' +
+      '<input type="checkbox" id="gmIniLair" style="width:auto"> covil</label>' +
       '<button class="small ghost" onclick="GmPanel.initiativeAdd()">+ Espaço na iniciativa</button></div>' +
+      '<div class="row"><button class="small ghost" onclick="GmPanel.initiativeGroupSameName()">' +
+      '👥 Agrupar iguais (mesmo nome, mesmo total)</button>' +
+      '<span class="muted">monstros iguais já nascem agrupados ao montar/colocar em cena</span></div>' +
+      massSaveHtml(d) + combatSummaryHtml(d) +
       '<p class="muted">Ao avançar o turno, quem já foi muda de posição com o próximo: ' +
       'o próximo sobe pro topo e quem agiu vai pro fim da lista, mantendo a rodada. ' +
       'Arraste as linhas ou use ↑↓ pra reordenar; o total é editável. ' +
@@ -1043,6 +1185,99 @@
     },
     initiative: function (action, id) {
       apiGm('/api/gm/initiative', { campaignId: campId, action: action, id: id })
+        .then(function (r) {
+          if (r.expiredConditions && r.expiredConditions.length) {
+            alert('⏳ Condição expirada: ' + r.expiredConditions
+              .map(function (e) { return e.condition + ' de ' + e.token; }).join(', '));
+          }
+          return reload();
+        }).catch(fail);
+    },
+    initiativeUse: function (action, id) {
+      apiGm('/api/gm/initiative', { campaignId: campId, action: action, id: id })
+        .then(reload).catch(fail);
+    },
+    initiativeUngroup: function (id) {
+      apiGm('/api/gm/initiative', { campaignId: campId, action: 'ungroup', id: id })
+        .then(reload).catch(fail);
+    },
+    initiativeTraits: function (id) {
+      var e = ((data && data.initiative.entries) || [])
+        .find(function (x) { return x.id === id; });
+      if (!e) return;
+      var legendary = prompt('Ações lendárias de ' + e.name + ' (0 = nenhuma):',
+        e.legendaryMax || 0);
+      if (legendary === null) return;
+      var lair = confirm(e.name + ' tem ação de covil? OK = sim, Cancelar = não.');
+      var group = prompt('Grupo (mesmo nome = mesmo total; vazio = sem grupo):',
+        e.groupName || '');
+      if (group === null) return;
+      apiGm('/api/gm/initiative', { campaignId: campId, action: 'update', id: id,
+        legendaryMax: parseInt(legendary, 10) || 0, lair: lair,
+        groupName: group.trim(), groupId: group.trim() ? 'grp:' + group.trim() : '' })
+        .then(reload).catch(fail);
+    },
+    initiativeGroupSameName: function () {
+      var entries = (data && data.initiative.entries) || [];
+      var byName = {};
+      entries.forEach(function (e) {
+        (byName[e.name] = byName[e.name] || []).push(e);
+      });
+      var groups = Object.keys(byName)
+        .filter(function (n) { return byName[n].length > 1; });
+      if (!groups.length) { alert('Nenhum participante com nome repetido pra agrupar.'); return; }
+      var chain = Promise.resolve();
+      groups.forEach(function (name) {
+        chain = chain.then(function () {
+          return apiGm('/api/gm/initiative', { campaignId: campId, action: 'group',
+            ids: byName[name].map(function (e) { return e.id; }),
+            groupName: name });
+        });
+      });
+      chain.then(reload).catch(fail);
+    },
+    massSave: function () {
+      var templateId = document.getElementById('gmMassTemplate').value;
+      var tokenIds = Array.prototype.map.call(
+        document.querySelectorAll('.gm-mass-token:checked'),
+        function (i) { return i.value; });
+      if (!templateId && !tokenIds.length) {
+        alert('Marque os tokens ou escolha um modelo de área.');
+        return;
+      }
+      api('/api/campaign-map/ops', { campaignId: campId,
+        channelId: data.mapChannel && data.mapChannel.id,
+        ops: [{ type: 'combat.save', templateId: templateId || null,
+          tokenIds: tokenIds,
+          label: document.getElementById('gmMassLabel').value,
+          dc: parseInt(document.getElementById('gmMassDc').value, 10) || 10,
+          attr: document.getElementById('gmMassAttr').value,
+          damage: document.getElementById('gmMassDamage').value,
+          damageType: document.getElementById('gmMassType').value,
+          onSuccess: document.getElementById('gmMassOnSuccess').value }] })
+        .then(function (r) {
+          if (r.rejected && r.rejected.length) throw new Error(r.rejected[0]);
+          massResult = r.results && r.results[0];
+          if (window.RollHistory) RollHistory.refresh();
+          return reload();
+        }).catch(fail);
+    },
+    combatRecord: function () {
+      var source = prompt('Quem causou o dano?');
+      if (source === null) return;
+      var target = prompt('Quem levou?');
+      if (!target) return;
+      var amount = parseInt(prompt('Quanto de dano?', '10'), 10) || 0;
+      if (!amount) return;
+      apiGm('/api/gm/initiative', { campaignId: campId, action: 'combatRecord',
+        event: { kind: 'damage', source: source, target: target,
+          amount: amount, label: 'registro manual' } })
+        .then(reload).catch(fail);
+    },
+    combatClear: function () {
+      if (!confirm('Limpar o resumo do combate (eventos registrados)?')) return;
+      massResult = null;
+      apiGm('/api/gm/initiative', { campaignId: campId, action: 'combatClear' })
         .then(reload).catch(fail);
     },
     initiativeMove: function (id, dir) {
@@ -1103,7 +1338,12 @@
         bonus: parts[0] === 'manual' || bonusVal !== 0 ? bonusVal : null,
         total: total === '' ? null : parseInt(total, 10),
         secret: document.getElementById('gmIniSecret').checked
-          ? true : (parts[0] === 'manual' ? false : null) })
+          ? true : (parts[0] === 'manual' ? false : null),
+        groupName: document.getElementById('gmIniGroup').value.trim(),
+        groupId: document.getElementById('gmIniGroup').value.trim()
+          ? 'grp:' + document.getElementById('gmIniGroup').value.trim() : '',
+        legendaryMax: parseInt(document.getElementById('gmIniLegendary').value, 10) || 0,
+        lair: document.getElementById('gmIniLair').checked })
         .then(reload).catch(fail);
     },
     encounterStart: function () {
