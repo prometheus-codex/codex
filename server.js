@@ -18,6 +18,7 @@ const { createTormentaHomebrew } = require('./tormenta-homebrew-server');
 const { createImageStore } = require('./map-images');
 const mapAi = require('./map-ai');
 const spellDetails = require('./public/spell-details');
+const campaignPlus = require('./campaign-plus-adapter');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -622,14 +623,16 @@ function campaignListView(c, me) {
   ensureMembership(c);
   const owner = state.users.find(u => u.id === c.ownerId);
   const isOwner = mapServer.isOwner(c, me);
-  const status = c.ownerId === me.id || c.memberIds.includes(me.id) ? 'member'
+  const status = c.ownerId === me.id || c.memberIds.includes(me.id) ||
+      mapServer.isCoGm(c, me) || mapServer.isSpectator(c, me) ? 'member'
     : c.joinRequests.some(r => r.userId === me.id) ? 'pending'
     : c.deniedRequests.some(r => r.userId === me.id) ? 'denied' : 'none';
   const view = { id: c.id, name: c.name, description: c.description || '',
     ownerName: owner ? socialServer.shownName(owner) : '',
     ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '', isOwner,
     mine: c.ownerId === me.id, status,
-    code: isOwner ? c.code : undefined,
+    isCoGm: mapServer.isCoGm(c, me), isSpectator: mapServer.isSpectator(c, me),
+    code: (c.ownerId === me.id || me.isAdmin) ? c.code : undefined,
     // Só o mestre/admin sabe se o escudo tem senha (tela de login dele).
     gmPasswordSet: isOwner ? !!c.gmPasswordHash : undefined,
     memberCount: c.memberIds.length };
@@ -1050,6 +1053,15 @@ async function handle(req, res) {
     return send(res, 200, { id: u.id, username: u.username, isAdmin: u.isAdmin, macros: sanitizeMacros(u.macros), profile: socialServer.publicProfile(u, isOnlineUser) }, { 'Set-Cookie': sessionCookie(req, token) });
   }
   if (p === '/api/logout') { state.sessions = state.sessions.filter(s => s.userId !== (me && me.id)); await saveSoon(); broadcastPresence(); return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '') }); }
+  if (p === '/api/campaign-plus/guest' && req.method === 'GET') {
+    const camp = state.campaigns.find(c =>
+      c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp) return send(res, 404, { error: 'Campanha não encontrada.' });
+    const r = campaignPlus.plus.guestView(camp,
+      url.searchParams.get('token') || '', campaignPlus.ctxOf(state), {});
+    if (r.error) return send(res, r.code || 403, { error: r.error });
+    return send(res, 200, r);
+  }
   if (p === '/api/me') return send(res, 200, me ? { id: me.id, username: me.username, isAdmin: me.isAdmin, macros: sanitizeMacros(me.macros), profile: socialServer.publicProfile(me, isOnlineUser) } : { username: null });
   // Heartbeat de presença: o cliente logado manda a cada ~8s com a aba
   // aberta/visível — é o "estou aqui dentro" que acende a luzinha na aba
@@ -1512,6 +1524,36 @@ async function handle(req, res) {
       name: body.image.name || 'World Building', ownerId: me.id, source: 'world' });
     return send(res, 200, { imageId: ref.id });
   }
+  // ---------- Campanha viva (levas A/B/C) ----------
+  if (p === '/api/campaign-plus' && req.method === 'GET') {
+    const camp = state.campaigns.find(c =>
+      c.id === parseInt(url.searchParams.get('campaignId') || '0', 10));
+    if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    const v = campaignPlus.view(camp, me, state);
+    if (v.error) return send(res, v.code || 403, { error: v.error });
+    return send(res, 200, v);
+  }
+  if (p === '/api/campaign-plus' && req.method === 'POST') {
+    const camp = state.campaigns.find(c => c.id === body.campaignId);
+    if (!camp) return send(res, 404, { error: 'Campanha não encontrada.' });
+    // Resgatar convite é de quem ainda não está na campanha.
+    if (body.action !== 'invite.redeem' && !mapServer.canAccess(camp, me)) {
+      return send(res, 403, { error: 'Sem acesso a esta campanha.' });
+    }
+    const r = campaignPlus.action(camp, me, body, state);
+    if (r.error) return send(res, r.code || 400, { error: r.error });
+    await saveSoon();
+    leva3.broadcast('campaign', { campaignId: camp.id });
+    // Push de verdade (site fechado) nos momentos que importam;
+    // falha de push nunca derruba a ação já salva.
+    if (['presetApply', 'preset.apply', 'journal.publish'].includes(body.action)) {
+      campaignPlus.plus.sendPush(camp, campaignPlus.ctxOf(state),
+        { title: camp.name, body: body.action === 'journal.publish'
+            ? 'Recap de sessão publicado 📓' : 'A mesa começou 🎲',
+          url: '/' }, {}).then(() => saveSoon()).catch(() => {});
+    }
+    return send(res, 200, r);
+  }
   // ---------- Apresentar imagem pra mesa (pop-up) ----------
   // Mestre: upload ou qualquer imagem salva que ele pode ver (NPC,
   // lugar/world, monstro, mapa, handout, ficha do grupo). Jogador:
@@ -1887,6 +1929,10 @@ async function handle(req, res) {
     return send(res, 200, summary);
   }
   if (p === '/api/campaign-map/ops' && req.method === 'POST') {
+    const opsCamp = state.campaigns.find(c => c.id === body.campaignId);
+    if (opsCamp && mapServer.isSpectator(opsCamp, me)) {
+      return send(res, 403, { error: 'Espectador só assiste: não mexe no mapa.' });
+    }
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) return send(res, 403, { error: 'Sem acesso a esta campanha.' });
     const r = mapServer.applyOps(camp, me, body.ops, state.characters, body.channelId);
@@ -2420,6 +2466,10 @@ async function handle(req, res) {
   // destinatário, os dois participantes de verdade da campanha.
   // Falar como NPC (asNpc + npcName): só dono/admin da campanha.
   if (p === '/api/chat' && req.method === 'POST') {
+    const chatCamp = state.campaigns.find(c => c.id === body.campaignId);
+    if (chatCamp && mapServer.isSpectator(chatCamp, me)) {
+      return send(res, 403, { error: 'Espectador só assiste: não escreve no chat.' });
+    }
     const camp = state.campaigns.find(c => c.id === body.campaignId);
     if (!camp || !mapServer.canAccess(camp, me)) {
       return send(res, 403, { error: 'Só quem está na campanha escreve no chat dela.' });
@@ -3049,6 +3099,7 @@ function exportCampaignData(camp, user) {
     rolls: state.rolls.filter(r => r.campaignId === camp.id && !r.secret && canSeeRoll(r, user))
       .slice(-4000).map(publicRoll),
     leva2: leva2Server.exportData(camp, user),
+    plus: campaignPlus.plus.exportData(camp, user, campaignPlus.ctxOf(state)),
     memberNames: [camp.ownerId, ...(camp.memberIds || [])]
       .filter((id, i, a) => a.indexOf(id) === i)
       .map(id => { const u = state.users.find(x => x.id === id); return u ? u.username : null; })
@@ -3263,6 +3314,7 @@ async function importCampaignData(raw, user, gmPassword) {
   // Leva 2 (música/tabelas/loja/handouts/sessões) saneada; imagem de
   // handout só volta se ainda existir e quem importa puder vê-la.
   leva2Server.importData(camp, src.leva2, user);
+  if (src.plus) campaignPlus.plus.importData(camp, user, src.plus, campaignPlus.ctxOf(state));
   for (const h of camp.leva2.handouts) h.imageId = await keepImageRef(h.imageId, user);
   if (camp.mapChannels.every(ch => ch.hidden)) camp.mapChannels[0].hidden = false;
   if (!camp.mapChannels.find(ch => ch.id === camp.activeChannelId) ||
