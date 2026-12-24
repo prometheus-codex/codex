@@ -6,7 +6,7 @@
 // velho e avisa as abas pra recarregar suave (sem prender versão velha).
 'use strict';
 
-const CACHE_VERSION = 'codex-v36';
+const CACHE_VERSION = 'codex-v37';
 const STATIC_CACHE = CACHE_VERSION + '-static';
 const PRECACHE = [
   '/manifest.webmanifest',
@@ -31,6 +31,7 @@ const PRECACHE = [
   '/world.js',
   '/present.js',
   '/leva2.js',
+  '/campaign-plus.js',
   '/social.js',
   '/call.js',
   '/leva3.js',
@@ -85,6 +86,19 @@ self.addEventListener('activate', event => {
 
 // Clique na notificação de mensagem: foca a aba/app aberto e pede
 // pra página abrir a conversa certa; sem aba aberta, abre o site.
+
+// Web Push (site fechado): sessão começando, recap publicado.
+self.addEventListener('push', event => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { /* texto puro */ }
+  const title = data.title || 'CODEX';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || 'Novidade na sua campanha.',
+    icon: '/icon-192.png', badge: '/icon-192.png',
+    tag: data.tag || 'codex-campanha',
+    data: { url: data.url || '/' }
+  }));
+});
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const chatId = event.notification.data && event.notification.data.chatId;
