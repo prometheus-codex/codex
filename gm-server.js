@@ -74,7 +74,53 @@ function ensureGm(campaign) {
   if (!campaign.gmInitiative.encounter || typeof campaign.gmInitiative.encounter !== 'object') {
     campaign.gmInitiative.encounter = null;
   }
+  // Registro de combate (dano/cura/quedas) — o mapa também escreve aqui
+  // (resistência em massa, PV ajustado); o resumo sai daqui.
+  if (!Array.isArray(campaign.gmCombatLog)) campaign.gmCombatLog = [];
+  campaign.gmInitiative.entries = campaign.gmInitiative.entries
+    .filter(e => e && typeof e === 'object').map(normalizeEntry);
   return campaign;
+}
+// Campos de combate do participante: grupo (mesma iniciativa),
+// ações lendárias, ação de covil e reação — retrocompatível (padrões).
+function normalizeEntry(e) {
+  e.groupId = e.groupId ? String(e.groupId).slice(0, 64) : '';
+  e.groupName = str(e.groupName, 60);
+  e.legendaryMax = Math.round(num(e.legendaryMax, 0, 0, 10));
+  e.legendaryUsed = Math.round(num(e.legendaryUsed, 0, 0, e.legendaryMax || 0));
+  e.lair = !!e.lair;
+  e.lairUsed = !!e.lairUsed;
+  e.reactionUsed = !!e.reactionUsed;
+  return e;
+}
+function recordCombat(campaign, ev) {
+  return mapServer.recordCombat(campaign, Object.assign({},
+    ev, { round: (campaign.gmInitiative || {}).round || null }));
+}
+// Resumo do combate a partir dos eventos registrados.
+function combatSummary(campaign) {
+  ensureGm(campaign);
+  const byName = {};
+  const row = name => byName[name] || (byName[name] =
+    { name, dealt: 0, taken: 0, healed: 0, downs: 0 });
+  for (const ev of campaign.gmCombatLog) {
+    if (ev.kind === 'damage') {
+      if (ev.target) row(ev.target).taken += ev.amount || 0;
+      if (ev.source) row(ev.source).dealt += ev.amount || 0;
+    } else if (ev.kind === 'heal') {
+      if (ev.target) row(ev.target).healed += ev.amount || 0;
+    } else if (ev.kind === 'down' && ev.target) {
+      row(ev.target).downs++;
+    }
+  }
+  const rows = Object.values(byName)
+    .sort((a, b) => (b.dealt + b.taken) - (a.dealt + a.taken));
+  return { rows, events: campaign.gmCombatLog.length,
+    round: campaign.gmInitiative.round || 1,
+    totalDamage: rows.reduce((s, r) => s + r.taken, 0),
+    totalHealing: rows.reduce((s, r) => s + r.healed, 0),
+    totalDowns: rows.reduce((s, r) => s + r.downs, 0),
+    log: campaign.gmCombatLog.slice(-50).reverse() };
 }
 function isGm(campaign, user) { return mapServer.isOwner(campaign, user); }
 
@@ -123,6 +169,19 @@ function gmView(campaign, characters, users) {
     // números que o servidor usa pra conferir/salvar (sem divergência).
     encounterTables: { xpBudget: XP_BUDGET, crXp: CR_XP },
     initiative,
+    combat: combatSummary(campaign),
+    // Tokens/modelos do canal ativo pra resistência em massa no escudo
+    // (a rolagem em si é op do mapa, validada lá).
+    mapChannel: (() => {
+      const ch = mapServer.visibleChannel(campaign, { id: campaign.ownerId, isAdmin: true },
+        campaign.activeChannelId);
+      return { id: ch.id, name: ch.name,
+        tokens: (ch.tokens || []).map(t => ({ id: t.id, name: t.name,
+          hp: t.hp, hpMax: t.hpMax, hidden: !!t.hidden, charId: t.charId || null,
+          conditions: t.conditions || [], conditionRounds: t.conditionRounds || {} })),
+        templates: (ch.templates || []).map(t => ({ id: t.id, kind: t.kind,
+          label: t.label || '', size: t.size })) };
+    })(),
     party: partySummary(campaign, characters, users)
       .map(p => { const q = Object.assign({}, p); delete q.ownerId; return q; }),
     passwordSet: !!campaign.gmPasswordHash,
@@ -148,10 +207,21 @@ function revealedView(campaign) {
   const initiative = posted ? {
     round: posted.round, postedAt: posted.postedAt,
     entries: (posted.entries || []).map(e => e.secret
-      ? { name: 'Criatura oculta', total: null, current: !!e.current }
-      : { name: e.name, total: e.total, current: !!e.current })
+      ? { name: 'Criatura oculta', total: null, current: !!e.current, charId: null }
+      : { name: e.name, total: e.total, current: !!e.current,
+          charId: e.charId || null, groupName: e.groupName || '',
+          legendaryMax: e.legendaryMax || 0, legendaryUsed: e.legendaryUsed || 0,
+          lair: !!e.lair })
   } : null;
-  return { campaignId: campaign.id, campaignName: campaign.name, notes, npcs, initiative };
+  // Banner de turno (só com iniciativa postada; secreto mascarado).
+  const turn = posted && initiative.entries.length ? {
+    round: posted.round,
+    current: initiative.entries.find(e => e.current) || initiative.entries[0],
+    next: initiative.entries[(initiative.entries.findIndex(e => e.current) + 1) %
+      initiative.entries.length] || null
+  } : null;
+  return { campaignId: campaign.id, campaignName: campaign.name, notes, npcs,
+    initiative, turn };
 }
 
 // ---------- Notas secretas ----------
@@ -235,8 +305,16 @@ function npcAction(campaign, action, id, amount) {
     return { npc };
   }
   if (action === 'hp') { // amount negativo = dano, positivo = cura
+    const before = npc.hpCurrent;
     npc.hpCurrent = Math.max(-999, Math.min(npc.hpMax, npc.hpCurrent + num(amount, 0, -99999, 99999)));
     npc.updatedAt = new Date().toISOString();
+    if (npc.hpCurrent !== before) {
+      recordCombat(campaign, { kind: npc.hpCurrent < before ? 'damage' : 'heal',
+        target: npc.name, amount: Math.abs(npc.hpCurrent - before), label: 'Escudo do mestre' });
+      if (before > 0 && npc.hpCurrent <= 0) {
+        recordCombat(campaign, { kind: 'down', target: npc.name, label: 'caiu' });
+      }
+    }
     return { npc };
   }
   if (action === 'healFull') { npc.hpCurrent = npc.hpMax; return { npc }; }
@@ -287,6 +365,12 @@ function partyAction(campaign, characters, input) {
       } else {
         ch.hpCurrent = Math.min(ch.hpMax, ch.hpCurrent + amount);
         if (ch.hpCurrent > 0) ch.deathSaves = { successes: 0, failures: 0 };
+      }
+      recordCombat(campaign, { kind: action === 'damage' ? 'damage' : 'heal',
+        target: ch.name, amount: action === 'damage' ? amount : Math.max(0, ch.hpCurrent - before),
+        label: action === 'damage' ? 'Dano em grupo' : 'Cura em grupo' });
+      if (action === 'damage' && before > 0 && ch.hpCurrent <= 0) {
+        recordCombat(campaign, { kind: 'down', target: ch.name, label: 'caiu' });
       }
       results.push({ id: ch.id, name: ch.name, before, hpCurrent: ch.hpCurrent, hpMax: ch.hpMax,
         hpTemp: ch.hpTemp || 0, concentration: ch.concentration || '', concentrationCheck,
@@ -354,6 +438,19 @@ function displayOrder(ini) {
   return ini.entries.slice(i).concat(ini.entries.slice(0, i));
 }
 
+// Snapshot postado acompanha turno/rodada/recursos sem o mestre
+// precisar postar de novo a cada avanço (banner dos jogadores).
+function refreshPosted(ini) {
+  if (!ini.posted) return;
+  ini.posted = {
+    round: ini.round, postedAt: ini.posted.postedAt || new Date().toISOString(),
+    entries: displayOrder(ini).map((e, i) => ({
+      name: e.name, total: e.total, secret: !!e.secret, current: i === 0,
+      charId: e.kind === 'character' ? e.refId : null,
+      groupName: e.groupName || '', legendaryMax: e.legendaryMax || 0,
+      legendaryUsed: e.legendaryUsed || 0, lair: !!e.lair }))
+  };
+}
 function initiativeAction(campaign, characters, users, input, rollD20) {
   ensureGm(campaign);
   const ini = campaign.gmInitiative;
@@ -365,16 +462,24 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
       entries.push({ id: newId('ini'), kind: 'character', refId: p.id, name: p.name,
         bonus: p.initiativeBonus, total: rollD20() + p.initiativeBonus, secret: false });
     }
+    // NPCs de mesmo nome = grupo: uma rolagem só pra todos (agrupada).
+    const groupTotals = {};
+    const groupedTotal = (name, bonus) => {
+      if (!(name in groupTotals)) groupTotals[name] = rollD20() + bonus;
+      return groupTotals[name];
+    };
     for (const n of campaign.gmNpcs) {
       if (input.includeNpcs === false || n.hpCurrent <= 0) continue;
-      entries.push({ id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
-        bonus: n.initiativeBonus, total: rollD20() + n.initiativeBonus, secret: !n.revealed });
+      entries.push(normalizeEntry({ id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
+        bonus: n.initiativeBonus, total: groupedTotal(n.name, n.initiativeBonus),
+        secret: !n.revealed, groupId: 'grp:' + n.name, groupName: n.name }));
     }
     for (const s of campaign.gmNpcSheets) {
       if (input.includeNpcs === false || s.hpCurrent <= 0) continue;
       const bonus = npcSheetInitiativeBonus(s);
-      entries.push({ id: newId('ini'), kind: 'npcSheet', refId: s.id, name: s.name,
-        bonus, total: rollD20() + bonus, secret: true });
+      entries.push(normalizeEntry({ id: newId('ini'), kind: 'npcSheet', refId: s.id, name: s.name,
+        bonus, total: groupedTotal(s.name, bonus), secret: true,
+        groupId: 'grp:' + s.name, groupName: s.name }));
     }
     ini.entries = entries.slice(0, LIMITS.initiative).sort(iniCmp);
     ini.turnIndex = 0; ini.round = 1; ini.posted = null; ini.encounter = null;
@@ -408,10 +513,18 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
     if (refId != null && ini.entries.some(e => e.kind === kind && e.refId === refId)) {
       return { error: 'Esse participante já está na iniciativa.', code: 400 };
     }
-    const entry = { id: newId('ini'), kind, refId, name: name || 'Sem nome', bonus,
+    const entry = normalizeEntry({ id: newId('ini'), kind, refId, name: name || 'Sem nome', bonus,
       total: input.total != null && input.total !== '' ? num(input.total, 0, -50, 100)
         : rollD20() + bonus,
-      secret };
+      secret,
+      groupId: input.groupId ? String(input.groupId).slice(0, 64) : '',
+      groupName: str(input.groupName, 60),
+      legendaryMax: input.legendaryMax, lair: !!input.lair });
+    // Entrar num grupo existente herda o total do grupo.
+    if (entry.groupId && (input.total == null || input.total === '')) {
+      const mate = ini.entries.find(e => e.groupId === entry.groupId);
+      if (mate) entry.total = mate.total;
+    }
     insertEntry(ini, entry);
     return { initiative: ini, entry };
   }
@@ -422,6 +535,15 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
     if (input.total != null && input.total !== '') e.total = num(input.total, e.total, -50, 100);
     if (input.bonus != null && input.bonus !== '') e.bonus = num(input.bonus, e.bonus, -10, 30);
     if (input.secret != null && e.kind !== 'character') e.secret = !!input.secret;
+    if (input.groupId != null) e.groupId = String(input.groupId).slice(0, 64);
+    if (input.groupName != null) e.groupName = str(input.groupName, 60);
+    if (input.legendaryMax != null) e.legendaryMax = Math.round(num(input.legendaryMax, 0, 0, 10));
+    if (input.legendaryUsed != null) e.legendaryUsed = Math.round(num(input.legendaryUsed, 0, 0, 10));
+    if (input.lair != null) e.lair = !!input.lair;
+    if (input.lairUsed != null) e.lairUsed = !!input.lairUsed;
+    if (input.reactionUsed != null) e.reactionUsed = !!input.reactionUsed;
+    normalizeEntry(e);
+    refreshPosted(ini);
     return { initiative: ini, entry: e };
   }
   if (action === 'move') {
@@ -447,18 +569,29 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
     keepCurrent(ini, cur);
     return { initiative: ini };
   }
-  if (action === 'sort') { sortInitiative(campaign); return { initiative: ini }; }
+  if (action === 'sort') { sortInitiative(campaign); refreshPosted(ini); return { initiative: ini }; }
   if (action === 'remove') {
     const cur = currentId(ini);
     ini.entries = ini.entries.filter(e => e.id !== String(input.id || ''));
     keepCurrent(ini, cur === String(input.id || '') ? null : cur);
+    refreshPosted(ini);
     return { initiative: ini };
   }
   if (action === 'next' || action === 'prev') {
     if (!ini.entries.length) return { error: 'Iniciativa vazia.', code: 400 };
+    let expiredConditions = [];
     if (action === 'next') {
       ini.turnIndex++;
-      if (ini.turnIndex >= ini.entries.length) { ini.turnIndex = 0; ini.round++; }
+      if (ini.turnIndex >= ini.entries.length) {
+        ini.turnIndex = 0; ini.round++;
+        // Virada de rodada: duração das condições decrementa/expira e
+        // ação de covil renova.
+        expiredConditions = mapServer.tickConditionRounds(campaign);
+        for (const e of ini.entries) e.lairUsed = false;
+      }
+      // Começo do turno: ações lendárias e reação do atual renovam.
+      const cur = ini.entries[ini.turnIndex];
+      if (cur) { cur.legendaryUsed = 0; cur.reactionUsed = false; }
     } else {
       ini.turnIndex--;
       if (ini.turnIndex < 0) {
@@ -466,17 +599,72 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
         ini.round = Math.max(1, ini.round - 1);
       }
     }
-    return { initiative: ini };
+    refreshPosted(ini);
+    return { initiative: ini, expiredConditions,
+      turn: ini.entries[ini.turnIndex] || null };
+  }
+  if (action === 'group') {
+    // Agrupa participantes: mesmo groupId e mesmo total (o do primeiro).
+    const ids = (Array.isArray(input.ids) ? input.ids : []).map(String);
+    const members = ini.entries.filter(e => ids.includes(e.id));
+    if (members.length < 2) return { error: 'Selecione pelo menos 2 participantes pra agrupar.', code: 400 };
+    const groupId = input.groupId ? String(input.groupId).slice(0, 64)
+      : 'grp:' + (str(input.groupName, 60) || members[0].name);
+    const total = input.total != null && input.total !== ''
+      ? num(input.total, members[0].total, -50, 100) : members[0].total;
+    for (const e of members) {
+      e.groupId = groupId;
+      e.groupName = str(input.groupName, 60) || e.groupName || members[0].name;
+      e.total = total;
+    }
+    refreshPosted(ini);
+    return { initiative: ini, groupId };
+  }
+  if (action === 'ungroup') {
+    const e = ini.entries.find(x => x.id === String(input.id || ''));
+    if (!e) return { error: 'Participante não encontrado.', code: 404 };
+    e.groupId = ''; e.groupName = '';
+    refreshPosted(ini);
+    return { initiative: ini, entry: e };
+  }
+  if (action === 'legendaryUse' || action === 'lairUse' || action === 'reactionUse') {
+    const e = ini.entries.find(x => x.id === String(input.id || ''));
+    if (!e) return { error: 'Participante não encontrado.', code: 404 };
+    if (action === 'legendaryUse') {
+      if (!e.legendaryMax) return { error: e.name + ' não tem ações lendárias.', code: 400 };
+      if (e.legendaryUsed >= e.legendaryMax) {
+        return { error: 'Ações lendárias esgotadas nesta rodada.', code: 400 };
+      }
+      e.legendaryUsed++;
+    } else if (action === 'lairUse') {
+      if (!e.lair) return { error: e.name + ' não tem ação de covil.', code: 400 };
+      if (e.lairUsed) return { error: 'Ação de covil já usada nesta rodada.', code: 400 };
+      e.lairUsed = true;
+    } else {
+      if (e.reactionUsed) return { error: 'Reação já usada.', code: 400 };
+      e.reactionUsed = true;
+    }
+    refreshPosted(ini);
+    return { initiative: ini, entry: e };
+  }
+  if (action === 'combatSummary') {
+    return { initiative: ini, combat: combatSummary(campaign) };
+  }
+  if (action === 'combatClear') {
+    campaign.gmCombatLog = [];
+    return { initiative: ini, combat: combatSummary(campaign) };
+  }
+  if (action === 'combatRecord') {
+    const ev = recordCombat(campaign, input.event || {});
+    if (!ev) return { error: 'Evento de combate inválido.', code: 400 };
+    return { initiative: ini, combat: combatSummary(campaign), event: ev };
   }
   if (action === 'post') {
     // Publica a ordem atual pros jogadores (vista revelada + feed).
     // Participante secreto vai como "criatura oculta", sem nome/total.
     if (!ini.entries.length) return { error: 'Monte a iniciativa antes de postar.', code: 400 };
-    ini.posted = {
-      round: ini.round, postedAt: new Date().toISOString(),
-      entries: displayOrder(ini).map((e, i) => ({
-        name: e.name, total: e.total, secret: !!e.secret, current: i === 0 }))
-    };
+    ini.posted = { postedAt: new Date().toISOString() };
+    refreshPosted(ini);
     const visible = ini.posted.entries.map(e => e.secret
       ? 'criatura oculta' : e.name + ' (' + e.total + ')');
     return { initiative: ini, posted: ini.posted,
@@ -523,17 +711,23 @@ function startEncounter(campaign, characters, users, input, rollD20) {
   if (!party.length) return { error: 'Nenhum personagem ligado a esta campanha.', code: 400 };
   ini.entries = []; ini.turnIndex = 0; ini.round = 1; ini.posted = null;
   if (input.includeNpcs !== false) {
+    const groupTotals = {};
+    const groupedTotal = (name, bonus) => {
+      if (!(name in groupTotals)) groupTotals[name] = rollD20() + bonus;
+      return groupTotals[name];
+    };
     for (const n of campaign.gmNpcs) {
       if (n.hpCurrent <= 0) continue;
-      insertEntry(ini, { id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
-        bonus: n.initiativeBonus, total: rollD20() + n.initiativeBonus,
-        secret: !n.revealed });
+      insertEntry(ini, normalizeEntry({ id: newId('ini'), kind: 'npc', refId: n.id, name: n.name,
+        bonus: n.initiativeBonus, total: groupedTotal(n.name, n.initiativeBonus),
+        secret: !n.revealed, groupId: 'grp:' + n.name, groupName: n.name }));
     }
     for (const s of campaign.gmNpcSheets) {
       if (s.hpCurrent <= 0) continue;
       const bonus = npcSheetInitiativeBonus(s);
-      insertEntry(ini, { id: newId('ini'), kind: 'npcSheet', refId: s.id, name: s.name,
-        bonus, total: rollD20() + bonus, secret: true });
+      insertEntry(ini, normalizeEntry({ id: newId('ini'), kind: 'npcSheet', refId: s.id, name: s.name,
+        bonus, total: groupedTotal(s.name, bonus), secret: true,
+        groupId: 'grp:' + s.name, groupName: s.name }));
     }
   }
   ini.encounter = {
@@ -648,6 +842,8 @@ function sanitizeEncounterEntries(input) {
       size: [1, 2, 3].includes(Number(m.size)) ? Number(m.size) : 1,
       color: /^#[0-9a-fA-F]{6}$/.test(String(m.color || '')) ? String(m.color) : '#7b2d8b',
       icon: str(m.icon, 8),
+      legendaryMax: Math.round(num(m.legendaryMax, 0, 0, 10)),
+      lair: !!m.lair,
       type: str(m.type, 40).trim()
     });
   }
@@ -782,18 +978,30 @@ function deployEncounter(campaign, user, characters, input, rollD20) {
   }
   let initiativeAdded = 0;
   if (wantInitiative) {
+    // Agrupada por tipo de monstro (input.grouped === false desliga):
+    // um total só pros iguais, como manda a regra de monstros idênticos.
+    const groupTotals = {};
     for (const inst of instances) {
-      insertEntry(ini, { id: newId('ini'), kind: 'manual', refId: null,
+      const key = inst.monster.en || inst.monster.name;
+      if (!(key in groupTotals) || (input && input.grouped === false)) {
+        groupTotals[key] = rollD20() + inst.monster.initiativeBonus;
+      }
+      insertEntry(ini, normalizeEntry({ id: newId('ini'), kind: 'manual', refId: null,
         name: inst.name, bonus: inst.monster.initiativeBonus,
-        total: rollD20() + inst.monster.initiativeBonus, secret: hidden });
+        total: groupTotals[key], secret: hidden,
+        groupId: 'grp:' + key, groupName: inst.monster.name,
+        legendaryMax: inst.monster.legendaryMax || 0,
+        lair: !!inst.monster.lair }));
       initiativeAdded++;
     }
+    refreshPosted(ini);
   }
   return { ok: true, encounter, tokens: tokenResult, initiativeAdded,
     hidden, initiative: ini };
 }
 
 module.exports = { LIMITS, CONDITIONS, XP_BUDGET, CR_XP, ensureGm, isGm,
+  normalizeEntry, recordCombat, combatSummary, refreshPosted,
   gmView, revealedView,
   saveNote, noteAction, saveNpc, npcAction, addSecretRoll, partyAction,
   initiativeAction, startEncounter, rollRemaining, cancelEncounter,
