@@ -464,6 +464,28 @@ async function showApp() {
     }
     return;
   }
+  // Link de convite da campanha (?campanha=ID&convite=TOKEN):
+  // resgata (jogador/espectador) e abre a campanha direto.
+  const inviteParams = new URLSearchParams(location.search);
+  const inviteToken = inviteParams.get('convite');
+  const inviteCamp = parseInt(inviteParams.get('campanha') || '0', 10);
+  if (inviteToken && inviteCamp) {
+    history.replaceState(null, '', location.pathname);
+    try {
+      const r = await api('/api/campaign-plus',
+        { campaignId: inviteCamp, action: 'invite.redeem', token: inviteToken });
+      await chooseSystem('dnd');
+      await refresh();
+      if (window.CodexSystem) CodexSystem.openCampaign(inviteCamp);
+      campToast(r.role === 'spectator'
+        ? '👀 Você entrou como espectador da campanha.'
+        : '🎲 Você entrou na campanha!');
+    } catch (e) {
+      showSystemGate();
+      campToast('✉️ ' + e.message);
+    }
+    return;
+  }
   showSystemGate();
 }
 async function refresh() {
@@ -2071,7 +2093,7 @@ function renderCampRoom() {
     <div class="card" id="campRoomCard">
       ${c.description ? `<p style="margin-top:0">${esc(c.description)}</p>` : ''}
       <p class="muted">${c.isOwner && c.mine === false
-        ? 'Mestre: ' + nickHtml(c.ownerName || '', c.ownerNickStyle) + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro · 👑 você está acompanhando como ADM (só você vê isso)'
+        ? 'Mestre: ' + nickHtml(c.ownerName || '', c.ownerNickStyle) + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro' + (c.isCoGm ? ' · 🛡️ você é co-mestre' : ' · 👑 você está acompanhando como ADM (só você vê isso)')
         : c.isOwner
         ? 'Você é o mestre desta campanha. Código dos jogadores: <b>' + esc(c.code || '') + '</b> · ' + (c.memberCount || 0) + ' jogador(es) dentro'
         : 'Mestre: ' + nickHtml(c.ownerName || '', c.ownerNickStyle) + ' · ' + (c.memberCount || 0) + ' jogador(es) dentro'}</p>
@@ -2156,6 +2178,7 @@ function renderCampRoom() {
       <p class="err" id="campNoteErr"></p>
     </div>
     <div class="card" id="worldPanel" aria-label="World Building"></div>
+    <div id="campaignPlusPanel" aria-label="Campanha viva"></div>
     <div id="leva2Panel" aria-label="Mesa viva"></div>
     <div id="campPresentCard">${window.PresentPanel ? PresentPanel.senderHtml(c.id,
       { isOwner: c.isOwner, characters: linked }) : ''}</div>
@@ -2173,6 +2196,7 @@ function renderCampRoom() {
   renderCampNote();
   if (window.WorldPanel) WorldPanel.mount(c.id, c.isOwner);
   if (window.Leva2) Leva2.mount(c.id, c.isOwner);
+  if (window.CampaignPlus) CampaignPlus.mount(c.id, c.isOwner);
   if (window.syncFeedChatHint) syncFeedChatHint();
   loadCampNotes().catch(() => {});
   loadFeed().catch(() => {});
