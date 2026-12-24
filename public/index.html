@@ -2251,6 +2251,90 @@ html[data-theme="neon"] .t20-tabs button.on{background:var(--yellow);color:#0310
 .t20-roll{display:flex;gap:14px;align-items:center;border:3px solid var(--ink);border-radius:6px;background:var(--yellow-soft);color:var(--ink);padding:10px 14px;margin:12px 0}
 .t20-roll-total{font-size:44px;font-weight:900;line-height:1}
 @media(max-width:640px){.system-opt b{font-size:25px}.t20-attrs{grid-template-columns:repeat(2,1fr)}}
+
+/* ===== Bandeja de dados D&D em gaveta dupla =====
+   A barra do resultado (total + última rolagem) fica sempre à mostra;
+   embaixo dela, duas gavetas que abrem e fecham pelas abinhas:
+   🎲 Rolagem (Normal/Vantagem/Desvantagem + expressão livre) e
+   ★ Macros (favoritas). Uma aberta por vez — tocar na aberta fecha
+   as duas e a bandeja encolhe pra só a barra, devolvendo a ficha.
+   A altura real continua medida em history.js (--tray-h), então a
+   reserva de espaço acompanha abrir/fechar sem sobrepor a ficha.
+   Só variáveis do tema: vale papel/pergaminho/comic/neon. */
+#diceTray .inner{display:block}
+.tray-bar{
+  display:grid;align-items:center;column-gap:10px;row-gap:5px;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  grid-template-areas:"burst info tabs";
+}
+.tray-tabs{grid-area:tabs;display:flex;gap:6px;flex:none}
+.tray-tab{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:42px;padding:6px 12px 5px;background:var(--panel);color:var(--ink);
+  font-family:var(--font-body);font-size:15px;font-weight:700;
+  letter-spacing:0;text-transform:none;line-height:1.1;white-space:nowrap;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+}
+.tray-tab .tray-chev{flex:none;font-size:13px;line-height:1;transition:transform .18s ease}
+.tray-tab[aria-expanded="true"]{background:var(--yellow);color:var(--ink)}
+.tray-tab[aria-expanded="true"] .tray-chev{transform:rotate(90deg)}
+html[data-theme="neon"] .tray-tab{background:#101a3d;color:var(--ink)}
+html[data-theme="neon"] .tray-tab[aria-expanded="true"]{
+  background:var(--yellow);color:#031018;box-shadow:0 0 16px rgba(0,245,255,.65)}
+/* Modo ativo continua visível mesmo com a gaveta fechada: ninguém
+   rola com Vantagem/Desvantagem esquecida ligada. */
+.tray-mode-badge{
+  display:none;flex:none;background:var(--blue);color:#fff;
+  border:2px solid var(--ink);border-radius:999px;padding:0 8px;
+  font-size:12px;font-weight:800;line-height:1.5;white-space:nowrap;
+}
+.tray-mode-badge.on{display:inline-block}
+.tray-mode-badge[data-mode="dis"]{background:var(--red)}
+html[data-theme="neon"] .tray-mode-badge{color:#031018;border-color:var(--yellow)}
+.tray-drawer{
+  margin-top:6px;padding-top:7px;
+  border-top:3px dashed var(--ink);
+  animation:trayDrawerIn .18s ease-out;
+}
+.tray-drawer[hidden]{display:none!important}
+@keyframes trayDrawerIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.tray-drawer{animation:none}
+  .tray-tab .tray-chev{transition:none}}
+/* Gaveta 🎲 Rolagem: modos de um lado, expressão livre do outro. */
+#trayDrawerRoll{
+  display:grid;align-items:center;column-gap:12px;row-gap:6px;
+  grid-template-columns:auto minmax(0,1fr);
+}
+#diceTray .modes,#diceTray .free,#trayMacros{grid-area:auto}
+#diceTray .free{justify-content:flex-end;min-width:0}
+#diceTray .free input{width:150px;max-width:100%}
+#diceTray .modes button.on{background:var(--blue);color:#fff}
+html[data-theme="neon"] #diceTray .modes button.on{
+  background:var(--blue);color:#031018;box-shadow:0 0 14px rgba(0,163,255,.7)}
+/* Gaveta ★ Macros: chips quebram de linha e rolam por dentro se
+   forem muitas — nunca empurram a ficha pra fora da tela. */
+#trayMacros{
+  border-top:0;padding-top:0;flex-wrap:wrap;
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  max-height:min(32dvh,240px);
+}
+#trayMacros>*{flex:none}
+#trayMacros .muted{flex:1 1 150px;min-width:0;white-space:normal}
+@media(max-width:640px){
+  .tray-bar{
+    grid-template-columns:auto minmax(0,1fr);
+    grid-template-areas:"burst info" "tabs tabs";
+  }
+  .tray-tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}
+  .tray-tab{min-height:40px;padding:5px 6px;font-size:14px;min-width:0}
+  .tray-mode-badge{font-size:11px;padding:0 6px}
+  #trayDrawerRoll{grid-template-columns:minmax(0,1fr)}
+  #diceTray .modes{width:100%}
+  #diceTray .free{width:100%;justify-content:stretch}
+  #diceTray .free input{flex:1;width:auto;min-width:0}
+  #diceTray .free button{flex:none}
+  #trayMacros{max-height:min(36dvh,260px)}
+}
 </style>
 </head>
 <body>
@@ -2439,17 +2523,40 @@ html[data-theme="neon"] .t20-tabs button.on{background:var(--yellow);color:#0310
 <div id="modal"></div>
 </div>
 
+<!-- Bandeja de dados D&D em gaveta dupla: a barra do resultado fica
+     sempre à mostra e as abinhas abrem/fecham as duas gavetas
+     (🎲 Rolagem e ★ Macros), uma por vez. Estado em app.js
+     (setTrayDrawer), lembrado no aparelho. -->
 <div id="diceTray" class="hidden" role="region" aria-label="Bandeja de dados">
   <div class="inner">
-    <div id="trayBurst"><div id="trayTotal">–</div><div id="trayPow">POW!</div></div>
-    <div id="trayInfo"><div id="trayLabel">Bandeja de dados</div><div id="trayDetail">Toque numa perícia, ataque ou role aqui.</div></div>
-    <div class="modes" id="trayModes">
-      <button data-mode="normal" class="on" onclick="setRollMode('normal')">Normal</button>
-      <button data-mode="adv" onclick="setRollMode('adv')">Vantagem</button>
-      <button data-mode="dis" onclick="setRollMode('dis')">Desvantagem</button>
+    <div class="tray-bar">
+      <div id="trayBurst"><div id="trayTotal">–</div><div id="trayPow">POW!</div></div>
+      <div id="trayInfo"><div id="trayLabel">Bandeja de dados</div><div id="trayDetail">Toque numa perícia, ataque ou role aqui.</div></div>
+      <div class="tray-tabs" role="group" aria-label="Gavetas da bandeja de dados">
+        <button type="button" class="tray-tab" id="trayTabRoll" data-drawer="roll"
+          aria-expanded="true" aria-controls="trayDrawerRoll"
+          title="Abrir/fechar a gaveta de rolagem (modo e expressão livre)"
+          onclick="setTrayDrawer('roll')"><span aria-hidden="true">🎲</span> Rolagem
+          <span class="tray-mode-badge" id="trayModeBadge" data-mode="normal"></span>
+          <span class="tray-chev" aria-hidden="true">▸</span></button>
+        <button type="button" class="tray-tab" id="trayTabMacros" data-drawer="macros"
+          aria-expanded="false" aria-controls="trayDrawerMacros"
+          title="Abrir/fechar a gaveta de macros favoritas"
+          onclick="setTrayDrawer('macros')"><span aria-hidden="true">★</span> Macros
+          <span class="tray-chev" aria-hidden="true">▸</span></button>
+      </div>
     </div>
-    <div class="free"><input id="trayExpr" placeholder="2d6+3" aria-label="Expressão de dados" autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go"><button id="trayRoll">Rolar</button></div>
-    <div id="trayMacros" aria-label="Macros de rolagem favorita"></div>
+    <section class="tray-drawer" id="trayDrawerRoll" aria-label="Gaveta de rolagem">
+      <div class="modes" id="trayModes" role="group" aria-label="Modo da rolagem">
+        <button type="button" data-mode="normal" class="on" aria-pressed="true" onclick="setRollMode('normal')">Normal</button>
+        <button type="button" data-mode="adv" aria-pressed="false" onclick="setRollMode('adv')">Vantagem</button>
+        <button type="button" data-mode="dis" aria-pressed="false" onclick="setRollMode('dis')">Desvantagem</button>
+      </div>
+      <div class="free"><input id="trayExpr" placeholder="2d6+3" aria-label="Expressão de dados" autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go"><button type="button" id="trayRoll">Rolar</button></div>
+    </section>
+    <section class="tray-drawer" id="trayDrawerMacros" aria-label="Gaveta de macros favoritas" hidden>
+      <div id="trayMacros" aria-label="Macros de rolagem favorita"></div>
+    </section>
   </div>
 </div>
 
