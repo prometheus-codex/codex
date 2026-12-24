@@ -788,3 +788,48 @@ mapa, celular e PC, nos 4 temas. Cache `codex-v23`.
   passo certo (raça, classe, magia, item ou talento), também com
   crédito nas características/descrição da ficha montada. Cache
   `codex-v26`.
+- **🩺 Diagnóstico completo (2026-12-23)**: varredura nos dois
+  sistemas (criação, ficha, biblioteca, campanhas/mapa/chat, escudo,
+  oficina/comunidade, perfil/conversas, servidor, celular e 4 temas)
+  com correções em servidor e cliente. Servidor: fila serializada de
+  saves com escrita atômica e backup de arquivo corrompido (sem
+  regredir estado nem zerar em silêncio), posse de token no mapa
+  (jogador não substitui/edita token oculto ou alheio) e PV/CA de
+  monstro não revelado fora do payload do jogador/backup, ficha não
+  liga em campanha sem ser membro, retrato/imagem só com posse,
+  rate-limit em login/cadastro/código, código de campanha único com
+  crypto e rotação pelo mestre (`POST /api/campaigns/code`), sessão
+  expira em 30 dias, body malformado não derruba rota (413 limpo em
+  corpo gigante), ataque mirado usa a CA real do NPC sem vazar CA/PV
+  exatos no feed, trocar senha do Escudo revoga desbloqueios,
+  rolagem sem `total: null` e feed com teto, SSE só pra membros da
+  campanha, iniciativa sem ids duplicados, classe homebrew T20
+  persiste com os stats dela. O bloco `ADMIN_RESET` foi removido do
+  código. Cliente D&D: janela minimizada não duplica IDs da ficha,
+  salvar que falha avisa e desfaz o fantasma, trava de clique duplo
+  (subir de nível/criar/descanso), antecedente da guiada com bônus
+  certo, filtros da biblioteca não vazam pra Classes, tema neon
+  legível no pop-up de escolhas e nas abas T20, ficha só-leitura não
+  muta, level-up respeita escolha opcional, expertise/atributos da
+  guiada validados, scroll e digitação preservados nos re-renders,
+  armadura pesada ignora Destreza negativa. Cliente T20/módulos:
+  level-up de Humano/Osteon destravado, bônus Kallyanach +1/+1
+  inteiro, trocar raça/classe/origem aplica atributos/perícias/
+  traços, homebrew Usar (monstro/classe/item) funciona, busca não
+  come o primeiro clique, subir nível digitando abre as escolhas,
+  escudos sem pular pro topo nem apagar edição, biblioteca "Tudo"
+  com mostrar mais, guiada avisa pontos/perícias fora do padrão,
+  mapa sem corrida de canal/fila/poll, Oficina sem apagar
+  formulário. Cache `codex-v35`.
+- **🎲 Bandeja de dados D&D em gaveta dupla (2026-12-24)**: a barra do
+  resultado (total + última rolagem) fica sempre à mostra e as abinhas
+  abrem/fecham duas gavetas, uma por vez — 🎲 **Rolagem**
+  (Normal/Vantagem/Desvantagem + expressão livre) e ★ **Macros**
+  (favoritas, chips quebrando de linha e rolando por dentro se forem
+  muitas). Tocar na gaveta aberta fecha as duas e a bandeja encolhe
+  pra só a barra, devolvendo espaço pra ficha; a escolha fica lembrada
+  no aparelho (primeira vez a de rolagem nasce aberta) e Esc fecha.
+  Vantagem/Desvantagem ligada ganha selo na abinha, visível mesmo com
+  a gaveta fechada. A altura real segue medida (`--tray-h`), então a
+  reserva de espaço acompanha abrir/fechar sem sobrepor a ficha, no
+  celular e nos 4 temas. Cache `codex-v36`.
