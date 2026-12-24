@@ -746,10 +746,58 @@ window.toggleSection = id => {
   const state = sectionState(current.id); state[id] = open;
   try { sessionStorage.setItem('codex-sections-' + current.id, JSON.stringify(state)); } catch (e) {}
 };
-// ---------- Bandeja de dados fixa ----------
+// ---------- Bandeja de dados em gaveta dupla ----------
+// A barra do resultado fica sempre à mostra; as abinhas abrem/fecham
+// as duas gavetas (🎲 Rolagem: modo + expressão livre; ★ Macros:
+// favoritas), uma aberta por vez. Tocar na gaveta já aberta fecha as
+// duas e a bandeja encolhe pra só a barra. A escolha fica lembrada
+// neste aparelho (localStorage) — primeira vez, a de rolagem nasce
+// aberta pra nada do que já existia sumir de repente. A altura real
+// segue medida em history.js (--tray-h): abrir/fechar ajusta a
+// reserva de espaço sozinho, sem sobrepor a ficha.
+let trayDrawer = 'roll';
+try {
+  const savedDrawer = localStorage.getItem('codex-tray-drawer');
+  if (['roll', 'macros', 'none'].includes(savedDrawer)) trayDrawer = savedDrawer;
+} catch (e) { /* aparelho sem storage: vale na sessão */ }
+function applyTrayDrawer() {
+  document.querySelectorAll('.tray-tab').forEach(tab => {
+    const open = tab.dataset.drawer === trayDrawer;
+    tab.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const drawer = $(tab.getAttribute('aria-controls'));
+    if (drawer) drawer.hidden = !open;
+  });
+}
+window.setTrayDrawer = name => {
+  trayDrawer = trayDrawer === name ? 'none' : name;
+  try { localStorage.setItem('codex-tray-drawer', trayDrawer); } catch (e) {}
+  applyTrayDrawer();
+  // Macros sempre fresquinhas ao abrir (personagem/conta podem ter mudado).
+  if (trayDrawer === 'macros' && window.renderTrayMacros) renderTrayMacros();
+};
+// Esc dentro da bandeja fecha as gavetas e devolve o foco à abinha.
+$('diceTray').addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || trayDrawer === 'none') return;
+  const tab = document.querySelector('.tray-tab[data-drawer="' + trayDrawer + '"]');
+  setTrayDrawer(trayDrawer);
+  if (tab) tab.focus();
+});
+applyTrayDrawer();
 window.setRollMode = m => {
   rollMode = m;
-  document.querySelectorAll('#trayModes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  document.querySelectorAll('#trayModes button').forEach(b => {
+    const on = b.dataset.mode === m;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  // Selo na abinha: Vantagem/Desvantagem ligada aparece mesmo com a
+  // gaveta fechada, pra ninguém rolar com o modo esquecido.
+  const badge = $('trayModeBadge');
+  if (badge) {
+    badge.dataset.mode = m;
+    badge.textContent = m === 'adv' ? 'Vantagem' : m === 'dis' ? 'Desvantagem' : '';
+    badge.classList.toggle('on', m !== 'normal');
+  }
 };
 function showTray(show) {
   $('diceTray').classList.toggle('hidden', !show);
