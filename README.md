@@ -833,3 +833,24 @@ mapa, celular e PC, nos 4 temas. Cache `codex-v23`.
   a gaveta fechada. A altura real segue medida (`--tray-h`), então a
   reserva de espaço acompanha abrir/fechar sem sobrepor a ficha, no
   celular e nos 4 temas. Cache `codex-v36`.
+- **🏰 Campanhas — levas A/B/C (2026-12-24)**: painel "Campanha viva"
+  na gaveta (`public/campaign-plus.js` + `campaign-plus-server.js` +
+  adaptador): Hoje na mesa, diário de sessões (prep secreto, recap,
+  rascunho do feed), missões/relógios/facções/segredos com pistas,
+  bolso do grupo (fundo, dividir butim, transferir item), sessão
+  recorrente + presença, busca única com permissão, cena pronta
+  (snapshot automático pré-sessão), pastas/cena de pouso, assets,
+  modelos/regras da casa/sessão zero, co-mestre (Escudo/mapa como
+  mestre, sem código da mesa), espectador (só assiste), ver como
+  jogador, permissão por jogador + segredo na página, calendário do
+  mundo + linha do tempo, @menções/backlinks/grafo, convite por link
+  (espectador sem conta via guest, resgate após login), Web Push
+  (VAPID gerado no estado ou por env; handler no SW) e vista
+  unificada D&D/Tormenta/Ordem. Mapa/combate: pins ligados ao mundo,
+  banner de turno + "sua vez", duração de condições, resistência em
+  massa/área, iniciativa agrupada + lendárias/covil/reação, resumo
+  do combate, alinhar grade à imagem, paredes/portas/janelas com
+  visão poligonal e névoa explorada, clima, grade hexagonal e
+  telhado/copa. Diagnóstico local: sintaxe de todos os JS, servidor
+  descartável 38/38 (fluxo completo + vazamento) e unitários de
+  mapa/iniciativa. Cache `codex-v37`.
