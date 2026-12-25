@@ -666,7 +666,7 @@ function charForm(d, title, target, opts) {
       spellStatsManual: $('f_spellAtk').value !== '' || $('f_spellDc').value !== '',
       feats: $('f_feats').value.split(',').map(s => s.trim()).filter(Boolean),
       skills: formSkills, choices: formChoices, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
-      acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, acBonus: d.acBonus, hpMode: d.hpMode,
+      acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, armorMagicBonus: d.armorMagicBonus, shieldMagicBonus: d.shieldMagicBonus, acBonus: d.acBonus, hpMode: d.hpMode,
       lineage: formLineage, speciesHomebrew: d.speciesHomebrew, speed: d.speed, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
       concentration: d.concentration, deathSaves: d.deathSaves, adoradoPeloDestino: d.adoradoPeloDestino, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
     try {
@@ -1218,7 +1218,7 @@ function renderSheet() {
     <p class="sheet-meta"><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
     <div class="sheet-stats">
       <div class="stat stat-ca" style="cursor:default"><span>CA ${c.acMode==='auto'?'(automática)':'(manual)'}</span><b>${c.armorClass}</b>
-        <span class="muted stat-detail">${c.acMode==='auto'?esc(der.ac.why):'edite em Combate p/ automatizar'}</span></div>
+        <span class="muted stat-detail">${c.acMode==='auto'?esc(der.ac.why):[(c.armorMagicBonus?'armadura +'+c.armorMagicBonus:''),(c.shieldMagicBonus?'escudo +'+c.shieldMagicBonus:'')].filter(Boolean).join(' · ')||'edite em Combate p/ automatizar'}</span></div>
       <div class="stat stat-hp" style="cursor:default"><span>PV${hasFeat(c,'Tough') ? ' (+' + toughBonusFor(c) + ' Robustez)' : ''}${c.hpTemp ? ' · temp ' + c.hpTemp : ''}</span><b>${c.hpCurrent}/${c.hpMax}</b>
         <div class="stat-controls"><input id="hpAmt" type="number" value="1" min="0" aria-label="Quantidade de PV">
         <button class="small" onclick="hpApply(-1)">dano</button><button class="small ghost" onclick="hpApply(1)">cura</button>
@@ -1252,6 +1252,10 @@ function renderSheet() {
       <label style="display:inline;margin:0">Armadura <select onchange="setArmor(this.value)" style="width:auto;padding:5px">
         ${Object.keys(RULES.ARMORS).map(a=>`<option ${c.equippedArmor===a?'selected':''}>${a}</option>`).join('')}</select></label>
       <label style="display:inline;margin:0"><input type="checkbox" style="width:auto" ${c.equippedShield?'checked':''} onchange="setShield(this.checked)"> Escudo</label>
+      <label style="display:inline;margin:0">Armadura mágica <select onchange="setArmorMagic(this.value)" style="width:auto;padding:5px" aria-label="Bônus mágico da armadura">
+        ${[0,1,2,3].map(n=>`<option value="${n}" ${(c.armorMagicBonus||0)===n?'selected':''}>${n?'+'+n:'—'}</option>`).join('')}</select></label>
+      <label style="display:inline;margin:0">Escudo mágico <select onchange="setShieldMagic(this.value)" style="width:auto;padding:5px" aria-label="Bônus mágico do escudo">
+        ${[0,1,2,3].map(n=>`<option value="${n}" ${(c.shieldMagicBonus||0)===n?'selected':''}>${n?'+'+n:'—'}</option>`).join('')}</select></label>
       <button class="small ghost" onclick="toggleAcMode()">${c.acMode==='auto'?'CA manual':'Automatizar CA'}</button>
       <button class="small ghost" onclick="toggleHpMode()">${c.hpMode==='auto'?'PV manual':'Automatizar PV máx'}</button>
       <span class="muted">CA ${c.armorClass}${c.acMode==='auto'?' = '+esc(der.ac.why):''} · PV máx pela fórmula: ${der.hpMaxAuto}</span>
@@ -1817,6 +1821,8 @@ window.hpTemp = async () => {
 };
 window.setArmor = async v => { current.equippedArmor = v; current.acMode = 'auto'; await saveOrAlert(); await refresh(); };
 window.setShield = async v => { current.equippedShield = !!v; current.acMode = 'auto'; await saveOrAlert(); await refresh(); };
+window.setArmorMagic = async v => { current.armorMagicBonus = Math.max(0, Math.min(3, parseInt(v, 10) || 0)); current.acMode = 'auto'; await saveOrAlert(); await refresh(); };
+window.setShieldMagic = async v => { current.shieldMagicBonus = Math.max(0, Math.min(3, parseInt(v, 10) || 0)); if (current.shieldMagicBonus) current.equippedShield = true; current.acMode = 'auto'; await saveOrAlert(); await refresh(); };
 window.toggleAcMode = async () => { current.acMode = current.acMode === 'auto' ? 'manual' : 'auto'; await saveOrAlert(); await refresh(); };
 window.toggleHpMode = async () => { current.hpMode = current.hpMode === 'auto' ? 'manual' : 'auto'; await saveOrAlert(); await refresh(); };
 window.toggleCondition = async n => {
