@@ -854,3 +854,12 @@ mapa, celular e PC, nos 4 temas. Cache `codex-v23`.
   telhado/copa. Diagnóstico local: sintaxe de todos os JS, servidor
   descartável 38/38 (fluxo completo + vazamento) e unitários de
   mapa/iniciativa. Cache `codex-v37`.
+- **🛡️ Armadura +1 e escudo +1 do Aurelian (2026-12-25)**: bônus
+  mágico de armadura/escudo virou campo da ficha D&D
+  (`armorMagicBonus`/`shieldMagicBonus`, +0 a +3, seletores no
+  Combate), somado na CA automática no cliente (`rules.js`) e no
+  servidor (`sanitizeChar`, espelho). A ficha existente do Aurelian
+  migra sozinha na primeira vista/lista/salvamento: campos nascem
+  +1/+1, escudo equipado, Cota de Malha assumida se nenhuma armadura
+  estava marcada e CA manual 18 → 20 (só o migrado, nunca de novo
+  depois de gravado). Cache `codex-v39`.
