@@ -668,7 +668,7 @@ function charForm(d, title, target, opts) {
       skills: formSkills, choices: formChoices, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
       acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, acBonus: d.acBonus, hpMode: d.hpMode,
       lineage: formLineage, speciesHomebrew: d.speciesHomebrew, speed: d.speed, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
-      concentration: d.concentration, deathSaves: d.deathSaves, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
+      concentration: d.concentration, deathSaves: d.deathSaves, adoradoPeloDestino: d.adoradoPeloDestino, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
     try {
       if (opts.npcCampaignId && window.GmPanel) {
         const r = opts.npcSheetId
@@ -1062,6 +1062,91 @@ function attackNumbers(c, a) {
   return { bonus, damage, tags };
 }
 
+// ---------- Adorado pelo destino (cartão nomeado do Aurelian) ----------
+// Contadores próprios da ficha: sucessos 0/2, falhas 0/4, salvos em
+// c.adoradoPeloDestino (whitelist no sanitizeChar do servidor). A ficha
+// já existente em produção não tem o campo: o cartão aparece ao abrir
+// pelo nome do personagem, sem migração manual, e o primeiro ajuste
+// persiste o campo. Quem já tiver o campo (ou valor antigo em
+// featState) mantém os valores; nenhum outro personagem vê o cartão.
+const ADORADO_MAX = { successes: 2, failures: 4 };
+function adoradoState(c) {
+  const raw = (c.adoradoPeloDestino && typeof c.adoradoPeloDestino === 'object' && !Array.isArray(c.adoradoPeloDestino))
+    ? c.adoradoPeloDestino
+    : (c.featState && c.featState.adoradoPeloDestino && typeof c.featState.adoradoPeloDestino === 'object'
+        && !Array.isArray(c.featState.adoradoPeloDestino))
+      ? c.featState.adoradoPeloDestino : null;
+  if (!raw && normName(c.name) !== 'aurelian steelguard') return null;
+  const clamp = (v, max) => { const n = parseInt(v, 10); return isNaN(n) ? 0 : Math.max(0, Math.min(max, n)); };
+  return { successes: clamp(raw && raw.successes, ADORADO_MAX.successes),
+           failures: clamp(raw && raw.failures, ADORADO_MAX.failures) };
+}
+function adoradoCounter(field, label, value) {
+  const max = ADORADO_MAX[field];
+  return `<div class="fate-counter fate-${field}">
+    <span class="fate-counter-label">${label}
+      <span class="fate-pips" aria-hidden="true">${'●'.repeat(value)}${'○'.repeat(max - value)}</span></span>
+    <span class="fate-controls">
+      <button type="button" class="ghost" aria-label="Diminuir ${label.toLowerCase()}" onclick="adoradoAdjust('${field}',-1)">−</button>
+      <b class="fate-value" aria-label="${label}: ${value} de ${max}">${value}/${max}</b>
+      <button type="button" aria-label="Aumentar ${label.toLowerCase()}" onclick="adoradoAdjust('${field}',1)">+</button>
+    </span></div>`;
+}
+function adoradoCard(c) {
+  const st = adoradoState(c);
+  if (!st) return '';
+  return `<section class="fate-card" aria-label="Adorado pelo destino">
+    <h3 class="fate-title">★ Adorado pelo destino</h3>
+    ${adoradoCounter('successes', 'Sucessos', st.successes)}
+    ${adoradoCounter('failures', 'Falhas', st.failures)}
+  </section>`;
+}
+// Toque responde na hora (re-render local) e a gravação vai atrás, em
+// fila: toques rápidos seguidos não disparam salvamentos concorrentes
+// da ficha inteira, e o último valor é o que fica persistido.
+let adoradoSaving = false, adoradoDirty = false;
+window.adoradoAdjust = (field, delta) => {
+  if (!current || current.readonly || !ADORADO_MAX[field]) return;
+  const st = adoradoState(current);
+  if (!st) return;
+  const next = Math.max(0, Math.min(ADORADO_MAX[field], st[field] + delta));
+  if (next === st[field] && current.adoradoPeloDestino) return; // já no limite
+  current.adoradoPeloDestino = { ...st, [field]: next };
+  renderSheet();
+  adoradoDirty = true;
+  if (adoradoSaving) return;
+  adoradoSaving = true;
+  (async () => {
+    try {
+      while (adoradoDirty) {
+        adoradoDirty = false;
+        if (!await saveOrAlert()) break; // saveOrAlert já avisou e recarregou
+      }
+    } finally { adoradoSaving = false; }
+  })();
+};
+// Atalhos rápidos da ficha (celular): abrem a seção e rolam até ela,
+// sem precisar caçar o acordeão fechado. Só navegação — vale também
+// na ficha somente-leitura, e não rola dado nenhum.
+window.jumpSection = id => {
+  const el = (window.__sheetBody || document).querySelector(`.acc[data-section="${id}"]`);
+  if (!el || !current) return;
+  if (!el.classList.contains('open')) toggleSection(id);
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+window.jumpFate = () => {
+  const el = (window.__sheetBody || document).querySelector('.fate-card');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+function sheetJumpBar(c) {
+  const jumps = [['combate', '⚔ Combate'], ['magias', '✨ Magias'], ['pericias', '🎯 Perícias'],
+    ['talentos', '★ Talentos'], ['inventario', '🎒 Inventário'], ['notas', '📝 Notas']];
+  return `<nav class="sheet-jumps" aria-label="Atalhos da ficha">
+    ${adoradoState(c) ? '<button type="button" class="small sheet-jump fate-jump" onclick="jumpFate()">★ Adorado pelo destino</button>' : ''}
+    ${jumps.map(([id, label]) => `<button type="button" class="small ghost sheet-jump" onclick="jumpSection('${id}')">${label}</button>`).join('')}
+  </nav>`;
+}
+
 function renderSheet() {
   const c = current; if (!c) return;
   // 1: com janela já aberta (mesmo minimizada/fechada), nunca renderiza
@@ -1121,7 +1206,8 @@ function renderSheet() {
         ? `<button class="small ghost" onclick="openSheetChoices()">🧭 Escolhas da raça/classe${dndPendingChoiceCount(c) ? ' (' + dndPendingChoiceCount(c) + ' pendente' + (dndPendingChoiceCount(c) > 1 ? 's' : '') + ')' : ''}</button>`
         : `<button class="small ghost" disabled title="Sem escolhas neste nível">🧭 Escolhas (sem escolhas neste nível)</button>`}
       <button class="small" onclick="levelUp()">Subir de nível</button>
-    </div></div>
+    </div>
+    ${sheetJumpBar(c)}</div>
     <div class="sheet-head">${portraitImg(c, 'portrait-img portrait-sheet')}
       <div class="sheet-head-body"><p class="muted" style="margin:0">${esc(c.className)}${c.subclass ? ' · ' + esc(c.subclass) : ''} nível ${c.level} · ${esc(c.species)}${c.lineage ? ' (' + esc(c.lineage) + ')' : ''} · ${esc(c.background)} · ${esc(c.alignment)}</p>
       ${c.speciesHomebrew ? `<p class="muted" style="margin:4px 0 0">🧝 ${esc(c.speciesHomebrew.name)}${c.speciesHomebrew.size ? ' · tamanho ' + esc(c.speciesHomebrew.size) : ''}${c.speciesHomebrew.darkvision ? ' · visão no escuro ' + esc(c.speciesHomebrew.darkvision) : ''}${c.speciesHomebrew.traits ? '<br><b>Traços:</b> ' + esc(c.speciesHomebrew.traits) : ''}</p>` : ''}
@@ -1151,6 +1237,7 @@ function renderSheet() {
           <button class="small ghost" onclick="autoSpellStats()">automático</button>
         </div></div>
     </div>
+    ${adoradoCard(c)}
     ${accSection(sec, 'atributos', 'Atributos e resistências', 'clique para rolar', `
     <div class="ability-grid">${ABILITIES.map(([k,n]) => {
       const saveBonus = mod(c.abilities[k]) + (c.saveProficiencies[k] ? prof : 0);
@@ -1247,7 +1334,7 @@ function renderSheet() {
     // 7: readonly de verdade — nem Tab+Enter foca/ativa os controles
     // (só os cabeçalhos de seção, pra ler as partes recolhidas).
     target.querySelectorAll(
-      'button:not(.acc-head), input, select, textarea, a, .gear-menu > summary, .cond-chip'
+      'button:not(.acc-head):not(.sheet-jump), input, select, textarea, a, .gear-menu > summary, .cond-chip'
     ).forEach(el => {
       el.inert = true;
       if ('disabled' in el) el.disabled = true;
