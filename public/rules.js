@@ -155,7 +155,15 @@ const RULES = (() => {
       if (c.className === 'Monge') why += ' (monge perde Defesa sem Armadura)';
     }
     let extra = 0; const parts = [];
-    if (c.equippedShield) { extra += 2; parts.push('escudo +2'); }
+    const armorMagic = Math.max(0, Math.min(3, parseInt(c.armorMagicBonus, 10) || 0));
+    if (armorMagic && c.equippedArmor && c.equippedArmor !== 'Nenhuma') {
+      extra += armorMagic; parts.push('armadura +' + armorMagic);
+    }
+    if (c.equippedShield) {
+      extra += 2; parts.push('escudo +2');
+      const shieldMagic = Math.max(0, Math.min(3, parseInt(c.shieldMagicBonus, 10) || 0));
+      if (shieldMagic) { extra += shieldMagic; parts.push('escudo +' + shieldMagic); }
+    }
     if (c.acBonus) { extra += +c.acBonus; parts.push('bônus ' + (+c.acBonus > 0 ? '+' : '') + c.acBonus); }
     return { value: base + extra, why: why + (parts.length ? ' · ' + parts.join(' · ') : '') };
   }
