@@ -2874,6 +2874,19 @@ function sanitizeChar(d) {
     exhaustion: num(d.exhaustion, 0, 0, 6),
     concentration: String(d.concentration || '').slice(0, 80),
     deathSaves: { successes: num((d.deathSaves||{}).successes, 0, 0, 3), failures: num((d.deathSaves||{}).failures, 0, 0, 3) },
+    // Adorado pelo destino (poder do Aurelian): contadores próprios,
+    // sucessos 0–2 e falhas 0–4. Sem o campo, fica undefined e a ficha
+    // reconhece o cartão pelo nome do personagem (sem migração); valor
+    // antigo guardado em featState também é preservado/migrado pra cá.
+    adoradoPeloDestino: (() => {
+      const raw = (d.adoradoPeloDestino && typeof d.adoradoPeloDestino === 'object' && !Array.isArray(d.adoradoPeloDestino))
+        ? d.adoradoPeloDestino
+        : (d.featState && typeof d.featState === 'object' && !Array.isArray(d.featState)
+            && d.featState.adoradoPeloDestino && typeof d.featState.adoradoPeloDestino === 'object'
+            && !Array.isArray(d.featState.adoradoPeloDestino))
+          ? d.featState.adoradoPeloDestino : null;
+      return raw ? { successes: num(raw.successes, 0, 0, 2), failures: num(raw.failures, 0, 0, 4) } : undefined;
+    })(),
     hitDiceUsed: num(d.hitDiceUsed, 0, 0, 20),
     resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
     // Escolhas de progressão: estilo de luta, ordem, invocações, metamagia, manobras, maestria
