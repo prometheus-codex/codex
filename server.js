@@ -537,7 +537,15 @@ function readBody(req) {
 // Ficha como os outros a veem: whitelist via sanitizeChar + nome do dono.
 // Nada de rollControl/isAdmin/ownerId/campaignIds: a ficha do ADM, na
 // vista do mestre, é uma ficha comum, sem marca dos controles discretos.
+function migrateMagicEquipment(c) {
+  if (c && String(c.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim() === 'aurelian steelguard' &&
+      (c.armorMagicBonus == null || c.shieldMagicBonus == null)) {
+    Object.assign(c, sanitizeChar(c)); // grava +1/+1 e a CA nova no registro
+  }
+  return c;
+}
 function sheetView(c, viewer) {
+  migrateMagicEquipment(c);
   applySpellStats(c); applyFeatEffects(c);
   (c.spells || []).forEach(sp => { if (sp.prepared === undefined) sp.prepared = true; });
   const owner = state.users.find(u => u.id === c.ownerId);
@@ -549,6 +557,7 @@ function sheetView(c, viewer) {
   });
 }
 function charSummary(c) {
+  migrateMagicEquipment(c);
   applySpellStats(c); applyFeatEffects(c);
   const owner = state.users.find(u => u.id === c.ownerId);
   return { id: c.id, name: c.name, className: c.className, subclass: c.subclass || '',
@@ -1341,7 +1350,7 @@ async function handle(req, res) {
   if (p === '/api/characters' && req.method === 'GET') {
     // Normaliza fichas antigas (sem ataque de magia/CD ou sem marca de preparada)
     const mine = state.characters.filter(c => c.ownerId === me.id);
-    mine.forEach(c => { applySpellStats(c); applyFeatEffects(c); c.macros = sanitizeMacros(c.macros); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
+    mine.forEach(c => { migrateMagicEquipment(c); applySpellStats(c); applyFeatEffects(c); c.macros = sanitizeMacros(c.macros); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
     return send(res, 200, { characters: mine, limit: me.isAdmin ? null : 5 });
   }
   if (p === '/api/characters' && req.method === 'POST') {
@@ -2039,7 +2048,7 @@ async function handle(req, res) {
       return send(res, 200, gmServer.revealedView(camp));
     }
     if (p === '/api/gm/encounter/roll' && req.method === 'POST') {
-      state.characters.forEach(c => { applySpellStats(c); applyFeatEffects(c); });
+      state.characters.forEach(c => { migrateMagicEquipment(c); applySpellStats(c); applyFeatEffects(c); });
       const r = gmServer.answerEncounter(camp, state.characters, state.users, me,
         body.characterId, () => 1 + Math.floor(Math.random() * 20));
       if (r.error) return send(res, r.code || 400, { error: r.error });
@@ -2079,7 +2088,7 @@ async function handle(req, res) {
         passwordSet: true, campaignName: camp.name });
     }
     if (p === '/api/gm' && req.method === 'GET') {
-      state.characters.forEach(c => { applySpellStats(c); applyFeatEffects(c); });
+      state.characters.forEach(c => { migrateMagicEquipment(c); applySpellStats(c); applyFeatEffects(c); });
       return send(res, 200, gmServer.gmView(camp, state.characters, state.users));
     }
     if (req.method === 'POST') {
@@ -2306,7 +2315,7 @@ async function handle(req, res) {
       } else if (p === '/api/gm/initiative') {
         const rollD20 = () => 1 + Math.floor(Math.random() * 20);
         if (body.action === 'startEncounter') {
-          state.characters.forEach(c => { applySpellStats(c); applyFeatEffects(c); });
+          state.characters.forEach(c => { migrateMagicEquipment(c); applySpellStats(c); applyFeatEffects(c); });
           r = gmServer.startEncounter(camp, state.characters, state.users, body, rollD20);
         } else if (body.action === 'rollRemaining') {
           r = gmServer.rollRemaining(camp, rollD20);
@@ -2854,6 +2863,11 @@ function sanitizeChar(d) {
     acMode: d.acMode === 'auto' ? 'auto' : 'manual',
     equippedArmor: String(d.equippedArmor || '').slice(0, 60),
     equippedShield: !!d.equippedShield,
+    // Bônus mágico da armadura/escudo equipados (+1 a +3): entra na CA
+    // automática junto da base. Ausente = 0, exceto na migração do
+    // Aurelian logo abaixo (armadura +1 e escudo +1 pedidos por ele).
+    armorMagicBonus: num(d.armorMagicBonus, 0, 0, 3),
+    shieldMagicBonus: num(d.shieldMagicBonus, 0, 0, 3),
     acBonus: num(d.acBonus, 0, -10, 10),
     hpMode: d.hpMode === 'auto' ? 'auto' : 'manual',
     lineage: String(d.lineage || '').slice(0, 60),
@@ -2926,6 +2940,25 @@ function sanitizeChar(d) {
     c.proficiencyBonus = profForLevel(c.level);
     c.spellSlots = multiclassSlots(c.classes, d.spellSlots);
   }
+  // Aurelian Steelguard: armadura +1 e escudo +1 (pedido de 2026-12-25).
+  // A ficha antiga não tem os campos: na primeira passagem pelo
+  // sanitize (vista, lista ou salvamento) eles nascem +1/+1, o escudo
+  // fica equipado e, se nenhuma armadura estava marcada, a base que
+  // fecha a CA conhecida dele (18 = Cota de Malha 16 + escudo 2) é
+  // assumida. Em CA manual o total sobe só o que foi migrado (+2:
+  // 18 -> 20); em automática o recálculo abaixo já soma os bônus.
+  // Depois de gravados os campos, nunca soma de novo.
+  const aurelianMagicMigrated =
+    String(c.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim() === 'aurelian steelguard' &&
+    (d.armorMagicBonus == null || d.shieldMagicBonus == null);
+  if (aurelianMagicMigrated) {
+    let migrated = 0;
+    if (d.armorMagicBonus == null) { c.armorMagicBonus = 1; migrated += 1; }
+    if (d.shieldMagicBonus == null) { c.shieldMagicBonus = 1; migrated += 1; }
+    c.equippedShield = true;
+    if (!c.equippedArmor || c.equippedArmor === 'Nenhuma') c.equippedArmor = 'Cota de Malha';
+    if (c.acMode !== 'auto') c.armorClass = Math.min(40, c.armorClass + migrated);
+  }
   // CA automática a partir de armadura/escudo/Destreza (espelho de rules.js)
   if (c.acMode === 'auto') {
     const ARMOR_BASE = { 'Acolchoada':[11,99],'Couro':[11,99],'Couro Batido':[12,99],'Pele':[12,2],'Camisão de Malha':[13,2],'Cota de Escamas':[14,2],'Peitoral':[14,2],'Meia Placa':[15,2],'Cota de Anéis':[14,0],'Cota de Malha':[16,0],'Talas':[17,0],'Placas':[18,0] };
@@ -2937,7 +2970,10 @@ function sanitizeChar(d) {
       const [b, cap] = ARMOR_BASE[c.equippedArmor];
       base = b + (cap === 0 ? 0 : Math.min(dex, cap)); // pesada ignora Des (negativa também)
     }
-    c.armorClass = base + (c.equippedShield ? 2 : 0) + c.acBonus;
+    const armorMagic = (c.equippedArmor && c.equippedArmor !== 'Nenhuma' && ARMOR_BASE[c.equippedArmor])
+      ? c.armorMagicBonus : 0;
+    const shieldMagic = c.equippedShield ? c.shieldMagicBonus : 0;
+    c.armorClass = base + (c.equippedShield ? 2 : 0) + armorMagic + shieldMagic + c.acBonus;
   }
   // PV máximo automático: dado de vida + Constituição (média nos níveis seguintes)
   if (c.hpMode === 'auto') {
