@@ -1279,7 +1279,7 @@ function renderSheet() {
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
         ${plusD4Chip(c)}${starMarkBtn(c)}
       </div></div></div>
-    <p class="muted sheet-meta">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
+    <p class="muted sheet-meta">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false&&!x.alwaysPrepared).length + '/' + der.preparedMax : ''}</p>
     <p class="sheet-meta"><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
     <div class="sheet-stats">
       <div class="stat stat-ca" style="cursor:default"><span>CA ${c.acMode==='auto'?'(automática)':'(manual)'}</span><b>${c.armorClass}</b>
@@ -1355,11 +1355,11 @@ function renderSheet() {
       <button class="small ghost" onclick="slotUse(${i},1)">usar</button> <button class="small ghost" onclick="slotUse(${i},-1)">devolver</button></span>`).join('') || '<span class="muted">Sem espaços (classe não conjuradora ou nível baixo).</span>'}</div>
     <p class="muted">Clique numa magia pra conjurar e enviar ao chat da campanha. ● preparada · ○ conhecida, não preparada (truques estão sempre preparados)${hasFeat(c,'Magic Initiate') ? ' · ★ magia do Iniciado em Magia, com 1 uso gratuito por descanso longo' : ''}</p>
     ${hasFeat(c,'War Caster') ? `<div class="row"><button class="small" onclick="concentrationRoll()">Concentração (vantagem, Conjurador de Guerra)</button></div>` : ''}
-    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.prepared !== false; const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : ''; const disp = typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name; const canCast = !c.readonly; return `<div class="skill spell-row${canCast ? ' castable' : ''}"${canCast ? ` onclick="castSpell(${i})" title="Conjurar e enviar ao chat da campanha"` : ''}><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(disp)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
+    <div>${(c.spells||[]).map((s,i)=>{ const prep = s.level===0 || s.alwaysPrepared || s.prepared !== false; const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : ''; const disp = typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name; const canCast = !c.readonly; return `<div class="skill spell-row${canCast ? ' castable' : ''}"${canCast ? ` onclick="castSpell(${i})" title="Conjurar e enviar ao chat da campanha"` : ''}><span>${prep?'●':'○'} ${s.level===0?'Truque':s.level+'º'} · <b>${esc(disp)}</b> <span class="muted">${prep?'preparada':'não preparada'}</span>${s.alwaysPrepared ? ` <span class="feat-badge on">☀ sempre preparada${s.source ? ' · ' + esc(s.source) : ''}</span>` : ''}${s.fromFeat ? ` <span class="feat-badge on">★ ${esc(s.fromFeat)}${s.level===1 ? (s.freeUsed ? ' · uso gratuito usado' : ' · uso gratuito disponível') : ''}</span>` : ''}${det ? `<br><span class="muted">${esc(det)}</span>` : ''}</span>
       <span class="spell-actions">${canCast ? `<button class="small" onclick="event.stopPropagation();castSpell(${i})">✨ Conjurar</button>` : ''}
       ${s.fromFeat && s.level===1 ? `<button class="small" ${s.freeUsed ? 'disabled' : ''} onclick="event.stopPropagation();useFreeSpell(${i})">usar grátis</button>` : ''}
       ${hasFeat(c,'Magic Initiate') ? `<button class="small ghost" onclick="event.stopPropagation();toggleFeatSpell(${i})">${s.fromFeat ? 'tirar do talento' : '★ talento'}</button>` : ''}
-      ${s.level>0?`<button class="small ghost" onclick="event.stopPropagation();togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
+      ${s.level>0&&!s.alwaysPrepared?`<button class="small ghost" onclick="event.stopPropagation();togglePrepared(${i})">${prep?'despreparar':'preparar'}</button>`:''}
       <button class="small ghost" onclick="event.stopPropagation();delSpell(${i})">×</button></span></div>`; }).join('') || '<p class="muted">Nenhuma magia.</p>'}</div>
     <div class="row"><input id="spellName" placeholder="Nome da magia" style="flex:2"><input id="spellLevel" type="number" min="0" max="9" value="1" style="flex:1">
       <label style="display:inline;font-weight:normal;margin:0"><input id="spellPrepared" type="checkbox" checked style="width:auto"> preparada</label>
@@ -1427,7 +1427,7 @@ window.delAttack = async i => { current.attacks.splice(i, 1); await saveOrAlert(
 window.addSpell = async () => { const lvl = +sheetEl('spellLevel').value || 0; current.spells.push({ id: 's' + Date.now(), name: sheetEl('spellName').value || 'Magia', level: lvl, prepared: lvl === 0 ? true : sheetEl('spellPrepared').checked }); await saveOrAlert(); renderSheet(); };
 window.useFreeSpell = i => castSpell(i, { useFree: true });
 window.toggleFeatSpell = async i => { const s = current.spells[i]; if (s.fromFeat) { delete s.fromFeat; delete s.freeUsed; } else { s.fromFeat = 'Iniciado em Magia'; if (s.level === 1) s.freeUsed = false; } await saveOrAlert(); renderSheet(); };
-window.togglePrepared = async i => { const s = current.spells[i]; s.prepared = s.prepared === false; await saveOrAlert(); renderSheet(); };
+window.togglePrepared = async i => { const s = current.spells[i]; if (s.alwaysPrepared) return; s.prepared = s.prepared === false; await saveOrAlert(); renderSheet(); };
 window.delSpell = async i => { current.spells.splice(i, 1); await saveOrAlert(); renderSheet(); };
 
 // ---------- Conjurar magia clicando nela ----------
@@ -1451,7 +1451,7 @@ window.castSpell = (i, opts) => {
   if (!c || !s || c.readonly || castBusy) return;
   const disp = typeof spellDisplayName === 'function' ? spellDisplayName(s.name) : s.name;
   const det = typeof spellDetailFor === 'function' ? spellDetailFor(s.name) : '';
-  const prep = s.level === 0 || s.prepared !== false;
+  const prep = s.level === 0 || s.alwaysPrepared || s.prepared !== false;
   const camps = castCampaignsFor(c);
   const slots = (c.spellSlots || []).map((slot, idx) => ({ slot, idx }))
     .filter(x => s.level > 0 && x.slot.level >= s.level && (x.slot.used || 0) < (x.slot.max || 0));
