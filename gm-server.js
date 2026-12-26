@@ -460,7 +460,7 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
     const entries = [];
     for (const p of partySummary(campaign, characters, users)) {
       entries.push({ id: newId('ini'), kind: 'character', refId: p.id, name: p.name,
-        bonus: p.initiativeBonus, total: rollD20() + p.initiativeBonus, secret: false });
+        bonus: p.initiativeBonus, total: rollD20(p.id) + p.initiativeBonus, secret: false });
     }
     // NPCs de mesmo nome = grupo: uma rolagem só pra todos (agrupada).
     const groupTotals = {};
@@ -515,7 +515,7 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
     }
     const entry = normalizeEntry({ id: newId('ini'), kind, refId, name: name || 'Sem nome', bonus,
       total: input.total != null && input.total !== '' ? num(input.total, 0, -50, 100)
-        : rollD20() + bonus,
+        : rollD20(kind === 'character' ? refId : null) + bonus,
       secret,
       groupId: input.groupId ? String(input.groupId).slice(0, 64) : '',
       groupName: str(input.groupName, 60),
@@ -688,7 +688,7 @@ function initiativeAction(campaign, characters, users, input, rollD20) {
 // ele com "rolar pelos que faltam" (ou já inicia em modo automático).
 function encounterRoll(campaign, req, rollD20, auto) {
   const ini = campaign.gmInitiative;
-  const die = rollD20();
+  const die = rollD20(req.characterId);
   req.die = die;
   req.total = die + req.bonus;
   req.status = auto ? 'auto' : 'rolled';
