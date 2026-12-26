@@ -2391,8 +2391,13 @@ async function handle(req, res) {
         else kept = Math.max(kept, Math.max(1, Math.min(20, me.rollControl.value)));
         dice = [kept]; me.rollControl = null;
       }
-      result = { dice, bonus, total: kept + bonus, kept, crit: kept === 20, fumble: kept === 1 };
-      detail = `d20 [${dice.join(', ')}]${bonus ? (bonus > 0 ? '+' : '') + bonus : ''}${result.crit ? ' — CRÍTICO' : result.fumble ? ' — FALHA NATURAL' : ''}`;
+      // Tag +1d4 (ficha do Aurelian): dado extra somado ao total da
+      // rolagem de d20, mostrado no detalhe/feed. Crítico/falha
+      // natural continuam sendo só do d20 mantido. Expressões (dano,
+      // macros, rolador livre) caem no ramo acima e não recebem.
+      const extraD4 = body.plusD4 ? 1 + Math.floor(Math.random() * 4) : 0;
+      result = { dice, bonus, extraD4, total: kept + bonus + extraD4, kept, crit: kept === 20, fumble: kept === 1 };
+      detail = `d20 [${dice.join(', ')}]${bonus ? (bonus > 0 ? '+' : '') + bonus : ''}${extraD4 ? ' +1d4 [' + extraD4 + ']' : ''}${result.crit ? ' — CRÍTICO' : result.fumble ? ' — FALHA NATURAL' : ''}`;
     }
     const rollCamp = body.campaignId ? state.campaigns.find(c => c.id === body.campaignId && mapServer.canAccess(c, me)) : null;
     // Rolagem secreta do mestre: só dono/admin da campanha, e fica fora
@@ -2408,12 +2413,12 @@ async function handle(req, res) {
         label: body.label || 'Rolagem secreta', characterName: body.characterName || me.username,
         detail, total: result.total, crit: result.crit, fumble: result.fumble });
       await saveSoon();
-      return send(res, 200, { roll: secretRoll, dice: result.dice, crit: !!result.crit, fumble: !!result.fumble, secret: true });
+      return send(res, 200, { roll: secretRoll, dice: result.dice, extraD4: result.extraD4 || 0, crit: !!result.crit, fumble: !!result.fumble, secret: true });
     }
     const roll = { id: state.seq++, ownerId: me.id, campaignId: rollCamp ? rollCamp.id : null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
     pushRoll(roll); await saveSoon();
     leva3.broadcast('roll', { campaignId: roll.campaignId });
-    return send(res, 200, { roll: publicRoll(roll), dice: result.dice, crit: !!result.crit, fumble: !!result.fumble });
+    return send(res, 200, { roll: publicRoll(roll), dice: result.dice, extraD4: result.extraD4 || 0, crit: !!result.crit, fumble: !!result.fumble });
   }
   if (p === '/api/rolls' && req.method === 'GET') {
     const campId = parseInt(url.searchParams.get('campaignId') || '0', 10);
@@ -2901,6 +2906,10 @@ function sanitizeChar(d) {
           ? d.featState.adoradoPeloDestino : null;
       return raw ? { successes: num(raw.successes, 0, 0, 2), failures: num(raw.failures, 0, 0, 4) } : undefined;
     })(),
+    // Tag +1d4 do Aurelian: ligada, soma 1d4 às rolagens de d20 da
+    // ficha (ataques, testes, perícias, salvaguardas, iniciativa);
+    // desligada/ausente, nada muda. O chip só aparece na ficha dele.
+    plusD4: !!d.plusD4,
     hitDiceUsed: num(d.hitDiceUsed, 0, 0, 20),
     resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
     // Escolhas de progressão: estilo de luta, ordem, invocações, metamagia, manobras, maestria
