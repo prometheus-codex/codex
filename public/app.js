@@ -668,7 +668,7 @@ function charForm(d, title, target, opts) {
       skills: formSkills, choices: formChoices, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
       acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, armorMagicBonus: d.armorMagicBonus, shieldMagicBonus: d.shieldMagicBonus, acBonus: d.acBonus, hpMode: d.hpMode,
       lineage: formLineage, speciesHomebrew: d.speciesHomebrew, speed: d.speed, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
-      concentration: d.concentration, deathSaves: d.deathSaves, adoradoPeloDestino: d.adoradoPeloDestino, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
+      concentration: d.concentration, deathSaves: d.deathSaves, adoradoPeloDestino: d.adoradoPeloDestino, plusD4: d.plusD4, starMark: d.starMark, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
     try {
       if (opts.npcCampaignId && window.GmPanel) {
         const r = opts.npcSheetId
@@ -1162,6 +1162,33 @@ window.togglePlusD4 = () => {
     } finally { plusD4Saving = false; }
   })();
 };
+// Marca da ficha: botão sem rótulo, só na ficha do dono, estado
+// persistido em c.starMark (whitelist no sanitizeChar do servidor;
+// vista de terceiros não recebe o campo). Mesmo padrão de gravação
+// em fila do Adorado/+1d4.
+function starMarkBtn(c) {
+  if (!c || c.readonly || c.npcSheet || normName(c.name) !== 'aurelian steelguard') return '';
+  const on = !!c.starMark;
+  return `<button type="button" class="small star-mark-btn${on ? ' on' : ' ghost'}"
+    aria-pressed="${on}" aria-label="✦" onclick="toggleStarMark()">✦</button>`;
+}
+let starMarkSaving = false, starMarkDirty = false;
+window.toggleStarMark = () => {
+  if (!current || current.readonly || current.npcSheet || normName(current.name) !== 'aurelian steelguard') return;
+  current.starMark = !current.starMark;
+  renderSheet();
+  starMarkDirty = true;
+  if (starMarkSaving) return;
+  starMarkSaving = true;
+  (async () => {
+    try {
+      while (starMarkDirty) {
+        starMarkDirty = false;
+        if (!await saveOrAlert()) break;
+      }
+    } finally { starMarkSaving = false; }
+  })();
+};
 // Atalhos rápidos da ficha (celular): abrem a seção e rolam até ela,
 // sem precisar caçar o acordeão fechado. Só navegação — vale também
 // na ficha somente-leitura, e não rola dado nenhum.
@@ -1250,7 +1277,7 @@ function renderSheet() {
       ${c.speciesHomebrew ? `<p class="muted" style="margin:4px 0 0">🧝 ${esc(c.speciesHomebrew.name)}${c.speciesHomebrew.size ? ' · tamanho ' + esc(c.speciesHomebrew.size) : ''}${c.speciesHomebrew.darkvision ? ' · visão no escuro ' + esc(c.speciesHomebrew.darkvision) : ''}${c.speciesHomebrew.traits ? '<br><b>Traços:</b> ' + esc(c.speciesHomebrew.traits) : ''}</p>` : ''}
       <div class="row" style="margin-top:6px">
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
-        ${plusD4Chip(c)}
+        ${plusD4Chip(c)}${starMarkBtn(c)}
       </div></div></div>
     <p class="muted sheet-meta">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
     <p class="sheet-meta"><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
@@ -1937,6 +1964,10 @@ async function postRoll(payload, outEl) {
   // perícia, salvaguarda, iniciativa, concentração, morte). Dano,
   // macros e rolador livre vão por expressão (body.expr) e não
   // recebem; ficha somente-leitura nem chega aqui.
+  if (!body.expr && !payload.freeRoller && current && !current.readonly && !current.npcSheet) {
+    body.characterId = current.id;
+    if (normName(current.name) === 'aurelian steelguard') body.starMark = !!current.starMark;
+  }
   if (!body.expr && !payload.freeRoller && plusD4On(current)) body.plusD4 = true;
   const r = await api('/api/roll', body);
   showTray(true); updateTray(r.roll, r.crit, r.fumble);
