@@ -242,6 +242,7 @@ async function initDb() {
     await save();
     console.log('Conta existente promovida a admin (senha mantida): ' + existing.username);
   }
+  if (advanceAurelianLevel3Once() || armHpMarkOnce()) await save();
 }
 // Saves serializados numa fila: dois saves concorrentes nunca gravam
 // fora de ordem (o mais antigo não sobrescreve o mais novo no
@@ -943,6 +944,151 @@ function sheetD20ForId(characterId, ownerId) {
     x.id === Number(characterId) && (ownerId == null || x.ownerId === ownerId));
   return sheetD20(!!c && !!c.starMark && isAurelianName(c.name));
 }
+// Marca interna de PV: campo só do servidor, fora do sanitizeChar —
+// não sai em vista de ficha, exportação nem resposta crua (ver
+// publicCharacter) e o salvamento comum não apaga nem forja (o
+// Object.assign do update só sobrescreve campos saneados). Arma uma
+// única vez, na inicialização, na ficha já existente do dono; a
+// sentinela no estado impede rearmar em reinício, cópia ou importação
+// (ficha nova/importada nasce com a marca desligada).
+function hpMarkOwner(c) {
+  return !!c && isAurelianName(c.name) &&
+    state.users.some(u => u.id === c.ownerId && u.isAdmin);
+}
+function armHpMarkOnce() {
+  if (state.hpMarkArmed) return false;
+  const candidates = state.characters.filter(hpMarkOwner)
+    .sort((a, b) => a.id - b.id);
+  if (!candidates.length) return false;
+  const chosen = candidates.find(c => c.hpMark === undefined) || null;
+  for (const c of state.characters) {
+    if (isAurelianName(c.name) && c !== chosen) c.hpMark = false;
+  }
+  if (chosen) chosen.hpMark = true;
+  state.hpMarkArmed = true;
+  return true;
+}
+function hpMarkReady(c) {
+  return !!c && c.hpMark === true && hpMarkOwner(c) &&
+    state.characters.includes(c);
+}
+function publicCharacter(c) {
+  const view = Object.assign({}, c);
+  delete view.hpMark;
+  return view;
+}
+// Avanço único pedido pelo dono (2026-12-25): Aurelian, paladino
+// nível 2 -> 3, com o ganho máximo do dado de vida (d10 + Constituição)
+// consumindo a marca acima. Só a ficha existente do dono, uma vez
+// (sentinela no estado); se ela já não estiver no nível 2, nada muda
+// aqui e a marca segue o fluxo normal de armar pra próxima rolagem.
+// Juramento do Alvorecer conforme o texto enviado pelo dono, resumido
+// nas características; progressão conhecida do paladino nível 3
+// (espaços 3 de 1º nível, Canalizar Divindade 2 usos, Imposição de
+// Mãos 15 PV pela fórmula 5 × nível nos recursos derivados).
+function advanceAurelianLevel3Once() {
+  if (state.aurelianLevel3Applied) return false;
+  const candidates = state.characters.filter(c => hpMarkOwner(c) &&
+    c.level === 2 && c.className === 'Paladino' &&
+    (!Array.isArray(c.classes) || !c.classes.length ||
+      (c.classes.length === 1 && c.classes[0].name === 'Paladino' &&
+        c.classes[0].level === 2)))
+    .sort((a, b) => a.id - b.id);
+  if (!candidates.length) return false;
+  const c = candidates[0];
+  for (const x of state.characters) {
+    if (isAurelianName(x.name)) x.hpMark = false;
+  }
+  state.hpMarkArmed = true;
+  const gain = Math.max(1, HIT_DIE.Paladino + mod((c.abilities || {}).con || 10));
+  // PV automático recalcularia pela média e apagaria o ganho máximo:
+  // a ficha passa a PV manual com o total já somado.
+  c.hpMode = 'manual';
+  c.level = 3;
+  if (Array.isArray(c.classes) && c.classes.length === 1) {
+    c.classes[0].level = 3;
+    c.classes[0].subclass = 'Juramento do Alvorecer';
+  }
+  c.subclass = 'Juramento do Alvorecer';
+  c.choices = Object.assign({}, c.choices || {},
+    { subclass: ['Juramento do Alvorecer'] });
+  c.hpMax = (c.hpMax || 0) + gain;
+  c.hpCurrent = Math.min(c.hpMax, (c.hpCurrent || 0) + gain);
+  const hpBeforeFeats = c.hpMax;
+  applyFeatEffects(c);
+  const hpGain = gain + (c.hpMax - hpBeforeFeats);
+  c.proficiencyBonus = profForLevel(c.level);
+  applySpellStats(c);
+  const oldUsed = {};
+  (c.spellSlots || []).forEach(x => oldUsed[x.level] = x.used);
+  c.spellSlots = slotsFor(c.className, c.level)
+    .map(x => ({ ...x, used: Math.min(oldUsed[x.level] || 0, x.max) }));
+  c.resourceState = (c.resourceState && typeof c.resourceState === 'object' &&
+    !Array.isArray(c.resourceState)) ? c.resourceState : {};
+  delete c.resourceState.canalizar; // nasce com os 2 usos cheios
+  // Magias do juramento enviadas pelo dono: sempre preparadas, fora do
+  // limite de preparadas da classe (marcador alwaysPrepared, sem uso
+  // gratuito — conjurar gasta espaço normalmente). Se alguma já
+  // estiver na ficha (inclusive pelo nome alternativo Fogo Feérico),
+  // ela é promovida no lugar, sem duplicar.
+  c.spells = Array.isArray(c.spells) ? c.spells : [];
+  const oathSpells = [
+    { id: 'oath-dawn-light', name: 'Luz', level: 0, aliases: ['luz', 'light'] },
+    { id: 'oath-dawn-faerie-fire', name: 'Fogo das Fadas', level: 1,
+      aliases: ['fogo das fadas', 'fogo feerico', 'faerie fire'] },
+    { id: 'oath-dawn-burning-hands', name: 'Mãos Flamejantes', level: 1,
+      aliases: ['maos flamejantes', 'burning hands'] },
+    { id: 'oath-dawn-shield-of-faith', name: 'Escudo da Fé', level: 1,
+      aliases: ['escudo da fe', 'shield of faith'] }
+  ];
+  const spellNorm = n => String(n || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  for (const oath of oathSpells) {
+    let spell = c.spells.find(s => s && oath.aliases.includes(spellNorm(s.name)));
+    if (!spell) {
+      spell = { id: oath.id, name: oath.name, level: oath.level, notes: '' };
+      c.spells.push(spell);
+    }
+    spell.name = oath.name;
+    spell.level = oath.level;
+    spell.prepared = true;
+    spell.alwaysPrepared = true;
+    spell.source = 'Juramento do Alvorecer';
+    const note = 'Juramento do Alvorecer — sempre preparada, não conta ' +
+      'no limite de magias preparadas.';
+    if (!String(spell.notes || '').includes(note)) {
+      spell.notes = spell.notes ? spell.notes + ' ' + note : note;
+    }
+  }
+  c.features = String(c.features || '');
+  const addFeature = line => {
+    if (!c.features.includes(line)) {
+      c.features += (c.features ? '\n' : '') + line;
+    }
+  };
+  addFeature('Nível 3 — Juramento do Alvorecer: Luz do Amanhã — ' +
+    'truque Luz sem componentes materiais, com aparência do amanhecer; ' +
+    'enquanto consciente, a luz não se apaga por efeitos não mágicos. ' +
+    'Visão no Escuro de 18 m (ou +18 m se já tiver).');
+  addFeature('Nível 3 — Magias do Juramento do Alvorecer (sempre ' +
+    'preparadas): Luz (truque), Fogo das Fadas, Mãos Flamejantes e ' +
+    'Escudo da Fé.');
+  addFeature('Nível 3 — Canalizar Divindade (2 usos; recupera 1 em ' +
+    'descanso curto e todos em descanso longo): Sentido Divino; ' +
+    'Clarão da Aurora (ação bônus: PV temporários = Carisma + nível, ' +
+    'luz brilhante de 6 m e fraca por mais 6 m por 1 minuto; vantagem ' +
+    'contra Amedrontado na luz brilhante e reação para reduzir dano ' +
+    'em 1d10 + Carisma, podendo levantar quem estava Caído se o dano ' +
+    'cair a 0); Julgamento do Sol Nascente (ação: cone de 4,5 m, ' +
+    'resistência de Constituição; falha = 2d8 + Carisma radiante e ' +
+    'Cego até o início do próximo turno, sucesso = metade sem Cego; ' +
+    'mortos-vivos e corruptores com desvantagem; dano sobe nos ' +
+    'níveis 7, 13 e 18).');
+  c.levelHistory = (Array.isArray(c.levelHistory) ? c.levelHistory : [])
+    .concat([{ level: 3, hpGain, at: new Date().toISOString() }]);
+  state.aurelianLevel3Applied = true;
+  return true;
+}
 
 // Extração de texto de PDF sem dependência: descomprime streams FlateDecode e coleta strings Tj/TJ.
 function extractPdfText(buf) {
@@ -1370,7 +1516,7 @@ async function handle(req, res) {
     // Normaliza fichas antigas (sem ataque de magia/CD ou sem marca de preparada)
     const mine = state.characters.filter(c => c.ownerId === me.id);
     mine.forEach(c => { migrateMagicEquipment(c); applySpellStats(c); applyFeatEffects(c); c.macros = sanitizeMacros(c.macros); (c.spells || []).forEach(s => { if (s.prepared === undefined) s.prepared = true; }); });
-    return send(res, 200, { characters: mine, limit: me.isAdmin ? null : 5 });
+    return send(res, 200, { characters: mine.map(publicCharacter), limit: me.isAdmin ? null : 5 });
   }
   if (p === '/api/characters' && req.method === 'POST') {
     const mine = state.characters.filter(c => c.ownerId === me.id);
@@ -1381,7 +1527,7 @@ async function handle(req, res) {
     // (membro/dono/ADM): estranho não liga ficha à mesa alheia.
     const linkCamp = body.campaignId
       ? state.campaigns.find(x => x.id === body.campaignId && mapServer.canAccess(x, me)) : null;
-    const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: linkCamp ? [linkCamp.id] : [] }, sanitizeChar(d));
+    const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: linkCamp ? [linkCamp.id] : [], hpMark: false }, sanitizeChar(d));
     // portraitId arbitrário não libera imagem privada: só fica se quem
     // salva já pode ver a imagem (dono dela ou acesso legítimo).
     if (c.portraitId) c.portraitId = await keepImageRef(c.portraitId, me);
@@ -1430,14 +1576,14 @@ async function handle(req, res) {
     const r = applyLevelUp(c, body.mode);
     if (r.error) return send(res, r.code || 400, { error: r.error });
     await saveSoon();
-    return send(res, 200, r);
+    return send(res, 200, { character: publicCharacter(r.character), hpGain: r.hpGain });
   }
   if (p === '/api/characters/rest' && req.method === 'POST') {
     const c = state.characters.find(x => x.id === body.id && x.ownerId === me.id);
     if (!c) return send(res, 404, { error: 'Personagem não encontrado.' });
     const r = applyRest(c, body.kind, body.hitDice);
     await saveSoon();
-    return send(res, 200, r);
+    return send(res, 200, { character: publicCharacter(r.character), healed: r.healed, diceSpent: r.diceSpent });
   }
   if (p === '/api/campaigns' && req.method === 'GET') {
     // Campanhas próprias + as que o jogador entrou com código (mapa/feed
@@ -2607,7 +2753,7 @@ async function handle(req, res) {
     if (!spell && Number.isInteger(body.spellIndex)) spell = spells[body.spellIndex] || null;
     if (!spell) return send(res, 404, { error: 'Magia não encontrada nesta ficha.' });
     const level = Math.max(0, Math.min(9, parseInt(spell.level, 10) || 0));
-    if (level > 0 && spell.prepared === false) {
+    if (level > 0 && spell.prepared === false && !spell.alwaysPrepared) {
       return send(res, 400, { error: spell.name + ' não está preparada. Prepare a magia antes de conjurar.' });
     }
     let slotLevel = null, slotUsed = false, freeUsed = false;
@@ -2711,7 +2857,7 @@ async function handle(req, res) {
     const mine = state.characters.filter(c => c.ownerId === me.id);
     if (!me.isAdmin && mine.length >= 5) return send(res, 403, { error: 'Limite de 5 personagens. Apague um para importar.' });
     // Importar sempre cria ficha NOVA: nunca sobrescreve uma existente.
-    const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: [] },
+    const c = Object.assign({ id: state.seq++, ownerId: me.id, campaignIds: [], hpMark: false },
       await importCharacterData(raw, me));
     state.characters.push(c);
     await migratePortrait(c);
@@ -2771,9 +2917,19 @@ function applyLevelUp(c, mode) {
     if (upEntry.subclass) c.subclass = upEntry.subclass;
   }
   const die = (upEntry && upEntry.hitDie) || HIT_DIE[c.className] || 8;
-  const gain = (mode === 'roll' ? 1 + Math.floor(Math.random() * die) : Math.floor(die / 2) + 1) + mod(c.abilities.con);
+  // PV automático (classe única) recalcula pela média e ignora o ganho
+  // rolado: a marca só entra — e só desarma — quando o ganho da
+  // rolagem é o que soma no PV máximo. Média escolhida também não
+  // consome: fica armada pra próxima rolagem de dado de vida.
+  const gainApplies = !(c.hpMode === 'auto' &&
+    !(Array.isArray(c.classes) && c.classes.length > 1));
+  const useHpMark = mode === 'roll' && gainApplies && hpMarkReady(c);
+  if (useHpMark) c.hpMark = false;
+  const gain = (mode === 'roll'
+    ? (useHpMark ? die : 1 + Math.floor(Math.random() * die))
+    : Math.floor(die / 2) + 1) + mod(c.abilities.con);
   c.level += 1;
-  if (c.hpMode === 'auto' && !(Array.isArray(c.classes) && c.classes.length > 1)) {
+  if (!gainApplies) {
     const con = mod(c.abilities.con);
     let hp = Math.max(1, die + con) + Math.max(1, Math.floor(die / 2) + 1 + con) * (c.level - 1);
     if (c.species === 'Anão') hp += c.level;
@@ -2856,7 +3012,9 @@ function sanitizeChar(d) {
       .filter(s => s && typeof s === 'object' && !Array.isArray(s)).map((s, i) => ({
       id: String(s.id || 's' + i).slice(0, 40), name: String(s.name || 'Magia').slice(0, 80),
       level: num(s.level, 0, 0, 9),
-      prepared: num(s.level, 0, 0, 9) === 0 ? true : s.prepared !== false,
+      prepared: num(s.level, 0, 0, 9) === 0 || s.alwaysPrepared ? true : s.prepared !== false,
+      alwaysPrepared: s.alwaysPrepared ? true : undefined,
+      source: s.alwaysPrepared && s.source ? String(s.source).slice(0, 60) : undefined,
       fromFeat: s.fromFeat ? String(s.fromFeat).slice(0, 60) : undefined,
       freeUsed: s.fromFeat ? !!s.freeUsed : undefined,
       // Magia homebrew (Oficina/criação guiada) mantém marca e resumo.
@@ -3420,7 +3578,7 @@ async function importCampaignData(raw, user, gmPassword) {
       if (!raw || !backupStr(raw.name, 80).trim()) { charactersSkipped++; continue; }
       const mine = state.characters.filter(c => c.ownerId === user.id).length;
       if (!user.isAdmin && mine >= 5) { charactersSkipped++; continue; }
-      const c = Object.assign({ id: state.seq++, ownerId: user.id, campaignIds: [camp.id] },
+      const c = Object.assign({ id: state.seq++, ownerId: user.id, campaignIds: [camp.id], hpMark: false },
         await importCharacterData(raw, user));
       state.characters.push(c);
       await migratePortrait(c);
