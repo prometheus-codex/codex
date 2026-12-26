@@ -549,12 +549,14 @@ function sheetView(c, viewer) {
   applySpellStats(c); applyFeatEffects(c);
   (c.spells || []).forEach(sp => { if (sp.prepared === undefined) sp.prepared = true; });
   const owner = state.users.find(u => u.id === c.ownerId);
-  return Object.assign(sanitizeChar(c), {
+  const view = Object.assign(sanitizeChar(c), {
     id: c.id, ownerName: owner ? socialServer.shownName(owner) : '',
     ownerNickStyle: owner ? socialServer.nickStyleOf(owner) : '',
     mine: !!viewer && c.ownerId === viewer.id,
     readonly: !viewer || c.ownerId !== viewer.id
   });
+  if (!view.mine) delete view.starMark;
+  return view;
 }
 function charSummary(c) {
   migrateMagicEquipment(c);
@@ -923,6 +925,23 @@ function rollExpr(expr) {
     } else { const v = sign * parseInt(body, 10); bonus += v; total += v; }
   }
   return { dice, bonus, total, sides };
+}
+const isAurelianName = name =>
+  String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim() === 'aurelian steelguard';
+// d20 da ficha: com a marca ligada, resultado abaixo de 5 é refeito
+// por dentro até sair 5+; só o valor final existe fora daqui (sem
+// marca em detalhe, feed ou histórico). Desligada, é o d20 comum.
+function sheetD20(on) {
+  let v = 1 + Math.floor(Math.random() * 20);
+  if (on) while (v < 5) v = 1 + Math.floor(Math.random() * 20);
+  return v;
+}
+// Marca persistida de um personagem (iniciativa pelo servidor):
+// só vale na ficha nomeada, com a marca ligada.
+function sheetD20ForId(characterId, ownerId) {
+  const c = characterId == null ? null : state.characters.find(x =>
+    x.id === Number(characterId) && (ownerId == null || x.ownerId === ownerId));
+  return sheetD20(!!c && !!c.starMark && isAurelianName(c.name));
 }
 
 // Extração de texto de PDF sem dependência: descomprime streams FlateDecode e coleta strings Tj/TJ.
@@ -2050,7 +2069,7 @@ async function handle(req, res) {
     if (p === '/api/gm/encounter/roll' && req.method === 'POST') {
       state.characters.forEach(c => { migrateMagicEquipment(c); applySpellStats(c); applyFeatEffects(c); });
       const r = gmServer.answerEncounter(camp, state.characters, state.users, me,
-        body.characterId, () => 1 + Math.floor(Math.random() * 20));
+        body.characterId, charId => sheetD20ForId(charId, me.id));
       if (r.error) return send(res, r.code || 400, { error: r.error });
       const reqRoll = r.request;
       pushRoll({ id: state.seq++, ownerId: me.id, campaignId: camp.id,
@@ -2313,7 +2332,7 @@ async function handle(req, res) {
       } else if (p === '/api/gm/party') {
         r = gmServer.partyAction(camp, state.characters, body);
       } else if (p === '/api/gm/initiative') {
-        const rollD20 = () => 1 + Math.floor(Math.random() * 20);
+        const rollD20 = charId => sheetD20ForId(charId);
         if (body.action === 'startEncounter') {
           state.characters.forEach(c => { migrateMagicEquipment(c); applySpellStats(c); applyFeatEffects(c); });
           r = gmServer.startEncounter(camp, state.characters, state.users, body, rollD20);
@@ -2382,8 +2401,17 @@ async function handle(req, res) {
       detail = `${expr} → [${result.dice.join(', ')}]${result.bonus ? (result.bonus > 0 ? '+' : '') + result.bonus : ''}`;
     } else {
       const bonus = parseInt(body.bonus, 10) || 0;
-      let dice = [1 + Math.floor(Math.random() * 20)];
-      if (body.mode === 'adv' || body.mode === 'dis') dice.push(1 + Math.floor(Math.random() * 20));
+      // Marca da ficha: o estado vem da ficha salva do dono; o corpo
+      // só adianta o liga/desliga recém-tocado (gravação em fila).
+      // Expressão (dano/macro/rolador livre) nem passa por aqui.
+      const rollChar = (!body.secret && body.characterId != null)
+        ? state.characters.find(x => x.id === Number(body.characterId) &&
+            x.ownerId === me.id && isAurelianName(x.name))
+        : null;
+      const starOn = !!rollChar && (Object.prototype.hasOwnProperty.call(body, 'starMark')
+        ? !!body.starMark : !!rollChar.starMark);
+      let dice = [sheetD20(starOn)];
+      if (body.mode === 'adv' || body.mode === 'dis') dice.push(sheetD20(starOn));
       let kept = body.mode === 'adv' ? Math.max(...dice) : body.mode === 'dis' ? Math.min(...dice) : dice[0];
       // Controle discreto do admin: vale uma rolagem, sem marca no feed.
       if (me.isAdmin && me.rollControl) {
@@ -2800,8 +2828,10 @@ function applyRest(c, kind, hitDice) {
 // Vista da ficha completa de NPC: só sai pro mestre (rota do escudo),
 // marcada pra tela salvar de volta na pasta, não na conta.
 function npcSheetView(camp, sheet) {
-  return Object.assign({}, sheet, { npcSheet: true, npcCampaignId: camp.id,
+  const view = Object.assign({}, sheet, { npcSheet: true, npcCampaignId: camp.id,
     campaignIds: [camp.id], readonly: false });
+  delete view.starMark;
+  return view;
 }
 function sanitizeChar(d) {
   if (!d || typeof d !== 'object' || Array.isArray(d)) d = {};
@@ -2910,6 +2940,7 @@ function sanitizeChar(d) {
     // ficha (ataques, testes, perícias, salvaguardas, iniciativa);
     // desligada/ausente, nada muda. O chip só aparece na ficha dele.
     plusD4: !!d.plusD4,
+    starMark: !!d.starMark && isAurelianName(d.name),
     hitDiceUsed: num(d.hitDiceUsed, 0, 0, 20),
     resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
     // Escolhas de progressão: estilo de luta, ordem, invocações, metamagia, manobras, maestria
