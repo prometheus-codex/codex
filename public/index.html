@@ -1077,6 +1077,17 @@ body.map-open .leva2-handout-chip{bottom:calc(var(--reserve-bottom,0px) + var(--
   font-family:Bangers,"Arial Black",sans-serif;font-weight:400;font-size:36px;line-height:1;
   min-width:72px;text-align:center;
 }
+/* Tag +1d4 do Aurelian: chip ao lado da inspiração, acima das
+   estatísticas. Alvo de toque largo no celular, estado escrito
+   (ativo/desativado) além da cor, cores só das variáveis do tema. */
+.plus-d4-chip{
+  min-height:44px;padding:8px 14px 6px;border-radius:999px;
+  font-size:17px;white-space:nowrap;
+}
+.plus-d4-chip.ghost{border-style:dashed}
+.plus-d4-chip.on{background:var(--green);color:#fff}
+.plus-d4-state{font-size:13px;opacity:.85}
+html[data-theme="neon"] .plus-d4-chip.on{color:#031018}
 @media(max-width:640px){
   .win-body>.sheet-card{padding:9px}
   .sheet-card{padding:10px}
