@@ -1125,6 +1125,43 @@ window.adoradoAdjust = (field, delta) => {
     } finally { adoradoSaving = false; }
   })();
 };
+// ---------- Tag +1d4 (ficha do Aurelian) ----------
+// Chip liga/desliga persistido em c.plusD4 (whitelist no sanitizeChar
+// do servidor). Ligado, toda rolagem de d20 da ficha soma 1d4 (ver
+// postRoll); dano, macros e rolador livre vão por expressão e ficam
+// de fora. Nenhum número exibido na ficha muda — o d4 entra na hora
+// da rolagem e aparece no detalhe/feed ("+1d4 [3]").
+function plusD4On(c) {
+  return !!c && normName(c.name) === 'aurelian steelguard' && !!c.plusD4;
+}
+function plusD4Chip(c) {
+  if (!c || normName(c.name) !== 'aurelian steelguard') return '';
+  const on = !!c.plusD4;
+  return `<button type="button" class="small plus-d4-chip${on ? ' on' : ' ghost'}"
+    aria-pressed="${on}" ${c.readonly ? 'disabled' : ''}
+    aria-label="Tag +1d4 ${on ? 'ativa' : 'desativada'}"
+    title="+1d4 em ataques, testes, perícias, salvaguardas e iniciativa (não entra no dano)"
+    onclick="togglePlusD4()">🎲 +1d4 <span class="plus-d4-state">${on ? 'ativo' : 'desativado'}</span></button>`;
+}
+// Mesmo padrão do Adorado: toque responde na hora e a gravação vai
+// atrás em fila, pra toques rápidos não concorrerem salvando a ficha.
+let plusD4Saving = false, plusD4Dirty = false;
+window.togglePlusD4 = () => {
+  if (!current || current.readonly || normName(current.name) !== 'aurelian steelguard') return;
+  current.plusD4 = !current.plusD4;
+  renderSheet();
+  plusD4Dirty = true;
+  if (plusD4Saving) return;
+  plusD4Saving = true;
+  (async () => {
+    try {
+      while (plusD4Dirty) {
+        plusD4Dirty = false;
+        if (!await saveOrAlert()) break; // saveOrAlert já avisou e recarregou
+      }
+    } finally { plusD4Saving = false; }
+  })();
+};
 // Atalhos rápidos da ficha (celular): abrem a seção e rolam até ela,
 // sem precisar caçar o acordeão fechado. Só navegação — vale também
 // na ficha somente-leitura, e não rola dado nenhum.
@@ -1213,6 +1250,7 @@ function renderSheet() {
       ${c.speciesHomebrew ? `<p class="muted" style="margin:4px 0 0">🧝 ${esc(c.speciesHomebrew.name)}${c.speciesHomebrew.size ? ' · tamanho ' + esc(c.speciesHomebrew.size) : ''}${c.speciesHomebrew.darkvision ? ' · visão no escuro ' + esc(c.speciesHomebrew.darkvision) : ''}${c.speciesHomebrew.traits ? '<br><b>Traços:</b> ' + esc(c.speciesHomebrew.traits) : ''}</p>` : ''}
       <div class="row" style="margin-top:6px">
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
+        ${plusD4Chip(c)}
       </div></div></div>
     <p class="muted sheet-meta">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false).length + '/' + der.preparedMax : ''}</p>
     <p class="sheet-meta"><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
@@ -1870,7 +1908,9 @@ window.deathSaveRoll = async () => {
   current.deathSaves = current.deathSaves || { successes: 0, failures: 0 };
   if (die === 20) { current.hpCurrent = 1; current.deathSaves = { successes: 0, failures: 0 }; alert('20 natural: você volta com 1 PV!'); }
   else if (die === 1) current.deathSaves.failures = Math.min(3, current.deathSaves.failures + 2);
-  else if (die >= 10) current.deathSaves.successes = Math.min(3, current.deathSaves.successes + 1);
+  // Total (não só o d20): com a tag +1d4 ativa, o d4 conta pro 10+.
+  // Desativada, total === die e nada muda. 20/1 natural seguem do d20.
+  else if (r.roll.total >= 10) current.deathSaves.successes = Math.min(3, current.deathSaves.successes + 1);
   else current.deathSaves.failures = Math.min(3, current.deathSaves.failures + 1);
   if (current.deathSaves.successes >= 3) alert('Estabilizado.');
   if (current.deathSaves.failures >= 3) alert('Três falhas... o personagem morreu.');
@@ -1889,10 +1929,16 @@ async function postRoll(payload, outEl) {
   const npcRoll = current && current.npcSheet && !payload.freeRoller;
   let gmToken = '';
   if (npcRoll) { try { gmToken = sessionStorage.getItem('gmToken:' + current.npcCampaignId) || ''; } catch (e) {} }
-  const r = await api('/api/roll', Object.assign({
+  const body = Object.assign({
     campaignId: npcRoll ? current.npcCampaignId : activeCampaign,
     characterName: current && !current.readonly ? current.name : me.username,
-    secret: !!npcRoll, gmToken }, payload));
+    secret: !!npcRoll, gmToken }, payload);
+  // Tag +1d4 do Aurelian: só rolagem de d20 da ficha (ataque, teste,
+  // perícia, salvaguarda, iniciativa, concentração, morte). Dano,
+  // macros e rolador livre vão por expressão (body.expr) e não
+  // recebem; ficha somente-leitura nem chega aqui.
+  if (!body.expr && !payload.freeRoller && plusD4On(current)) body.plusD4 = true;
+  const r = await api('/api/roll', body);
   showTray(true); updateTray(r.roll, r.crit, r.fumble);
   if (outEl) outEl.innerHTML = `<div class="big">${r.roll.total}</div><p style="text-align:center">${esc(r.roll.label)} · ${esc(r.roll.detail)}</p>`;
   loadFeed();
