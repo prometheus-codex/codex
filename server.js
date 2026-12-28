@@ -932,6 +932,38 @@ function rollExpr(expr) {
 }
 const isAurelianName = name =>
   String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim() === 'aurelian steelguard';
+// Arma Sagrada (Juramento da Devoção, nível 3+): liga/desliga persistido
+// em c.sacredWeapon. Ligada, ataque corpo a corpo com arma soma o
+// modificador de Carisma na jogada de ataque (nunca no dano nem em
+// ataque de magia). Vale pra qualquer paladino da Devoção; o bônus é
+// derivado do Carisma salvo na ficha, com clamp, e somado no servidor
+// na hora da rolagem (o cliente manda o bônus sem a Arma Sagrada).
+const normKey = s => String(s || '').toLowerCase()
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+const isDevotionSubclass = s => ['devocao', 'juramento da devocao',
+  'devoto', 'juramento do devoto', 'oath of devotion'].includes(normKey(s));
+function sacredWeaponEligible(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return false;
+  if (Array.isArray(c.classes) && c.classes.length) {
+    return c.classes.some(e => e && normKey(e.name) === 'paladino' &&
+      (parseInt(e.level, 10) || 0) >= 3 &&
+      (isDevotionSubclass(e.subclass) || isDevotionSubclass(c.subclass)));
+  }
+  return normKey(c.className) === 'paladino' &&
+    (parseInt(c.level, 10) || 0) >= 3 && isDevotionSubclass(c.subclass);
+}
+function sacredWeaponBonusFor(c) {
+  const cha = Math.max(1, Math.min(30,
+    parseInt(c && c.abilities && c.abilities.cha, 10) || 10));
+  return mod(cha);
+}
+// Espelho do attackKind do cliente (library.js): kind salvo, ou
+// inferido pelo nome da arma.
+function attackKindServer(a) {
+  if (a && (a.kind === 'ranged' || a.kind === 'melee')) return a.kind;
+  return /arco|besta|tiro|funda|zarabatana|pistola|rifle|longbow|shortbow|crossbow/i
+    .test((a && a.name) || '') ? 'ranged' : 'melee';
+}
 // d20 da ficha: com a marca ligada, resultado abaixo de 5 é refeito
 // por dentro até sair 5+; só o valor final existe fora daqui (sem
 // marca em detalhe, feed ou histórico). Desligada, é o d20 comum.
@@ -2609,16 +2641,39 @@ async function handle(req, res) {
       if (!result) return send(res, 400, { error: 'Expressão inválida. Ex.: 2d6+3' });
       detail = `${expr} → [${result.dice.join(', ')}]${result.bonus ? (result.bonus > 0 ? '+' : '') + result.bonus : ''}`;
     } else {
-      const bonus = parseInt(body.bonus, 10) || 0;
+      let bonus = parseInt(body.bonus, 10) || 0;
       // Marca da ficha: o estado vem da ficha salva do dono; o corpo
       // só adianta o liga/desliga recém-tocado (gravação em fila).
       // Expressão (dano/macro/rolador livre) nem passa por aqui.
       const rollChar = (!body.secret && body.characterId != null)
         ? state.characters.find(x => x.id === Number(body.characterId) &&
-            x.ownerId === me.id && isAurelianName(x.name))
+            x.ownerId === me.id)
         : null;
-      const starOn = !!rollChar && (Object.prototype.hasOwnProperty.call(body, 'starMark')
-        ? !!body.starMark : !!rollChar.starMark);
+      const starOn = !!rollChar && isAurelianName(rollChar.name) &&
+        (Object.prototype.hasOwnProperty.call(body, 'starMark')
+          ? !!body.starMark : !!rollChar.starMark);
+      // Arma Sagrada: só ataque com arma corpo a corpo de paladino da
+      // Devoção (nível 3+) com o liga/desliga ativo. O cliente manda o
+      // bônus da arma já com Golpe Certeiro/exaustão e SEM a Arma
+      // Sagrada; o servidor soma o Carisma da ficha salva aqui, uma
+      // vez só, e o detalhe/feed mostra o bônus já somado (dado +
+      // bônus, sem itemizar). O corpo só adianta o liga/desliga
+      // recém-tocado, igual à marca acima; elegibilidade, tipo do
+      // ataque (pelo índice na ficha salva) e valor do bônus são
+      // conferidos no servidor — ataque à distância, magia, dano,
+      // macro e rolador livre ficam de fora.
+      let sacredBonus = 0;
+      if (body.weaponAttack === true && rollChar &&
+          sacredWeaponEligible(rollChar)) {
+        const sacredOn = Object.prototype.hasOwnProperty.call(body, 'sacredWeapon')
+          ? !!body.sacredWeapon : !!rollChar.sacredWeapon;
+        const atkIdx = Number.isInteger(body.attackIndex) ? body.attackIndex : -1;
+        const atk = atkIdx >= 0 ? (rollChar.attacks || [])[atkIdx] : null;
+        if (sacredOn && atk && attackKindServer(atk) === 'melee') {
+          sacredBonus = sacredWeaponBonusFor(rollChar);
+          bonus += sacredBonus;
+        }
+      }
       let dice = [sheetD20(starOn)];
       if (body.mode === 'adv' || body.mode === 'dis') dice.push(sheetD20(starOn));
       let kept = body.mode === 'adv' ? Math.max(...dice) : body.mode === 'dis' ? Math.min(...dice) : dice[0];
@@ -2633,7 +2688,7 @@ async function handle(req, res) {
       // natural continuam sendo só do d20 mantido. Expressões (dano,
       // macros, rolador livre) caem no ramo acima e não recebem.
       const extraD4 = body.plusD4 ? 1 + Math.floor(Math.random() * 4) : 0;
-      result = { dice, bonus, extraD4, total: kept + bonus + extraD4, kept, crit: kept === 20, fumble: kept === 1 };
+      result = { dice, bonus, extraD4, sacredBonus, total: kept + bonus + extraD4, kept, crit: kept === 20, fumble: kept === 1 };
       detail = `d20 [${dice.join(', ')}]${bonus ? (bonus > 0 ? '+' : '') + bonus : ''}${extraD4 ? ' +1d4 [' + extraD4 + ']' : ''}${result.crit ? ' — CRÍTICO' : result.fumble ? ' — FALHA NATURAL' : ''}`;
     }
     const rollCamp = body.campaignId ? state.campaigns.find(c => c.id === body.campaignId && mapServer.canAccess(c, me)) : null;
@@ -2650,12 +2705,12 @@ async function handle(req, res) {
         label: body.label || 'Rolagem secreta', characterName: body.characterName || me.username,
         detail, total: result.total, crit: result.crit, fumble: result.fumble });
       await saveSoon();
-      return send(res, 200, { roll: secretRoll, dice: result.dice, extraD4: result.extraD4 || 0, crit: !!result.crit, fumble: !!result.fumble, secret: true });
+      return send(res, 200, { roll: secretRoll, dice: result.dice, extraD4: result.extraD4 || 0, sacredBonus: result.sacredBonus || 0, crit: !!result.crit, fumble: !!result.fumble, secret: true });
     }
     const roll = { id: state.seq++, ownerId: me.id, campaignId: rollCamp ? rollCamp.id : null, characterName: String(body.characterName || '').slice(0, 80), label: String(body.label || 'Rolagem').slice(0, 80), detail, total: result.total, at: new Date().toISOString() };
     pushRoll(roll); await saveSoon();
     leva3.broadcast('roll', { campaignId: roll.campaignId });
-    return send(res, 200, { roll: publicRoll(roll), dice: result.dice, extraD4: result.extraD4 || 0, crit: !!result.crit, fumble: !!result.fumble });
+    return send(res, 200, { roll: publicRoll(roll), dice: result.dice, extraD4: result.extraD4 || 0, sacredBonus: result.sacredBonus || 0, crit: !!result.crit, fumble: !!result.fumble });
   }
   if (p === '/api/rolls' && req.method === 'GET') {
     const campId = parseInt(url.searchParams.get('campaignId') || '0', 10);
@@ -3161,6 +3216,11 @@ function sanitizeChar(d) {
     // ficha (ataques, testes, perícias, salvaguardas, iniciativa);
     // desligada/ausente, nada muda. O chip só aparece na ficha dele.
     plusD4: !!d.plusD4,
+    // Arma Sagrada (Devoção): só persiste em paladino da Devoção
+    // nível 3+; trocar de juramento/classe desliga no salvamento.
+    // Estado público da ficha (o bônus aparece no ataque), igual ao
+    // +1d4 — vista de terceiros recebe o campo, sem nada além disso.
+    sacredWeapon: !!d.sacredWeapon && sacredWeaponEligible(d),
     starMark: !!d.starMark && isAurelianName(d.name),
     hitDiceUsed: num(d.hitDiceUsed, 0, 0, 20),
     resourceState: (d.resourceState && typeof d.resourceState === 'object' && !Array.isArray(d.resourceState)) ? d.resourceState : {},
