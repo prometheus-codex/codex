@@ -242,7 +242,10 @@ async function initDb() {
     await save();
     console.log('Conta existente promovida a admin (senha mantida): ' + existing.username);
   }
-  if (advanceAurelianLevel3Once() || armHpMarkOnce()) await save();
+  const aurelianAdvanced = advanceAurelianLevel3Once();
+  const aurelianDevotion = changeAurelianSubclassDevotionOnce();
+  const hpMarkArmedNow = armHpMarkOnce();
+  if (aurelianAdvanced || aurelianDevotion || hpMarkArmedNow) await save();
 }
 // Saves serializados numa fila: dois saves concorrentes nunca gravam
 // fora de ordem (o mais antigo não sobrescreve o mais novo no
@@ -1087,6 +1090,66 @@ function advanceAurelianLevel3Once() {
   c.levelHistory = (Array.isArray(c.levelHistory) ? c.levelHistory : [])
     .concat([{ level: 3, hpGain, at: new Date().toISOString() }]);
   state.aurelianLevel3Applied = true;
+  return true;
+}
+// Troca única pedida pelo dono (2026-12-28): Aurelian passa do
+// Juramento do Alvorecer para o Juramento da Devoção (Devoto), mas
+// as magias continuam exatamente as que ele já tem — nenhuma magia
+// do Devoto é adicionada e nenhuma magia atual é removida ou tem
+// preparo alterado. Só a ficha existente do dono, uma vez
+// (sentinela no estado).
+function changeAurelianSubclassDevotionOnce() {
+  if (state.aurelianDevotionApplied) return false;
+  const candidates = state.characters.filter(c => hpMarkOwner(c) &&
+    c.level >= 3 && c.className === 'Paladino')
+    .sort((a, b) => a.id - b.id);
+  if (!candidates.length) return false;
+  const c = candidates[0];
+  c.subclass = 'Devoção';
+  if (Array.isArray(c.classes)) {
+    for (const entry of c.classes) {
+      if (entry && entry.name === 'Paladino') entry.subclass = 'Devoção';
+    }
+  }
+  c.choices = Object.assign({}, c.choices || {},
+    { subclass: ['Devoção'] });
+  // Características do juramento anterior saem; entram as do Devoto
+  // no nível 3. O restante das características fica como está.
+  const drop = ['Juramento do Alvorecer', 'Luz do Amanhã',
+    'Clarão da Aurora', 'Julgamento do Sol Nascente'];
+  const lines = String(c.features || '').split('\n')
+    .filter(line => line.trim() &&
+      !drop.some(term => line.includes(term)));
+  const addFeature = line => {
+    if (!lines.includes(line)) lines.push(line);
+  };
+  addFeature('Nível 3 — Juramento da Devoção (Devoto): ' +
+    'Canalizar Divindade (2 usos; recupera 1 em descanso curto e ' +
+    'todos em descanso longo) — Sentido Divino; Arma Sagrada ' +
+    '(ação: por 10 minutos ou ' +
+    'até soltar a arma, uma arma corpo a corpo soma o modificador ' +
+    'de Carisma às jogadas de ataque, causa dano radiante ou do ' +
+    'tipo normal, à escolha ao acertar, e emite luz plena em 6 m ' +
+    'e penumbra por mais 6 m).');
+  addFeature('Magias mantidas como estavam na troca de juramento; ' +
+    'nenhuma magia do Juramento da Devoção foi adicionada.');
+  c.features = lines.join('\n');
+  // Magias: lista, preparo e sempre-preparada intactos. Só a origem
+  // anotada deixa de citar o juramento anterior.
+  for (const spell of (Array.isArray(c.spells) ? c.spells : [])) {
+    if (!spell) continue;
+    if (spell.source === 'Juramento do Alvorecer') {
+      spell.source = 'Mantida na troca de juramento';
+    }
+    if (typeof spell.notes === 'string') {
+      spell.notes = spell.notes.replace(
+        'Juramento do Alvorecer — sempre preparada, não conta ' +
+        'no limite de magias preparadas.',
+        'Sempre preparada, não conta no limite de magias ' +
+        'preparadas (mantida na troca de juramento).');
+    }
+  }
+  state.aurelianDevotionApplied = true;
   return true;
 }
 
