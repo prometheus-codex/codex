@@ -668,7 +668,7 @@ function charForm(d, title, target, opts) {
       skills: formSkills, choices: formChoices, saveProficiencies: d.saveProficiencies || {}, featState: d.featState || {}, attacks: d.attacks || [], spells: d.spells || [], spellSlots: d.spellSlots, inventory: d.inventory || [], features: d.features || '',
       acMode: d.acMode, equippedArmor: d.equippedArmor, equippedShield: d.equippedShield, armorMagicBonus: d.armorMagicBonus, shieldMagicBonus: d.shieldMagicBonus, acBonus: d.acBonus, hpMode: d.hpMode,
       lineage: formLineage, speciesHomebrew: d.speciesHomebrew, speed: d.speed, portrait: d.portrait, portraitId: d.portraitId, gold: d.gold, conditions: d.conditions, exhaustion: d.exhaustion,
-      concentration: d.concentration, deathSaves: d.deathSaves, adoradoPeloDestino: d.adoradoPeloDestino, plusD4: d.plusD4, starMark: d.starMark, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
+      concentration: d.concentration, deathSaves: d.deathSaves, adoradoPeloDestino: d.adoradoPeloDestino, plusD4: d.plusD4, sacredWeapon: d.sacredWeapon, starMark: d.starMark, hitDiceUsed: d.hitDiceUsed, resourceState: d.resourceState, inspiration: d.inspiration, macros: d.macros || [] };
     try {
       if (opts.npcCampaignId && window.GmPanel) {
         const r = opts.npcSheetId
@@ -896,14 +896,21 @@ window.toggleTrueStrike = () => {
 window.setTrueStrikeType = v => { trueStrike.type = v; if (current) renderSheet(); };
 window.attackRoll = i => {
   const a = current.attacks[i], n = attackNumbers(current, a);
-  doRoll('Ataque: ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + ')' : ''), n.bonus, 'attack');
+  const label = 'Ataque: ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + ')' : '');
+  // Ficha de NPC rola secreta e não mora em state.characters: o bônus
+  // exibido (já com Arma Sagrada) vai inteiro. Ficha do jogador manda
+  // o bônus SEM a Arma Sagrada (n.baseBonus) e o servidor soma o
+  // Carisma uma vez só — nunca duplica.
+  if (current.npcSheet) { doRoll(label, n.bonus, 'attack'); return; }
+  doRoll(label, n.baseBonus, 'attack', { weaponAttack: true, attackIndex: i });
 };
 window.damageRoll = (i, crit) => {
   const a = current.attacks[i], n = attackNumbers(current, a);
   const type = tsActive(current) ? ', ' + tsTypeLabel(a) : '';
   let expr = n.damage;
   if (crit) expr = expr.replace(/(\d*)d(\d+)/g, (m, cnt, sides) => ((parseInt(cnt || '1', 10) * 2) + 'd' + sides));
-  doExpr(expr, 'Dano' + (crit ? ' crítico' : '') + ': ' + a.name + (n.tags.length ? ' (' + n.tags.join(', ') + type + ')' : ''));
+  // Dano nunca recebe Arma Sagrada: rótulo usa só as marcas do dano.
+  doExpr(expr, 'Dano' + (crit ? ' crítico' : '') + ': ' + a.name + (n.damageTags.length ? ' (' + n.damageTags.join(', ') + type + ')' : ''));
   if (tsActive(current)) { trueStrike.armed = false; setTimeout(renderSheet, 50); }
 };
 // ---------- Talentos: descrição + efeito mecânico ativo ----------
@@ -1054,12 +1061,80 @@ window.rest = async kind => {
 // Ataque poderoso −5/+10 (Atirador de Elite / Mestre em Armas Pesadas)
 function powerOn(c, a) { return false; } // 2024: sem −5/+10
 function powerBar(c) { return ''; }
-// Números finais de um ataque: base → Golpe Certeiro → −5/+10
+// ---------- Arma Sagrada (Juramento da Devoção, nível 3+) ----------
+// Chip liga/desliga persistido em c.sacredWeapon (whitelist no
+// sanitizeChar do servidor, que só mantém em paladino da Devoção).
+// Ligada, ataque corpo a corpo com arma soma o modificador de
+// Carisma na jogada de ataque — inclusive o ataque armado pelo
+// Golpe Certeiro. Dano, ataque à distância e ataque de magia não
+// recebem. O número exibido na ficha já vem somado; na rolagem do
+// jogador o cliente manda o bônus sem a Arma Sagrada e o servidor
+// soma o Carisma da ficha salva (ver attackRoll/postRoll e /api/roll).
+function sacredWeaponEligible(c) {
+  if (!c) return false;
+  const devotion = s => ['devocao', 'juramento da devocao', 'devoto',
+    'juramento do devoto', 'oath of devotion'].includes(normName(s));
+  if (Array.isArray(c.classes) && c.classes.length) {
+    return c.classes.some(e => e && normName(e.name) === 'paladino' &&
+      (parseInt(e.level, 10) || 0) >= 3 &&
+      (devotion(e.subclass) || devotion(c.subclass)));
+  }
+  return normName(c.className) === 'paladino' &&
+    (parseInt(c.level, 10) || 0) >= 3 && devotion(c.subclass);
+}
+function sacredWeaponBonus(c) {
+  const cha = Math.max(1, Math.min(30,
+    parseInt(c && c.abilities && c.abilities.cha, 10) || 10));
+  return mod(cha);
+}
+function sacredWeaponOn(c) {
+  return !!c && sacredWeaponEligible(c) && !!c.sacredWeapon;
+}
+function sacredWeaponChip(c) {
+  if (!c || !sacredWeaponEligible(c)) return '';
+  const on = !!c.sacredWeapon, bonus = sacredWeaponBonus(c);
+  return `<button type="button" class="small plus-d4-chip sacred-weapon-chip${on ? ' on' : ' ghost'}"
+    aria-pressed="${on}" ${c.readonly ? 'disabled' : ''}
+    aria-label="Arma Sagrada ${on ? 'ativa' : 'desativada'}"
+    title="Arma Sagrada: ataques corpo a corpo com arma somam Carisma (${fmt(bonus)}) na jogada de ataque, inclusive com Golpe Certeiro. Não entra no dano nem em ataque de magia."
+    onclick="toggleSacredWeapon()">⚔ Arma Sagrada ${fmt(bonus)} <span class="plus-d4-state">${on ? 'ativo' : 'desativado'}</span></button>`;
+}
+// Mesmo padrão do +1d4/Adorado: toque responde na hora e a gravação
+// vai atrás em fila, pra toques rápidos não concorrerem salvando.
+let sacredWeaponSaving = false, sacredWeaponDirty = false;
+window.toggleSacredWeapon = () => {
+  if (!current || current.readonly || !sacredWeaponEligible(current)) return;
+  current.sacredWeapon = !current.sacredWeapon;
+  renderSheet();
+  sacredWeaponDirty = true;
+  if (sacredWeaponSaving) return;
+  sacredWeaponSaving = true;
+  (async () => {
+    try {
+      while (sacredWeaponDirty) {
+        sacredWeaponDirty = false;
+        if (!await saveOrAlert()) break; // saveOrAlert já avisou e recarregou
+      }
+    } finally { sacredWeaponSaving = false; }
+  })();
+};
+// Números finais de um ataque: base → Golpe Certeiro → Arma Sagrada
+// (só corpo a corpo, só no bônus de ataque) → −5/+10. baseBonus é o
+// bônus sem a Arma Sagrada, que é o que o jogador manda pro servidor
+// somar o Carisma uma vez só; damageTags não carrega Arma Sagrada.
 function attackNumbers(c, a) {
   let bonus = a.bonus, damage = a.damage, tags = [];
   if (tsActive(c)) { const ts = tsNumbers(c, a); bonus = ts.bonus; damage = ts.damage; tags.push('Golpe Certeiro'); }
-  if (powerOn(c, a)) { const p = powerAttackNumbers({ bonus, damage }); bonus = p.bonus; damage = p.damage; tags.push('−5/+10'); }
-  return { bonus, damage, tags };
+  const damageTags = tags.slice();
+  const baseBonus = bonus;
+  let sacredBonus = 0;
+  if (sacredWeaponOn(c) && attackKind(a) === 'melee') {
+    sacredBonus = sacredWeaponBonus(c);
+    bonus += sacredBonus;
+    tags.push('Arma Sagrada');
+  }
+  if (powerOn(c, a)) { const p = powerAttackNumbers({ bonus, damage }); bonus = p.bonus; damage = p.damage; tags.push('−5/+10'); damageTags.push('−5/+10'); }
+  return { bonus, baseBonus, sacredBonus, damage, tags, damageTags };
 }
 
 // ---------- Adorado pelo destino (cartão nomeado do Aurelian) ----------
@@ -1277,7 +1352,7 @@ function renderSheet() {
       ${c.speciesHomebrew ? `<p class="muted" style="margin:4px 0 0">🧝 ${esc(c.speciesHomebrew.name)}${c.speciesHomebrew.size ? ' · tamanho ' + esc(c.speciesHomebrew.size) : ''}${c.speciesHomebrew.darkvision ? ' · visão no escuro ' + esc(c.speciesHomebrew.darkvision) : ''}${c.speciesHomebrew.traits ? '<br><b>Traços:</b> ' + esc(c.speciesHomebrew.traits) : ''}</p>` : ''}
       <div class="row" style="margin-top:6px">
         <button class="small${c.inspiration ? '' : ' ghost'}" onclick="toggleInspiration()" title="Inspiração Heroica">★ inspiração</button>
-        ${plusD4Chip(c)}${starMarkBtn(c)}
+        ${sacredWeaponChip(c)}${plusD4Chip(c)}${starMarkBtn(c)}
       </div></div></div>
     <p class="muted sheet-meta">Passivas — Percepção <b>${der.passivePerception}</b> · Investigação <b>${der.passiveInvestigation}</b> · Intuição <b>${der.passiveInsight}</b> · Dados de vida d${der.hitDie}: ${c.level - (c.hitDiceUsed||0)}/${c.level}${der.preparedMax ? ' · Magias preparadas ' + (c.spells||[]).filter(x=>x.level>0&&x.prepared!==false&&!x.alwaysPrepared).length + '/' + der.preparedMax : ''}</p>
     <p class="sheet-meta"><b>Talentos:</b> ${(c.feats||[]).length ? (c.feats||[]).map(esc).join(' · ') : '<span class="muted">—</span>'}</p>
@@ -1967,6 +2042,15 @@ async function postRoll(payload, outEl) {
   if (!body.expr && !payload.freeRoller && current && !current.readonly && !current.npcSheet) {
     body.characterId = current.id;
     if (normName(current.name) === 'aurelian steelguard') body.starMark = !!current.starMark;
+    // Ataque com arma: servidor confere ficha salva (Devoção, corpo a
+    // corpo pelo índice) e soma o Carisma se a Arma Sagrada estiver
+    // ativa. O estado vai junto pra valer o toque recém-feito mesmo
+    // com a gravação ainda em fila; o bônus enviado já vai sem ela.
+    if (payload.weaponAttack) {
+      body.weaponAttack = true;
+      body.attackIndex = payload.attackIndex;
+      body.sacredWeapon = !!current.sacredWeapon;
+    }
   }
   if (!body.expr && !payload.freeRoller && plusD4On(current)) body.plusD4 = true;
   const r = await api('/api/roll', body);
@@ -1976,14 +2060,14 @@ async function postRoll(payload, outEl) {
   if (window.RollHistory) RollHistory.refresh();
   return r;
 }
-window.doRoll = (label, bonus, kind) => {
+window.doRoll = (label, bonus, kind, opts) => {
   let mode = rollMode;
   if (mode === 'normal' && current && kind) {
     const suggested = RULES.conditionMode(current, kind);
     if (suggested) mode = suggested;
   }
   if (current && current.exhaustion) bonus -= 2 * current.exhaustion;
-  postRoll({ label: label + (current && current.exhaustion ? ' (exaustão ' + current.exhaustion + ')' : ''), bonus, mode }, null).catch(e => alert(e.message));
+  postRoll(Object.assign({ label: label + (current && current.exhaustion ? ' (exaustão ' + current.exhaustion + ')' : ''), bonus, mode }, opts || {}), null).catch(e => alert(e.message));
 };
 window.doExpr = (expr, label) => postRoll({ label, expr }, null).catch(e => alert(e.message));
 [4,6,8,10,12,20,100].forEach(d => {
